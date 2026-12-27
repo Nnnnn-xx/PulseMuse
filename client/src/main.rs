@@ -3,6 +3,9 @@
 mod ai;
 mod ble;
 mod controller;
+// 记忆表的校验/写入 API 与客户端窗口、记忆模型共用，后续票接入命令层。
+#[allow(dead_code)]
+mod memory;
 mod mcp;
 mod model_client;
 mod prompts;
