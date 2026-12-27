@@ -9,6 +9,7 @@ mod settings;
 mod protocol;
 mod service;
 mod sound;
+mod tools;
 mod wave;
 
 use std::sync::Arc;
@@ -98,6 +99,11 @@ fn ai_set_main_model(
     api_key: String,
 ) -> Result<Value, String> {
     ai.set_main_model(&base_url, &model, &api_key)
+}
+
+#[tauri::command]
+fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String> {
+    ai.set_skill(&skill)
 }
 
 #[tauri::command]
@@ -221,6 +227,7 @@ fn main() {
     let (address, name) = parse_args();
     let controller = Controller::new(address, name);
     let managed = controller.clone();
+    let device: Arc<dyn tools::DeviceControl> = Arc::new(controller.clone());
     let db_path = default_ai_db_path();
     let config_path = default_config_path();
     tauri::Builder::default()
@@ -228,7 +235,7 @@ fn main() {
         .setup(move |app| {
             let sink = Arc::new(TauriEventSink::new(app.handle().clone()));
             let model = Arc::new(HttpModelClient::new());
-            let ai = AiService::with_deps(db_path, config_path, model, sink)
+            let ai = AiService::with_deps(db_path, config_path, model, sink, device)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(ai);
             Ok(())
@@ -247,6 +254,7 @@ fn main() {
             set_service,
             ai_get_state,
             ai_set_main_model,
+            ai_set_skill,
             persona_create,
             persona_update,
             persona_delete,

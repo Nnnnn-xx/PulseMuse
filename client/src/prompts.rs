@@ -7,6 +7,9 @@ pub const RECENT_MESSAGE_LIMIT: usize = RECENT_EXCHANGES * 2;
 
 pub const BASE_ROLEPLAY_PROMPT: &str = "你正在进行角色扮演对话。请始终以指定角色的身份、语气和视角回应，不要脱离角色，不要代替用户发言，不要引入旁白或其他角色。";
 
+/// 内置默认控制规则（Skill）：与仓库中的外部 Skill 文件为同一份内容。
+pub const DEFAULT_SKILL: &str = include_str!("../../skills/tfrock-control/SKILL.md");
+
 /// 主模型系统提示的各个片段。
 ///
 /// 顺序固定为：基础角色扮演指令 → 控制规则（Skill）→ 人设 → 世界书（可选）→
@@ -115,6 +118,24 @@ mod tests {
         });
         assert!(with_memory.find("人设").unwrap() < with_memory.find("世界").unwrap());
         assert!(with_memory.find("世界").unwrap() < with_memory.find("规则").unwrap());
+    }
+
+    #[test]
+    fn default_skill_constant_equals_repository_skill_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../skills/tfrock-control/SKILL.md");
+        let file = std::fs::read_to_string(path).unwrap();
+        assert_eq!(DEFAULT_SKILL, file);
+        assert!(DEFAULT_SKILL.contains("性爱"));
+        assert!(DEFAULT_SKILL.contains("10–20"));
+        assert!(DEFAULT_SKILL.contains("25–35"));
+        assert!(DEFAULT_SKILL.contains("40–50"));
+        assert!(DEFAULT_SKILL.contains("loop=true"));
+        assert!(DEFAULT_SKILL.contains("MCP"));
+        assert!(DEFAULT_SKILL.contains("记忆表"));
+        // 记忆表规则属于固定系统提示，默认 Skill 只包含玩具控制规则。
+        assert!(!DEFAULT_SKILL.contains("table_upsert"));
+        assert!(!DEFAULT_SKILL.contains("table_delete"));
     }
 
     #[test]

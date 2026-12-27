@@ -8,9 +8,17 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::model_client::{ChatMessage, ChatRequest, HttpModelClient, ModelClient, StreamEvent};
-use crate::prompts::{build_system_prompt, conversation_window, SystemPromptParts};
+use crate::model_client::{
+    ChatMessage, ChatRequest, ChatResult, HttpModelClient, ModelClient, StreamEvent, ToolCall,
+};
+use crate::prompts::{build_system_prompt, conversation_window, SystemPromptParts, DEFAULT_SKILL};
 use crate::settings::{load_config, update_config};
+use crate::tools::{
+    execute_toy_tool, parse_tool_arguments, toy_tool_definitions, DeviceControl, UnavailableDevice,
+};
+
+/// 每条用户消息最多允许的工具调用轮数。
+pub const MAX_TOOL_ROUNDS: usize = 20;
 
 /// 前端通过 `window.__TAURI__.event.listen` 订阅的事件名。
 pub const AI_EVENT_NAME: &str = "ai_event";
@@ -120,6 +128,7 @@ struct AiInner {
     config_path: PathBuf,
     model: Arc<dyn ModelClient>,
     events: Arc<dyn EventSink>,
+    device: Arc<dyn DeviceControl>,
     active: Mutex<HashMap<i64, ActiveGeneration>>,
     next_generation: AtomicU64,
 }
@@ -146,6 +155,22 @@ fn main_model_from_config(config_path: &Path) -> Value {
         "model": text("model"),
         "api_key": text("api_key"),
     })
+}
+
+/// 当前生效的控制规则（Skill）：配置中存储的值；缺失或空白时回退到内置默认内容。
+fn read_skill(config_path: &Path) -> String {
+    let cfg = load_config(config_path);
+    let stored = cfg
+        .get("ai")
+        .and_then(|ai| ai.get("skill"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if stored.is_empty() {
+        DEFAULT_SKILL.to_string()
+    } else {
+        stored.to_string()
+    }
 }
 
 fn read_main_model(config_path: &Path) -> MainModelConfig {
@@ -187,15 +212,17 @@ impl AiService {
             config_path,
             Arc::new(HttpModelClient::new()),
             Arc::new(NoopEventSink),
+            Arc::new(UnavailableDevice),
         )
     }
 
-    /// 注入模型客户端与事件接收器；测试用脚本化假模型 + 内存事件记录器。
+    /// 注入模型客户端、事件接收器与设备控制；测试用脚本化假模型 + 内存事件记录器 + 假设备。
     pub fn with_deps(
         db_path: PathBuf,
         config_path: PathBuf,
         model: Arc<dyn ModelClient>,
         events: Arc<dyn EventSink>,
+        device: Arc<dyn DeviceControl>,
     ) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -246,6 +273,7 @@ impl AiService {
                 config_path,
                 model,
                 events,
+                device,
                 active: Mutex::new(HashMap::new()),
                 next_generation: AtomicU64::new(1),
             }),
@@ -304,6 +332,7 @@ impl AiService {
             .map_err(|e| format!("读取会话失败：{e}"))?;
         Ok(json!({
             "main_model": main_model_from_config(&self.inner.config_path),
+            "skill": read_skill(&self.inner.config_path),
             "personas": personas,
             "worldbooks": worldbooks,
             "sessions": sessions,
@@ -325,6 +354,14 @@ impl AiService {
                 }
             }
         });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    /// 保存全局控制规则（Skill）；只写入 `ai.skill`，保留其它配置字段。
+    pub fn set_skill(&self, skill: &str) -> Result<Value, String> {
+        let skill = required(skill, "控制规则不能为空")?;
+        let patch = json!({ "ai": { "skill": skill } });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }
@@ -664,9 +701,11 @@ impl AiService {
         cfg: &MainModelConfig,
         context: &SessionContext,
         history: &[MessageRow],
+        skill: &str,
     ) -> ChatRequest {
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
+                skill: Some(skill),
                 persona: &context.persona,
                 worldbook: context.worldbook.as_deref(),
                 ..Default::default()
@@ -682,7 +721,7 @@ impl AiService {
             model: cfg.model.clone(),
             api_key: cfg.api_key.clone(),
             messages,
-            tools: Vec::new(),
+            tools: toy_tool_definitions(),
         }
     }
 
@@ -692,7 +731,7 @@ impl AiService {
         request_id: &str,
         request: ChatRequest,
         cancel: Arc<AtomicBool>,
-    ) -> Result<crate::model_client::ChatResult, String> {
+    ) -> Result<ChatResult, String> {
         let sink = &self.inner.events;
         let mut on_event = |event: StreamEvent| {
             if let StreamEvent::ContentDelta(content) = event {
@@ -704,6 +743,106 @@ impl AiService {
             }
         };
         self.inner.model.chat_stream(request, cancel, &mut on_event)
+    }
+
+    /// 把模型返回的工具调用交给共享工具层执行；任何失败都转成模型可读的工具结果文本。
+    fn execute_tool_call(&self, call: &ToolCall) -> String {
+        let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
+            execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)
+        });
+        match result {
+            Ok(value) => value.to_string(),
+            Err(err) => json!({ "ok": false, "error": err }).to_string(),
+        }
+    }
+
+    /// 流式工具调用循环：累加所有轮次的正文，最多执行 `MAX_TOOL_ROUNDS` 轮工具调用。
+    fn run_tool_loop(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        cfg: &MainModelConfig,
+        context: &SessionContext,
+        history: &[MessageRow],
+        cancel: Arc<AtomicBool>,
+    ) -> Result<ChatResult, String> {
+        let skill = read_skill(&self.inner.config_path);
+        let base = self.build_request(cfg, context, history, &skill);
+        let tools = base.tools;
+        let mut messages = base.messages;
+        let mut accumulated = String::new();
+        let mut rounds = 0usize;
+
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(ChatResult {
+                    content: accumulated,
+                    cancelled: true,
+                    ..Default::default()
+                });
+            }
+            let request = ChatRequest {
+                base_url: cfg.base_url.clone(),
+                model: cfg.model.clone(),
+                api_key: cfg.api_key.clone(),
+                messages: messages.clone(),
+                tools: tools.clone(),
+            };
+            let result = self.stream_request(session_id, request_id, request, cancel.clone())?;
+            accumulated.push_str(&result.content);
+            if result.cancelled {
+                // 中断时不提交不完整的工具调用。
+                return Ok(ChatResult {
+                    content: accumulated,
+                    cancelled: true,
+                    finish_reason: result.finish_reason,
+                    tool_calls: Vec::new(),
+                });
+            }
+            if result.tool_calls.is_empty() {
+                return Ok(ChatResult {
+                    content: accumulated,
+                    cancelled: false,
+                    finish_reason: result.finish_reason,
+                    tool_calls: Vec::new(),
+                });
+            }
+            rounds += 1;
+            if rounds > MAX_TOOL_ROUNDS {
+                return Err(format!(
+                    "工具调用已超过 {MAX_TOOL_ROUNDS} 轮上限，已停止生成；请检查模型是否正确结束工具调用。"
+                ));
+            }
+            if cancel.load(Ordering::SeqCst) {
+                return Ok(ChatResult {
+                    content: accumulated,
+                    cancelled: true,
+                    ..Default::default()
+                });
+            }
+            messages.push(ChatMessage {
+                role: "assistant".into(),
+                content: result.content.clone(),
+                tool_calls: result.tool_calls.clone(),
+                tool_call_id: None,
+            });
+            for call in &result.tool_calls {
+                if cancel.load(Ordering::SeqCst) {
+                    return Ok(ChatResult {
+                        content: accumulated,
+                        cancelled: true,
+                        ..Default::default()
+                    });
+                }
+                let tool_content = self.execute_tool_call(call);
+                messages.push(ChatMessage {
+                    role: "tool".into(),
+                    content: tool_content,
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(call.id.clone()),
+                });
+            }
+        }
     }
 
     /// 发送一条用户消息并流式获取 AI 回复，完成后返回最新消息快照。
@@ -747,8 +886,7 @@ impl AiService {
             Ok(rows) => rows,
             Err(err) => return finish_error(err),
         };
-        let request = self.build_request(&cfg, &context, &history);
-        let result = self.stream_request(session_id, &request_id, request, cancel);
+        let result = self.run_tool_loop(session_id, &request_id, &cfg, &context, &history, cancel);
         match result {
             Ok(result) if result.cancelled => {
                 let partial = result.content;
@@ -814,8 +952,8 @@ impl AiService {
         };
 
         let prior_history = &history[..history.len() - 1];
-        let request = self.build_request(&cfg, &context, prior_history);
-        let result = self.stream_request(session_id, &request_id, request, cancel);
+        let result =
+            self.run_tool_loop(session_id, &request_id, &cfg, &context, prior_history, cancel);
         match result {
             Ok(result) if result.cancelled => {
                 let partial = result.content;
@@ -893,6 +1031,8 @@ fn required(value: &str, message: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model_client::ToolFunction;
+    use crate::tools::{DeviceCall, RecordingDevice};
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1087,10 +1227,40 @@ mod tests {
         assert!(state["personas"].as_array().unwrap().is_empty());
     }
 
+    #[derive(Clone)]
+    struct ScriptToolCall {
+        id: String,
+        name: String,
+        arguments_parts: Vec<String>,
+    }
+
+    fn tool_call(id: &str, name: &str, arguments: &str) -> ScriptToolCall {
+        ScriptToolCall {
+            id: id.to_string(),
+            name: name.to_string(),
+            arguments_parts: vec![arguments.to_string()],
+        }
+    }
+
     enum Script {
         Chunks(Vec<String>),
-        WaitForCancel { before: String },
-        Fail { before: Vec<String>, error: String },
+        ToolCalls {
+            content: Vec<String>,
+            calls: Vec<ScriptToolCall>,
+        },
+        ToolCallWaitForCancel {
+            before: String,
+            call_id: String,
+            name: String,
+            partial_args: String,
+        },
+        WaitForCancel {
+            before: String,
+        },
+        Fail {
+            before: Vec<String>,
+            error: String,
+        },
     }
 
     struct ScriptedModel {
@@ -1168,6 +1338,102 @@ mod tests {
                     }
                     Err(error)
                 }
+                Script::ToolCalls { content, calls } => {
+                    let mut text = String::new();
+                    for chunk in content {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Ok(crate::model_client::ChatResult {
+                                content: text,
+                                cancelled: true,
+                                ..Default::default()
+                            });
+                        }
+                        text.push_str(&chunk);
+                        on_event(StreamEvent::ContentDelta(chunk));
+                    }
+                    let mut result_calls = Vec::new();
+                    for (index, spec) in calls.iter().enumerate() {
+                        let mut arguments = String::new();
+                        for (part_index, part) in spec.arguments_parts.iter().enumerate() {
+                            if cancel.load(Ordering::SeqCst) {
+                                return Ok(crate::model_client::ChatResult {
+                                    content: text,
+                                    cancelled: true,
+                                    ..Default::default()
+                                });
+                            }
+                            arguments.push_str(part);
+                            on_event(StreamEvent::ToolCallDelta {
+                                index,
+                                id: if part_index == 0 {
+                                    Some(spec.id.clone())
+                                } else {
+                                    None
+                                },
+                                name: if part_index == 0 {
+                                    Some(spec.name.clone())
+                                } else {
+                                    None
+                                },
+                                arguments: part.clone(),
+                            });
+                        }
+                        result_calls.push(ToolCall {
+                            id: spec.id.clone(),
+                            kind: "function".into(),
+                            function: ToolFunction {
+                                name: spec.name.clone(),
+                                arguments,
+                            },
+                        });
+                    }
+                    Ok(crate::model_client::ChatResult {
+                        content: text,
+                        cancelled: false,
+                        finish_reason: Some("tool_calls".into()),
+                        tool_calls: result_calls,
+                    })
+                }
+                Script::ToolCallWaitForCancel {
+                    before,
+                    call_id,
+                    name,
+                    partial_args,
+                } => {
+                    on_event(StreamEvent::ContentDelta(before.clone()));
+                    on_event(StreamEvent::ToolCallDelta {
+                        index: 0,
+                        id: Some(call_id.clone()),
+                        name: Some(name.clone()),
+                        arguments: partial_args.clone(),
+                    });
+                    let deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    while !cancel.load(Ordering::SeqCst) {
+                        if std::time::Instant::now() > deadline {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    let cancelled = cancel.load(Ordering::SeqCst);
+                    Ok(crate::model_client::ChatResult {
+                        content: before,
+                        cancelled,
+                        finish_reason: if cancelled {
+                            None
+                        } else {
+                            Some("tool_calls".into())
+                        },
+                        tool_calls: vec![ToolCall {
+                            id: call_id,
+                            kind: "function".into(),
+                            function: ToolFunction {
+                                name,
+                                arguments: partial_args,
+                            },
+                        }],
+                    })
+                }
             }
         }
     }
@@ -1200,9 +1466,10 @@ mod tests {
         }
     }
 
-    fn chat_service(
+    fn chat_service_with_device(
         env: &TempEnv,
         scripts: Vec<Script>,
+        device: Arc<RecordingDevice>,
     ) -> (AiService, Arc<ScriptedModel>, Arc<RecordingSink>) {
         let model = Arc::new(ScriptedModel::new(scripts));
         let sink = Arc::new(RecordingSink::default());
@@ -1211,9 +1478,17 @@ mod tests {
             env.config(),
             model.clone(),
             sink.clone(),
+            device,
         )
         .unwrap();
         (svc, model, sink)
+    }
+
+    fn chat_service(
+        env: &TempEnv,
+        scripts: Vec<Script>,
+    ) -> (AiService, Arc<ScriptedModel>, Arc<RecordingSink>) {
+        chat_service_with_device(env, scripts, Arc::new(RecordingDevice::new()))
     }
 
     fn seed_session(svc: &AiService) -> (i64, i64, i64) {
@@ -1268,16 +1543,27 @@ mod tests {
         assert_eq!(request.base_url, "http://127.0.0.1:9/v1");
         assert_eq!(request.model, "test-model");
         assert_eq!(request.api_key, "sk-test");
-        assert!(request.tools.is_empty());
+        let tool_names: Vec<&str> = request
+            .tools
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            tool_names,
+            vec!["vibrate", "wave", "stop", "get_status"],
+            "main model tools must be exactly the four toy tools"
+        );
         assert_eq!(request.messages.len(), 2);
         assert_eq!(request.messages[0].role, "system");
         assert_eq!(request.messages[1].role, "user");
         assert_eq!(request.messages[1].content, "你好呀");
         let system = &request.messages[0].content;
         let base = system.find("你正在进行角色扮演").unwrap();
+        let skill = system.find("TF-ROCK 控制规则").unwrap();
+        let skill_end = system.find("## 可用工具").unwrap();
         let persona = system.find("你是女仆小春").unwrap();
         let worldbook = system.find("海边的魔法学园").unwrap();
-        assert!(base < persona && persona < worldbook, "{system}");
+        assert!(base < skill && skill_end < persona && persona < worldbook, "{system}");
         assert!(system.starts_with("你正在进行角色扮演"));
 
         let events = sink.events();
@@ -1363,8 +1649,14 @@ mod tests {
 
         let model = Arc::new(ScriptedModel::new(vec![Script::Chunks(vec!["新设定回复".into()])]));
         let sink = Arc::new(RecordingSink::default());
-        let reopened =
-            AiService::with_deps(env.db(), env.config(), model.clone(), sink).unwrap();
+        let reopened = AiService::with_deps(
+            env.db(),
+            env.config(),
+            model.clone(),
+            sink,
+            Arc::new(RecordingDevice::new()),
+        )
+        .unwrap();
         let snapshot = reopened.messages(sid).unwrap();
         assert_eq!(
             contents(&snapshot),
@@ -1623,5 +1915,423 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn skill_default_prefill_save_restart_persists_and_injects_into_system_prompt() {
+        let env = TempEnv::new("skill");
+        std::fs::write(
+            env.config(),
+            r#"{"port": 9001, "api_key": "service-key-123", "extra": "keep", "ai": {"main_model": {"base_url": "http://127.0.0.1:9/v1", "model": "m", "api_key": ""}}}"#,
+        )
+        .unwrap();
+        let (svc, model, _) = chat_service(
+            &env,
+            vec![Script::Chunks(vec!["默认规则回复".into()])],
+        );
+        let state = svc.get_state().unwrap();
+        assert_eq!(state["skill"], crate::prompts::DEFAULT_SKILL);
+        let file = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/tfrock-control/SKILL.md"),
+        )
+        .unwrap();
+        assert_eq!(state["skill"].as_str().unwrap(), file);
+
+        let state = svc.create_persona("女仆", "你是女仆").unwrap();
+        let pid = state["personas"][0]["id"].as_i64().unwrap();
+        let state = svc.create_session(None, pid, None).unwrap();
+        let sid = state["sessions"][0]["id"].as_i64().unwrap();
+        svc.send_message(sid, "你好", "req-default").unwrap();
+        let default_system = model.requests()[0].messages[0].content.clone();
+        assert!(default_system.contains(crate::prompts::DEFAULT_SKILL));
+        let default_skill_pos = default_system.find("TF-ROCK 控制规则").unwrap();
+        let persona_pos = default_system.find("你是女仆").unwrap();
+        assert!(default_skill_pos < persona_pos, "{default_system}");
+
+        let state = svc.set_skill(" 自定义规则：只在雨夜控制玩具。 ").unwrap();
+        assert_eq!(state["skill"], "自定义规则：只在雨夜控制玩具。");
+        assert!(svc.set_skill("   ").is_err());
+
+        let cfg = read_config(&env.config());
+        assert_eq!(cfg["port"], 9001);
+        assert_eq!(cfg["api_key"], "service-key-123");
+        assert_eq!(cfg["extra"], "keep");
+        assert_eq!(cfg["ai"]["skill"], "自定义规则：只在雨夜控制玩具。");
+        assert_eq!(cfg["ai"]["main_model"]["model"], "m");
+
+        let (reopened, model2, _) =
+            chat_service(&env, vec![Script::Chunks(vec!["自定义回复".into()])]);
+        assert_eq!(
+            reopened.get_state().unwrap()["skill"],
+            "自定义规则：只在雨夜控制玩具。"
+        );
+        reopened.send_message(sid, "再来", "req-custom").unwrap();
+        let system = &model2.requests()[0].messages[0].content;
+        assert!(system.contains("自定义规则：只在雨夜控制玩具。"));
+        assert!(!system.contains("TF-ROCK 控制规则"));
+    }
+
+    #[test]
+    fn tool_call_loop_drives_fake_device_accumulates_content_and_keeps_tools_transient() {
+        let env = TempEnv::new("tools-loop");
+        let device = Arc::new(RecordingDevice::new());
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec!["先".into(), "这样".into()],
+                calls: vec![
+                    tool_call("call_1", "vibrate", "{\"level\": 30}"),
+                    ScriptToolCall {
+                        id: "call_2".into(),
+                        name: "wave".into(),
+                        arguments_parts: vec![
+                            "{\"steps\":[{\"strength\":40,".into(),
+                            "\"seconds\":2}],\"loop\":true}".into(),
+                        ],
+                    },
+                ],
+            },
+            Script::ToolCalls {
+                content: vec!["然后".into()],
+                calls: vec![
+                    tool_call("call_3", "get_status", ""),
+                    tool_call("call_4", "stop", "{}"),
+                ],
+            },
+            Script::Chunks(vec!["完成".into(), "。".into()]),
+        ];
+        let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
+        let (sid, _, _) = seed_session(&svc);
+
+        let snapshot = svc.send_message(sid, "开始", "req-tools").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "开始".into()),
+                ("assistant".into(), "先这样然后完成。".into()),
+            ]
+        );
+        let conn = Connection::open(env.db()).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 2, "tool messages must stay transient");
+        assert_eq!(
+            device.calls(),
+            vec![
+                DeviceCall::Vibrate(30),
+                DeviceCall::Wave(vec![(40.0, 2.0)], true),
+                DeviceCall::Status,
+                DeviceCall::Stop,
+            ]
+        );
+
+        let requests = model.requests();
+        assert_eq!(requests.len(), 3);
+        let second = &requests[1];
+        assert_eq!(second.messages.len(), 5);
+        assert_eq!(second.messages[0].role, "system");
+        assert_eq!(second.messages[1].role, "user");
+        assert_eq!(second.messages[2].role, "assistant");
+        assert_eq!(second.messages[2].content, "先这样");
+        assert_eq!(second.messages[2].tool_calls.len(), 2);
+        assert_eq!(second.messages[2].tool_calls[0].id, "call_1");
+        assert_eq!(second.messages[2].tool_calls[0].function.name, "vibrate");
+        assert_eq!(
+            second.messages[2].tool_calls[0].function.arguments,
+            "{\"level\": 30}"
+        );
+        assert_eq!(second.messages[2].tool_calls[1].id, "call_2");
+        assert_eq!(
+            second.messages[2].tool_calls[1].function.arguments,
+            "{\"steps\":[{\"strength\":40,\"seconds\":2}],\"loop\":true}"
+        );
+        assert_eq!(second.messages[3].role, "tool");
+        assert_eq!(second.messages[3].tool_call_id.as_deref(), Some("call_1"));
+        assert!(second.messages[3].content.contains("\"ok\":true"));
+        assert_eq!(second.messages[4].tool_call_id.as_deref(), Some("call_2"));
+        assert!(second.messages[4].content.contains("\"steps\":1"));
+        assert_eq!(requests[2].messages.len(), 8);
+        assert_eq!(requests[2].messages[5].role, "assistant");
+        assert_eq!(requests[2].messages[5].content, "然后");
+        assert_eq!(requests[2].messages[5].tool_calls.len(), 2);
+        assert_eq!(requests[2].messages[6].role, "tool");
+        assert_eq!(requests[2].messages[6].tool_call_id.as_deref(), Some("call_3"));
+
+        let deltas: Vec<String> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                AiEvent::Delta { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, vec!["先", "这样", "然后", "完成", "。"]);
+        assert!(matches!(
+            sink.events().last(),
+            Some(AiEvent::Done { content, cancelled: false, .. }) if content == "先这样然后完成。"
+        ));
+
+        // 重新打开后仍只有用户与最终 AI 消息。
+        let reopened = service(&env);
+        assert_eq!(contents(&reopened.messages(sid).unwrap()), contents(&snapshot));
+    }
+
+    #[test]
+    fn invalid_tool_arguments_and_unknown_tools_return_readable_errors_and_chat_continues() {
+        let env = TempEnv::new("tools-invalid");
+        let device = Arc::new(RecordingDevice::new());
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call("c1", "vibrate", "{\"level\":51}"),
+                    tool_call("c2", "vibrate", "{\"level\":\"30\"}"),
+                    tool_call("c3", "vibrate", "{\"level\":10.5}"),
+                    tool_call("c4", "wave", "{\"steps\":[],\"loop\":false}"),
+                    tool_call(
+                        "c5",
+                        "wave",
+                        "{\"steps\":[{\"strength\":120,\"seconds\":1}],\"loop\":false}",
+                    ),
+                    tool_call(
+                        "c6",
+                        "wave",
+                        "{\"steps\":[{\"strength\":10,\"seconds\":1}],\"loop\":\"yes\"}",
+                    ),
+                    tool_call("c7", "vibrate", "{not json"),
+                    tool_call("c8", "table_upsert", "{}"),
+                ],
+            },
+            Script::Chunks(vec!["我还是继续剧情".into()]),
+        ];
+        let (svc, model, _) = chat_service_with_device(&env, scripts, device.clone());
+        let (sid, _, _) = seed_session(&svc);
+
+        let snapshot = svc.send_message(sid, "台词", "req-invalid").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "台词".into()),
+                ("assistant".into(), "我还是继续剧情".into())
+            ]
+        );
+        assert!(device.calls().is_empty(), "invalid calls must not reach device");
+        let requests = model.requests();
+        let second = &requests[1];
+        let tool_messages: Vec<&ChatMessage> = second
+            .messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .collect();
+        assert_eq!(tool_messages.len(), 8);
+        for message in &tool_messages {
+            assert!(message.content.contains("\"ok\":false"), "{}", message.content);
+        }
+        assert!(tool_messages[0].content.contains("level"));
+        assert!(tool_messages[3].content.contains("steps"));
+        assert!(tool_messages[4].content.contains("strength"));
+        assert!(tool_messages[5].content.contains("loop"));
+        assert!(tool_messages[6].content.contains("JSON"));
+        assert!(tool_messages[7].content.contains("未知工具"));
+        assert_eq!(contents(&svc.messages(sid).unwrap()).len(), 2);
+    }
+
+    #[test]
+    fn disconnected_device_returns_readable_tool_results_and_stop_is_idempotent() {
+        let env = TempEnv::new("tools-disconnected");
+        let device = Arc::new(RecordingDevice::new());
+        device.set_connected(false);
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call("c1", "vibrate", "{\"level\":20}"),
+                    tool_call(
+                        "c2",
+                        "wave",
+                        "{\"steps\":[{\"strength\":30,\"seconds\":1}],\"loop\":false}",
+                    ),
+                    tool_call("c3", "get_status", "{}"),
+                    tool_call("c4", "stop", "{}"),
+                ],
+            },
+            Script::Chunks(vec!["我继续陪你说话".into()]),
+        ];
+        let (svc, model, _) = chat_service_with_device(&env, scripts, device.clone());
+        let (sid, _, _) = seed_session(&svc);
+
+        let snapshot = svc.send_message(sid, "开始", "req-disconnected").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "开始".into()),
+                ("assistant".into(), "我继续陪你说话".into())
+            ]
+        );
+        assert_eq!(device.calls(), vec![DeviceCall::Stop]);
+        let second = &model.requests()[1];
+        let tool_messages: Vec<&ChatMessage> = second
+            .messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .collect();
+        assert_eq!(tool_messages.len(), 4);
+        assert!(tool_messages[0].content.contains("设备未连接"), "{}", tool_messages[0].content);
+        assert!(tool_messages[0].content.contains("\"ok\":false"), "{}", tool_messages[0].content);
+        assert!(tool_messages[1].content.contains("设备未连接"), "{}", tool_messages[1].content);
+        let status: Value = serde_json::from_str(&tool_messages[2].content).unwrap();
+        assert_eq!(status["connected"], false);
+        let stopped: Value = serde_json::from_str(&tool_messages[3].content).unwrap();
+        assert_eq!(stopped["ok"], true);
+    }
+
+    #[test]
+    fn fake_ble_failure_is_returned_to_model_without_breaking_conversation() {
+        let env = TempEnv::new("tools-ble-fail");
+        let device = Arc::new(RecordingDevice::new());
+        device.set_failure(Some("BLE 写入失败：GATT 写入超时"));
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call("c1", "vibrate", "{\"level\":20}"),
+                    tool_call("c2", "get_status", "{}"),
+                ],
+            },
+            Script::Chunks(vec!["设备有点问题，但不影响剧情".into()]),
+        ];
+        let (svc, model, _) = chat_service_with_device(&env, scripts, device);
+        let (sid, _, _) = seed_session(&svc);
+
+        let snapshot = svc.send_message(sid, "继续", "req-ble-fail").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "继续".into()),
+                ("assistant".into(), "设备有点问题，但不影响剧情".into())
+            ]
+        );
+        let second = &model.requests()[1];
+        let tool_messages: Vec<&ChatMessage> = second
+            .messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .collect();
+        assert_eq!(tool_messages.len(), 2);
+        assert!(
+            tool_messages[0].content.contains("BLE 写入失败"),
+            "{}",
+            tool_messages[0].content
+        );
+        assert!(
+            tool_messages[1].content.contains("BLE 写入失败"),
+            "{}",
+            tool_messages[1].content
+        );
+    }
+
+    #[test]
+    fn tool_loop_allows_twenty_rounds_then_fails_with_readable_error() {
+        let env = TempEnv::new("tools-cap-ok");
+        let device = Arc::new(RecordingDevice::new());
+        let mut scripts: Vec<Script> = (0..20)
+            .map(|i| Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":1}")],
+            })
+            .collect();
+        scripts.push(Script::Chunks(vec!["最终答复".into()]));
+        let (svc, model, _) = chat_service_with_device(&env, scripts, device.clone());
+        let (sid, _, _) = seed_session(&svc);
+        let snapshot = svc.send_message(sid, "开始", "req-20-ok").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "开始".into()),
+                ("assistant".into(), "最终答复".into())
+            ]
+        );
+        assert_eq!(model.requests().len(), 21);
+        assert_eq!(device.calls().len(), 20);
+
+        let env = TempEnv::new("tools-cap-fail");
+        let device = Arc::new(RecordingDevice::new());
+        let scripts: Vec<Script> = (0..21)
+            .map(|i| Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":1}")],
+            })
+            .collect();
+        let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
+        let (sid, _, _) = seed_session(&svc);
+        let err = svc.send_message(sid, "开始", "req-21-fail").unwrap_err();
+        assert!(err.contains("20") && err.contains("工具调用"), "{err}");
+        assert_eq!(model.requests().len(), 21);
+        assert_eq!(device.calls().len(), 20);
+        assert!(contents(&svc.messages(sid).unwrap()).is_empty());
+        assert!(matches!(
+            sink.events().last(),
+            Some(AiEvent::Error { request_id, message, .. })
+                if request_id == "req-21-fail" && message == &err
+        ));
+    }
+
+    #[test]
+    fn stop_mid_tool_call_preserves_partial_output_and_does_not_submit_tool_call() {
+        let env = TempEnv::new("tools-stop");
+        let device = Arc::new(RecordingDevice::new());
+        let (svc, model, sink) = chat_service_with_device(
+            &env,
+            vec![Script::ToolCallWaitForCancel {
+                before: "前半段已经生成".into(),
+                call_id: "call_partial".into(),
+                name: "vibrate".into(),
+                partial_args: "{\"level\":".into(),
+            }],
+            device.clone(),
+        );
+        let (sid, _, _) = seed_session(&svc);
+
+        let worker = svc.clone();
+        let handle = std::thread::spawn(move || worker.send_message(sid, "讲讲", "req-stop-tool"));
+        let events = sink.wait_for_events(1);
+        assert_eq!(
+            events[0],
+            AiEvent::Delta {
+                session_id: sid,
+                request_id: "req-stop-tool".into(),
+                content: "前半段已经生成".into(),
+            }
+        );
+
+        let stopped = svc.stop_generation(sid).unwrap();
+        assert_eq!(stopped["stopped"], true);
+        let snapshot = handle.join().unwrap().unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "讲讲".into()),
+                ("assistant".into(), "前半段已经生成".into())
+            ]
+        );
+        assert!(
+            device.calls().is_empty(),
+            "incomplete tool call must not be submitted to device"
+        );
+        assert_eq!(model.requests().len(), 1);
+        assert_eq!(
+            sink.events().last(),
+            Some(&AiEvent::Done {
+                session_id: sid,
+                request_id: "req-stop-tool".into(),
+                content: "前半段已经生成".into(),
+                cancelled: true,
+                message_id: Some(2),
+            })
+        );
+        assert_eq!(
+            contents(&svc.messages(sid).unwrap()),
+            contents(&snapshot)
+        );
     }
 }
