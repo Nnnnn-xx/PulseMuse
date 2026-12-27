@@ -11,7 +11,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use crate::ble::Toy;
 use crate::protocol::Status;
-use crate::service::{self, ServiceRuntime};
+use crate::service::{self, ServiceBackend, ServiceConfig, ServiceRuntime};
 use crate::settings::{default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
 use crate::wave::{self, WaveSequencer, WaveStep};
@@ -46,7 +46,10 @@ impl Default for WaveInfo {
 
 #[derive(Clone, Serialize)]
 pub struct ServiceInfo {
+    /// 兼容旧前端的汇总状态：任一接口启用即为 true。
     pub enabled: bool,
+    pub http_enabled: bool,
+    pub mcp_enabled: bool,
     pub port: u16,
     pub key: String,
     pub error: Option<String>,
@@ -149,7 +152,15 @@ fn local_urls(port: u16) -> Vec<String> {
 
 impl Controller {
     pub fn new(address: Option<String>, name: Option<String>) -> Self {
-        let config_path = default_config_path();
+        Self::new_with_config(default_config_path(), address, name, true)
+    }
+
+    fn new_with_config(
+        config_path: PathBuf,
+        address: Option<String>,
+        name: Option<String>,
+        spawn_worker: bool,
+    ) -> Self {
         let cfg = load_config(&config_path);
         let port = cfg
             .get("port")
@@ -174,6 +185,8 @@ impl Controller {
             wave: WaveInfo::default(),
             service: ServiceInfo {
                 enabled: false,
+                http_enabled: false,
+                mcp_enabled: false,
                 port,
                 key,
                 error: None,
@@ -195,21 +208,29 @@ impl Controller {
             name: name.unwrap_or_else(|| "TF-ROCK".into()),
         });
         let controller = Controller { inner };
-        let worker_ctrl = controller.clone();
-        let handle = thread::Builder::new()
-            .name("tfrock-ble".into())
-            .spawn(move || {
-                let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                else {
-                    return;
-                };
-                rt.block_on(worker_loop(worker_ctrl, rx));
-            })
-            .ok();
-        *controller.inner.worker.lock().unwrap() = handle;
+        if spawn_worker {
+            let worker_ctrl = controller.clone();
+            let handle = thread::Builder::new()
+                .name("tfrock-ble".into())
+                .spawn(move || {
+                    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        return;
+                    };
+                    rt.block_on(worker_loop(worker_ctrl, rx));
+                })
+                .ok();
+            *controller.inner.worker.lock().unwrap() = handle;
+        }
         controller
+    }
+
+    /// 测试用构造：指定配置路径且不启动 BLE 扫描线程。
+    #[cfg(test)]
+    pub(crate) fn new_for_test(config_path: PathBuf) -> Self {
+        Self::new_with_config(config_path, None, Some("TF-ROCK".into()), false)
     }
 
     // ------------------------------------------------------------ 状态与 API
@@ -363,17 +384,22 @@ impl Controller {
         self.inner.state.lock().unwrap().service.key.clone()
     }
 
+    /// 接口服务开关：普通接口（http）与 MCP 接口（mcp）独立开关，共用端口与鉴权密钥。
+    /// 任一开启即监听 0.0.0.0:端口，都关闭即停止监听并释放端口；开关状态不持久化。
     pub fn set_service(
         &self,
-        enabled: bool,
+        http_enabled: bool,
+        mcp_enabled: bool,
         port: Option<i64>,
         api_key: Option<String>,
     ) -> Value {
         let _guard = self.inner.service_op.lock().unwrap();
-        if !enabled {
+        if !http_enabled && !mcp_enabled {
             self.stop_service();
             self.update_state(|st| {
                 st.service.enabled = false;
+                st.service.http_enabled = false;
+                st.service.mcp_enabled = false;
                 st.service.error = None;
                 st.service.urls.clear();
             });
@@ -395,36 +421,59 @@ impl Controller {
             }
         };
 
-        self.stop_service();
-        let server = match tiny_http::Server::http(("0.0.0.0", port_val)) {
-            Ok(server) => server,
-            Err(e) => {
-                self.set_service_error(&format!("无法监听端口 {port_val}：{e}"));
-                return self.get_state();
-            }
+        let config = ServiceConfig {
+            http_enabled,
+            mcp_enabled,
         };
-        let stop = Arc::new(AtomicBool::new(false));
-        let ctrl = self.clone();
-        let stop_flag = stop.clone();
-        let thread = thread::Builder::new()
-            .name("tfrock-http".into())
-            .spawn(move || service::run(server, ctrl, stop_flag))
-            .ok();
-        {
+        let running = self
+            .inner
+            .service_runtime
+            .lock()
+            .unwrap()
+            .port
+            .map(|running_port| running_port == port_val)
+            .unwrap_or(false);
+        if running {
+            // 同一端口上只需原地更新开关，不中断监听（也避免端口重用竞态）。
+            let shared = self.inner.service_runtime.lock().unwrap().config.clone();
+            if let Some(shared) = shared {
+                *shared.write().unwrap() = config;
+            }
+        } else {
+            self.stop_service();
+            let server = match tiny_http::Server::http(("0.0.0.0", port_val)) {
+                Ok(server) => server,
+                Err(e) => {
+                    self.set_service_error(&format!("无法监听端口 {port_val}：{e}"));
+                    return self.get_state();
+                }
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            let backend: Arc<dyn ServiceBackend> = Arc::new(self.clone());
+            let stop_flag = stop.clone();
+            let shared = Arc::new(std::sync::RwLock::new(config));
+            let thread_config = shared.clone();
+            let thread = thread::Builder::new()
+                .name("tfrock-http".into())
+                .spawn(move || service::run(server, backend, thread_config, stop_flag))
+                .ok();
             let mut rt = self.inner.service_runtime.lock().unwrap();
             rt.stop = Some(stop);
             rt.thread = thread;
+            rt.config = Some(shared);
+            rt.port = Some(port_val);
         }
         let urls = local_urls(port_val);
         self.update_state(|st| {
             st.service.enabled = true;
+            st.service.http_enabled = http_enabled;
+            st.service.mcp_enabled = mcp_enabled;
             st.service.port = port_val;
             st.service.key = key_val.clone();
             st.service.error = None;
             st.service.urls = urls;
         });
-        let saved_key = self.inner.state.lock().unwrap().service.key.clone();
-        self.save_config(port_val, &saved_key);
+        self.save_config(port_val, &key_val);
         self.get_state()
     }
 
@@ -483,9 +532,11 @@ impl Controller {
     }
 
     fn stop_service(&self) {
-        let (stop, thread) = {
+        let (stop, thread, port) = {
             let mut rt = self.inner.service_runtime.lock().unwrap();
-            (rt.stop.take(), rt.thread.take())
+            rt.config = None;
+            let port = rt.port.take();
+            (rt.stop.take(), rt.thread.take(), port)
         };
         if let Some(stop) = stop {
             stop.store(true, Ordering::SeqCst);
@@ -493,8 +544,26 @@ impl Controller {
         if let Some(thread) = thread {
             let _ = thread.join();
         }
+        if let Some(port) = port {
+            // tiny_http 在 0.0.0.0 上监听时，Server drop 内部用 0.0.0.0 自连唤醒 accept 线程在 Windows 上不生效；
+            // 这里主动连 127.0.0.1 唤醒 accept 线程，并等待监听套接字真正释放。
+            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+            let _ = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100));
+            let deadline = Instant::now() + Duration::from_millis(1000);
+            while Instant::now() < deadline {
+                match std::net::TcpListener::bind(("0.0.0.0", port)) {
+                    Ok(listener) => {
+                        drop(listener);
+                        break;
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(5)),
+                }
+            }
+        }
         self.update_state(|st| {
             st.service.enabled = false;
+            st.service.http_enabled = false;
+            st.service.mcp_enabled = false;
             st.service.error = None;
             st.service.urls.clear();
         });
@@ -820,6 +889,222 @@ impl Worker {
         if let Some(tx) = ack {
             let _ = tx.send(());
         }
+    }
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{SocketAddr, TcpListener, TcpStream};
+    use std::path::PathBuf;
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "tfrock-controller-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+
+        fn config_path(&self) -> PathBuf {
+            self.0.join("config.json")
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn free_port() -> u16 {
+        let listener = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        listener.local_addr().unwrap().port()
+    }
+
+    fn can_connect(port: u16) -> bool {
+        let addr = SocketAddr::from(([127, 0, 0, 1], port));
+        TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+    }
+
+    /// 只读取状态码的最小原始 HTTP 请求，用于验证监听线程上的路由开关。
+    fn http_status(port: u16, method: &str, path: &str, key: Option<&str>, body: &str) -> u16 {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect controller server");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
+        );
+        if let Some(key) = key {
+            request.push_str(&format!("X-API-Key: {key}\r\n"));
+        }
+        if method == "POST" {
+            request.push_str(&format!(
+                "Content-Type: application/json\r\nContent-Length: {}\r\n",
+                body.len()
+            ));
+        }
+        request.push_str("\r\n");
+        request.push_str(body);
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).unwrap();
+        status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn dual_switches_share_port_start_stop_listener_and_persist_port_key_only() {
+        let temp = TempDir::new("switch");
+        let config_path = temp.config_path();
+        let ctrl = Controller::new_for_test(config_path.clone());
+        let state = ctrl.get_state();
+        assert_eq!(state["service"]["enabled"], false);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert_eq!(state["service"]["port"], 8765);
+        assert!(state["service"]["key"].as_str().unwrap().chars().count() >= 8);
+
+        let port = free_port();
+        let key = "{{SECRET_2k66jjbn}}";
+
+        // 仅普通接口开启：监听成功，保存端口/密钥，不保存开关。
+        let state = ctrl.set_service(true, false, Some(port as i64), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["service"]["http_enabled"], true);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert_eq!(state["service"]["port"], port);
+        assert_eq!(state["service"]["key"], key);
+        assert!(state["service"]["error"].is_null());
+        assert!(!state["service"]["urls"].as_array().unwrap().is_empty());
+        assert!(can_connect(port));
+        let cfg = load_config(&config_path);
+        assert_eq!(cfg["port"], port);
+        assert_eq!(cfg["api_key"], key);
+        assert!(cfg.get("http_enabled").is_none());
+        assert!(cfg.get("mcp_enabled").is_none());
+        assert!(cfg.get("service").is_none());
+
+        // 普通接口开启时，未启用的 /mcp 返回 404（即使带正确密钥）；普通接口可用。
+        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
+        assert_eq!(http_status(port, "POST", "/mcp", Some(key), init), 404);
+        assert_eq!(http_status(port, "GET", "/status", Some(key), ""), 503);
+        assert_eq!(http_status(port, "GET", "/status", None, ""), 401);
+
+        // 再开启 MCP：两个开关同时为 true，共用同一端口与密钥。
+        let state = ctrl.set_service(true, true, Some(port as i64), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["service"]["http_enabled"], true);
+        assert_eq!(state["service"]["mcp_enabled"], true);
+        assert!(can_connect(port));
+        assert_eq!(http_status(port, "POST", "/mcp", Some(key), init), 200);
+        assert_eq!(http_status(port, "POST", "/mcp", None, init), 401);
+
+        // 只关闭普通接口：MCP 仍在监听，/status 变 404。
+        let state = ctrl.set_service(false, true, Some(port as i64), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], true);
+        assert!(can_connect(port));
+        assert_eq!(http_status(port, "GET", "/status", Some(key), ""), 404);
+        assert_eq!(http_status(port, "POST", "/mcp", Some(key), init), 200);
+
+        // 两个开关都关闭：停止监听、释放端口；配置保留端口/密钥。
+        let state = ctrl.set_service(false, false, Some(port as i64), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], false);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert!(state["service"]["urls"].as_array().unwrap().is_empty());
+        assert!(state["service"]["error"].is_null());
+        assert!(!can_connect(port), "listener should stop when both switches off");
+        let rebound = TcpListener::bind(("0.0.0.0", port));
+        assert!(rebound.is_ok(), "port {port} should be released: {:?}", rebound.err());
+        drop(rebound);
+        let cfg = load_config(&config_path);
+        assert_eq!(cfg["port"], port);
+        assert_eq!(cfg["api_key"], key);
+        assert!(cfg.get("http_enabled").is_none());
+        assert!(cfg.get("mcp_enabled").is_none());
+        assert!(cfg.get("service").is_none());
+
+        // 重启（重新构造 Controller）：端口/密钥保留，开关默认关闭。
+        let restarted = Controller::new_for_test(config_path.clone());
+        let state = restarted.get_state();
+        assert_eq!(state["service"]["enabled"], false);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert_eq!(state["service"]["port"], port);
+        assert_eq!(state["service"]["key"], key);
+        assert!(!can_connect(port));
+    }
+
+    #[test]
+    fn invalid_port_key_or_bind_failure_keeps_both_switches_off_and_listener_stopped() {
+        let temp = TempDir::new("errors");
+        let config_path = temp.config_path();
+        let ctrl = Controller::new_for_test(config_path.clone());
+        let port = free_port();
+        let key = "{{SECRET_3n0d0n54}}";
+
+        let state = ctrl.set_service(true, false, Some(0), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], false);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert!(state["service"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("端口"));
+        assert!(!config_path.exists());
+
+        let state = ctrl.set_service(true, true, Some(port as i64), Some("short".into()));
+        assert_eq!(state["service"]["enabled"], false);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert!(state["service"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("至少需要 8"));
+        assert!(!config_path.exists());
+
+        // 端口被占用：报告监听失败且开关保持关闭。
+        let busy = TcpListener::bind(("0.0.0.0", port)).unwrap();
+        let state = ctrl.set_service(true, false, Some(port as i64), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], false);
+        assert_eq!(state["service"]["http_enabled"], false);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert!(state["service"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("无法监听端口"));
+        assert!(!config_path.exists());
+        drop(busy);
+
+        // 参数错误不会破坏正在运行的服务。
+        let state = ctrl.set_service(true, false, Some(port as i64), Some(key.into()));
+        assert_eq!(state["service"]["enabled"], true);
+        assert!(can_connect(port));
+        let state = ctrl.set_service(false, true, Some(port as i64), Some("short".into()));
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["service"]["http_enabled"], true);
+        assert_eq!(state["service"]["mcp_enabled"], false);
+        assert!(!state["service"]["error"].is_null());
+        assert!(can_connect(port));
+        ctrl.set_service(false, false, None, None);
+        assert!(!can_connect(port));
     }
 }
 

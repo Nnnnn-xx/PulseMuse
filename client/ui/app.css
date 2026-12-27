@@ -847,6 +847,14 @@ h2,
 
 /* ---------- Service tab ---------- */
 
+.service-switches {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .service-form {
   display: flex;
   flex-direction: column;

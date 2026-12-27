@@ -3,6 +3,7 @@
 mod ai;
 mod ble;
 mod controller;
+mod mcp;
 mod model_client;
 mod prompts;
 mod settings;
@@ -79,11 +80,12 @@ fn stop_wave(controller: State<'_, Controller>) -> Value {
 #[tauri::command]
 fn set_service(
     controller: State<'_, Controller>,
-    enabled: bool,
+    http_enabled: bool,
+    mcp_enabled: bool,
     port: Option<i64>,
     api_key: Option<String>,
 ) -> Value {
-    controller.set_service(enabled, port, api_key)
+    controller.set_service(http_enabled, mcp_enabled, port, api_key)
 }
 
 #[tauri::command]
