@@ -2,21 +2,21 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-fn data_base() -> PathBuf {
-    std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("XDG_CONFIG_HOME"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        })
+/// 安装目录：可执行文件所在目录；取不到时退回当前工作目录。
+fn install_dir() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn default_config_path() -> PathBuf {
-    data_base().join("tfrock").join("config.json")
+    install_dir().join("config.json")
 }
 
 pub fn default_ai_db_path() -> PathBuf {
-    data_base().join("tfrock").join("ai.db")
+    install_dir().join("ai.db")
 }
 
 pub fn load_config(path: &Path) -> Value {
@@ -90,5 +90,16 @@ mod tests {
         assert_eq!(cfg["api_key"], "service-key-123");
         assert_eq!(cfg["ai"]["main_model"]["model"], "m");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_paths_live_beside_the_executable() {
+        let exe_dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_path_buf();
+        assert_eq!(default_config_path(), exe_dir.join("config.json"));
+        assert_eq!(default_ai_db_path(), exe_dir.join("ai.db"));
     }
 }
