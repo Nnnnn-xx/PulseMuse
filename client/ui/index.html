@@ -164,12 +164,20 @@
       <section class="card" aria-labelledby="serviceTitle">
         <div class="card-head">
           <h2 id="serviceTitle">服务配置</h2>
-          <label class="switch">
-            <input type="checkbox" id="serviceToggle" aria-label="开启接口服务">
-            <span class="switch-track" aria-hidden="true"></span>
-          </label>
+          <div class="service-switches">
+            <label class="switch" for="serviceHttpToggle">
+              <input type="checkbox" id="serviceHttpToggle" aria-label="开启普通接口">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">普通接口</span>
+            </label>
+            <label class="switch" for="serviceMcpToggle">
+              <input type="checkbox" id="serviceMcpToggle" aria-label="开启 MCP 接口">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">MCP 接口</span>
+            </label>
+          </div>
         </div>
-        <p class="card-desc">开启后其他程序可通过 HTTP 接口控制设备；关闭时仅本程序可控制。</p>
+        <p class="card-desc">普通接口与 MCP 接口可分别开启，共用下面的端口与鉴权密钥。任一开启即对外监听；都关闭时仅本程序可控制。</p>
         <div class="service-form">
           <div class="service-field">
             <label class="field-label" for="servicePort">端口</label>
@@ -191,8 +199,9 @@
           <span class="service-live-dot" aria-hidden="true"></span>
           <span>服务运行中</span>
           <code id="serviceUrl">http://127.0.0.1:8765</code>
+          <code id="serviceMcpUrl" hidden>http://127.0.0.1:8765/mcp</code>
         </div>
-        <p class="service-hint" id="serviceHint">调用时在请求头携带 <code>X-API-Key</code>。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
+        <p class="service-hint" id="serviceHint">普通接口：<code>/status</code>、<code>/vibrate</code>、<code>/mode</code>、<code>/wave</code>、<code>/stop</code>、<code>/heat</code>；MCP 接口：<code>/mcp</code>（Streamable HTTP）。调用时在请求头携带 <code>X-API-Key</code>（兼容 <code>Authorization: Bearer</code>）。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
         <div class="alert alert-inline" id="serviceAlert" role="alert" hidden>
           <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9"/>
