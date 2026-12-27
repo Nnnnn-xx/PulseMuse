@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::memory::{self, InjectionMode, MemoryWriteMode};
 use crate::model_client::{
     ChatMessage, ChatRequest, ChatResult, HttpModelClient, ModelClient, StreamEvent, ToolCall,
 };
@@ -267,6 +268,7 @@ impl AiService {
              CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);",
         )
         .map_err(|e| format!("初始化 AI 数据库失败：{e}"))?;
+        memory::init_schema(&conn)?;
         Ok(AiService {
             inner: Arc::new(AiInner {
                 conn: Mutex::new(conn),
@@ -551,7 +553,11 @@ impl AiService {
             let tx = conn
                 .unchecked_transaction()
                 .map_err(|e| format!("删除会话失败：{e}"))?;
-            // 外键已设 ON DELETE CASCADE；显式清理消息，兼容旧库或外键未生效的连接。
+            // 外键已设 ON DELETE CASCADE；显式清理消息与记忆表，兼容旧库或外键未生效的连接。
+            for table in ["memory_rows", "memory_table_settings", "memory_counters"] {
+                tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])
+                    .map_err(|e| format!("删除会话记忆表失败：{e}"))?;
+            }
             tx.execute("DELETE FROM messages WHERE session_id = ?1", [id])
                 .map_err(|e| format!("删除会话消息失败：{e}"))?;
             let changed = tx
@@ -563,6 +569,114 @@ impl AiService {
             tx.commit().map_err(|e| format!("删除会话失败：{e}"))?;
         }
         self.get_state()
+    }
+
+    /// 列出某会话的 9 张核心记忆表（含行数、当前注入方式、列定义与完整规则）。
+    #[allow(dead_code)]
+    pub fn memory_list_tables(&self, session_id: i64) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::list_tables_value(&conn, session_id)
+    }
+
+    /// 查看单张记忆表的完整定义与当前注入方式。
+    #[allow(dead_code)]
+    pub fn memory_describe_table(&self, session_id: i64, table_id: &str) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::describe_table_value(&conn, session_id, table_id)
+    }
+
+    /// 读取某会话某张表的全部行（row_id 升序）。
+    #[allow(dead_code)]
+    pub fn memory_table_rows(&self, session_id: i64, table_id: &str) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::rows_value(&conn, session_id, table_id)
+    }
+
+    /// 原子批量写入记忆表行；调用方显式传入权限模式（用户窗口/普通整理/压缩）。
+    #[allow(dead_code)]
+    pub fn memory_upsert_rows(
+        &self,
+        session_id: i64,
+        table_id: &str,
+        rows: &[Value],
+        mode: MemoryWriteMode,
+    ) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::upsert_rows(&conn, session_id, table_id, rows, mode)
+    }
+
+    /// 删除记忆表行；权限先于执行，未找到的 id 会在结果中列明。
+    #[allow(dead_code)]
+    pub fn memory_delete_rows(
+        &self,
+        session_id: i64,
+        table_id: &str,
+        row_ids: &[i64],
+        mode: MemoryWriteMode,
+    ) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::delete_rows(&conn, session_id, table_id, row_ids, mode)
+    }
+
+    /// 保存某会话某张表的注入方式。
+    #[allow(dead_code)]
+    pub fn memory_set_injection_mode(
+        &self,
+        session_id: i64,
+        table_id: &str,
+        mode: &str,
+    ) -> Result<Value, String> {
+        let parsed = InjectionMode::parse(mode)?;
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        let def = memory::table_def(table_id)?;
+        memory::set_injection_mode(&conn, session_id, def.id, parsed)?;
+        Ok(json!({
+            "ok": true,
+            "session_id": session_id,
+            "table": def.id,
+            "table_name": def.name,
+            "injection_mode": parsed.as_str(),
+            "injection_mode_label": parsed.label(),
+            "default_injection": def.default_injection.as_str(),
+        }))
+    }
+
+    /// 读取某会话某张表的当前生效注入方式。
+    #[allow(dead_code)]
+    pub fn memory_injection_mode(
+        &self,
+        session_id: i64,
+        table_id: &str,
+    ) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        let def = memory::table_def(table_id)?;
+        let mode = memory::effective_injection_mode(&conn, session_id, def)?;
+        Ok(json!({
+            "ok": true,
+            "session_id": session_id,
+            "table": def.id,
+            "injection_mode": mode.as_str(),
+            "injection_mode_label": mode.label(),
+            "default_injection": def.default_injection.as_str(),
+        }))
+    }
+
+    /// 按注入配置与近期关键词上下文生成记忆表注入文本（供提示词与测试使用）。
+    pub fn memory_injection_text(
+        &self,
+        session_id: i64,
+        keyword_context: &str,
+    ) -> Result<String, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::injection_text_for_session(&conn, session_id, keyword_context)
     }
 
     pub fn messages(&self, session_id: i64) -> Result<Value, String> {
@@ -702,13 +816,16 @@ impl AiService {
         context: &SessionContext,
         history: &[MessageRow],
         skill: &str,
+        memory_injection: &str,
     ) -> ChatRequest {
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
                 skill: Some(skill),
                 persona: &context.persona,
                 worldbook: context.worldbook.as_deref(),
-                ..Default::default()
+                memory_rules: Some(memory::memory_rules_prompt()),
+                memory_injection: Some(memory_injection),
+                memory_conflict_rules: Some(memory::MEMORY_CONFLICT_RULES),
             },
         ))];
         let conversation: Vec<ChatMessage> = history
@@ -721,7 +838,7 @@ impl AiService {
             model: cfg.model.clone(),
             api_key: cfg.api_key.clone(),
             messages,
-            tools: toy_tool_definitions(),
+            tools: main_tool_definitions(),
         }
     }
 
@@ -746,9 +863,14 @@ impl AiService {
     }
 
     /// 把模型返回的工具调用交给共享工具层执行；任何失败都转成模型可读的工具结果文本。
-    fn execute_tool_call(&self, call: &ToolCall) -> String {
+    fn execute_tool_call(&self, session_id: i64, call: &ToolCall) -> String {
         let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
-            execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)
+            if memory::is_memory_read_tool(&call.function.name) {
+                let conn = self.inner.conn.lock().unwrap();
+                memory::execute_memory_read_tool(&conn, session_id, &call.function.name, &args)
+            } else {
+                execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)
+            }
         });
         match result {
             Ok(value) => value.to_string(),
@@ -764,10 +886,27 @@ impl AiService {
         cfg: &MainModelConfig,
         context: &SessionContext,
         history: &[MessageRow],
+        current_input: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<ChatResult, String> {
         let skill = read_skill(&self.inner.config_path);
-        let base = self.build_request(cfg, context, history, &skill);
+        let conversation: Vec<ChatMessage> = history
+            .iter()
+            .map(|row| ChatMessage::new(row.role.clone(), row.content.clone()))
+            .collect();
+        let window = conversation_window(&conversation);
+        let mut keyword_context = window
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let trimmed_input = current_input.trim();
+        if !trimmed_input.is_empty() {
+            keyword_context.push('\n');
+            keyword_context.push_str(trimmed_input);
+        }
+        let memory_injection = self.memory_injection_text(session_id, &keyword_context)?;
+        let base = self.build_request(cfg, context, history, &skill, &memory_injection);
         let tools = base.tools;
         let mut messages = base.messages;
         let mut accumulated = String::new();
@@ -834,7 +973,7 @@ impl AiService {
                         ..Default::default()
                     });
                 }
-                let tool_content = self.execute_tool_call(call);
+                let tool_content = self.execute_tool_call(session_id, call);
                 messages.push(ChatMessage {
                     role: "tool".into(),
                     content: tool_content,
@@ -886,7 +1025,15 @@ impl AiService {
             Ok(rows) => rows,
             Err(err) => return finish_error(err),
         };
-        let result = self.run_tool_loop(session_id, &request_id, &cfg, &context, &history, cancel);
+        let result = self.run_tool_loop(
+            session_id,
+            &request_id,
+            &cfg,
+            &context,
+            &history,
+            &content,
+            cancel,
+        );
         match result {
             Ok(result) if result.cancelled => {
                 let partial = result.content;
@@ -952,8 +1099,21 @@ impl AiService {
         };
 
         let prior_history = &history[..history.len() - 1];
-        let result =
-            self.run_tool_loop(session_id, &request_id, &cfg, &context, prior_history, cancel);
+        let current_input = prior_history
+            .iter()
+            .rev()
+            .find(|row| row.role == "user")
+            .map(|row| row.content.clone())
+            .unwrap_or_default();
+        let result = self.run_tool_loop(
+            session_id,
+            &request_id,
+            &cfg,
+            &context,
+            prior_history,
+            &current_input,
+            cancel,
+        );
         match result {
             Ok(result) if result.cancelled => {
                 let partial = result.content;
@@ -1017,6 +1177,25 @@ impl AiService {
             "request_id": stopped,
         }))
     }
+}
+
+fn ensure_session_exists(conn: &Connection, session_id: i64) -> Result<(), String> {
+    let exists: Option<i64> = conn
+        .query_row("SELECT id FROM sessions WHERE id = ?1", [session_id], |row| {
+            row.get(0)
+        })
+        .optional()
+        .map_err(|e| format!("读取会话失败：{e}"))?;
+    if exists.is_none() {
+        return Err("会话不存在".into());
+    }
+    Ok(())
+}
+
+fn main_tool_definitions() -> Vec<Value> {
+    let mut definitions = toy_tool_definitions();
+    definitions.extend(memory::memory_tool_definitions());
+    definitions
 }
 
 fn required(value: &str, message: &str) -> Result<String, String> {
@@ -1550,8 +1729,16 @@ mod tests {
             .collect();
         assert_eq!(
             tool_names,
-            vec!["vibrate", "wave", "stop", "get_status"],
-            "main model tools must be exactly the four toy tools"
+            vec![
+                "vibrate",
+                "wave",
+                "stop",
+                "get_status",
+                "table_list",
+                "table_describe",
+                "table_read"
+            ],
+            "main model tools must be exactly the four toy tools plus three read-only memory tools"
         );
         assert_eq!(request.messages.len(), 2);
         assert_eq!(request.messages[0].role, "system");
@@ -1563,8 +1750,12 @@ mod tests {
         let skill_end = system.find("## 可用工具").unwrap();
         let persona = system.find("你是女仆小春").unwrap();
         let worldbook = system.find("海边的魔法学园").unwrap();
+        let memory_rules = system.find("【记忆表规则】").unwrap();
+        let memory_conflict = system.find("【记忆表使用说明】").unwrap();
         assert!(base < skill && skill_end < persona && persona < worldbook, "{system}");
+        assert!(worldbook < memory_rules && memory_rules < memory_conflict, "{system}");
         assert!(system.starts_with("你正在进行角色扮演"));
+        assert!(system.contains("阶段性整理的快照"));
 
         let events = sink.events();
         assert_eq!(
@@ -2333,5 +2524,891 @@ mod tests {
             contents(&svc.messages(sid).unwrap()),
             contents(&snapshot)
         );
+    }
+
+    fn valid_row_for(table_id: &str) -> Value {
+        match table_id {
+            "protagonist_info" => json!({
+                "姓名": "主角甲",
+                "性别": "男",
+                "生日": "2004-05-01",
+                "外貌特征": "短黑发，灰色眼睛，黑色外套",
+                "身份背景": "学生，擅长射箭",
+                "近况": "刚睡醒",
+                "瑟瑟能量": 1
+            }),
+            "romance_targets" => json!({
+                "姓名": "Aria",
+                "性别": "女",
+                "生日": "2006-08-12",
+                "一句话介绍": "转校生",
+                "外貌特征": "冷白肤色，黑色长直发，灰蓝色眼眸，五官清冷",
+                "身份": "学生",
+                "语言风格和口癖": "说话轻柔",
+                "对主角态度": "关系：恋人；态度：好像不讨厌待在一起，但也说不好是习惯还是别的。",
+                "过往经历": "Aria的秘密过往",
+                "最近亲密互动": "无"
+            }),
+            "important_characters" => json!({
+                "姓名": "校长",
+                "性别": "男",
+                "生日": "1966-04-18",
+                "一句话介绍": "学院的神秘校长",
+                "外貌特征": "白发，手持手杖，目光深邃",
+                "身份": "校长",
+                "语言风格和口癖": "说话不紧不慢",
+                "对主角态度": "关系：师生；态度：礼貌但透着距离感",
+                "过往经历": "知晓学院的许多秘密"
+            }),
+            "character_relations" => json!({
+                "人物A": "Aria",
+                "人物B": "校长",
+                "关系类型": "师徒",
+                "相互看法": "Aria敬畏校长；校长视她为可造之才",
+                "起因备注": "入学考核中校长亲自收她为徒",
+                "关系状态": "相处日笃，训练从严"
+            }),
+            "present_characters" => json!({
+                "姓名": "Aria",
+                "当前状态": "靠在窗边看书",
+                "内心想法": "有点在意他",
+                "下一步打算": "等他先开口",
+                "当前穿搭": "校服搭配针织开衫",
+                "上装": "奶白色薄针织开衫，布料柔软贴肤",
+                "下装": "深蓝色百褶裙，裙摆随动作轻晃",
+                "内衣/内裤": "浅色棉质内衣与配套内裤",
+                "袜子": "白色及膝袜",
+                "鞋子": "棕色乐福鞋",
+                "饰品": "红色发绳",
+                "情绪": "开心"
+            }),
+            "instant_physiology" => json!({
+                "姓名": "Aria",
+                "胸部": "平稳",
+                "下体": "平稳"
+            }),
+            "nsfw_info" => json!({
+                "姓名": "Aria",
+                "身高/体重": "162cm / 48kg,纤细轻盈",
+                "三围/罩杯": "B82(B杯)-W58-H84,腰线明显",
+                "身材与特异性征": "Aria身体基线",
+                "性爱接受度和XP倾向": "被动接受，易被温柔引导",
+                "性经验程度": "缺乏经验",
+                "下体状态": "分泌基线正常",
+                "后庭状态": "未开发",
+                "泌乳/体液状态": "正常",
+                "床上淫语风格": "声音轻，容易脸红",
+                "羞耻点/心理防线": "被直视时容易崩溃",
+                "调教值": 0,
+                "性爱次数": 0,
+                "最近性行为": "无",
+                "对主角的称呼": "学长"
+            }),
+            "romance_diary" => json!({
+                "写作角色": "Aria",
+                "关联角色": "主角",
+                "日记内容": "Aria日记内容",
+                "发生时间": "2024-04-01 12:30",
+                "事件类型": "初次相遇"
+            }),
+            "chronicle" => json!({
+                "编码索引": "AM0001",
+                "时间跨度": "2026-02-04 08:00 ~ 2026-02-04 08:30",
+                "概览": "Aria在教室",
+                "纪要": "纪要正文内容",
+                "重要对话": "Aria：你也在这里吃饭啊。"
+            }),
+            other => panic!("unknown table {other}"),
+        }
+    }
+
+    fn set_field(row: Value, field: &str, value: Value) -> Value {
+        let mut obj = row.as_object().unwrap().clone();
+        obj.insert(field.to_string(), value);
+        Value::Object(obj)
+    }
+
+    fn seed_plain_session(svc: &AiService) -> i64 {
+        let state = svc.create_persona("测试人设", "测试人设内容").unwrap();
+        let pid = state["personas"].as_array().unwrap().last().unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let state = svc.create_session(Some("记忆会话"), pid, None).unwrap();
+        state["sessions"].as_array().unwrap().last().unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    #[test]
+    fn system_prompt_contains_ordered_memory_rules_injection_conflict_and_read_only_tools() {
+        let env = TempEnv::new("memory-prompt");
+        let (svc, model, _) = chat_service(&env, vec![Script::Chunks(vec!["收到".into()])]);
+        let (sid, _, _) = seed_session(&svc);
+        for id in [
+            "protagonist_info",
+            "romance_targets",
+            "important_characters",
+            "character_relations",
+            "present_characters",
+            "instant_physiology",
+            "nsfw_info",
+            "romance_diary",
+            "chronicle",
+        ] {
+            svc.memory_upsert_rows(sid, id, &[valid_row_for(id)], MemoryWriteMode::User)
+                .unwrap();
+        }
+        let mika = set_field(valid_row_for("romance_targets"), "姓名", json!("Mika"));
+        let mika = set_field(mika, "过往经历", json!("Mika的秘密过往"));
+        svc.memory_upsert_rows(sid, "romance_targets", &[mika], MemoryWriteMode::User)
+            .unwrap();
+
+        svc.send_message(sid, "Aria和校长在教室说话", "req-memory")
+            .unwrap();
+        let requests = model.requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        let tool_names: Vec<&str> = request
+            .tools
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            tool_names,
+            vec![
+                "vibrate",
+                "wave",
+                "stop",
+                "get_status",
+                "table_list",
+                "table_describe",
+                "table_read"
+            ]
+        );
+        assert!(!tool_names.contains(&"table_upsert"));
+        assert!(!tool_names.contains(&"table_delete"));
+
+        let system = &request.messages[0].content;
+        let base = system.find("你正在进行角色扮演").unwrap();
+        let skill = system.find("TF-ROCK 控制规则").unwrap();
+        let persona = system.find("你是女仆小春").unwrap();
+        let worldbook = system.find("海边的魔法学园").unwrap();
+        let rules = system.find("【记忆表规则】").unwrap();
+        let injection = system.find("【记忆表内容】").unwrap();
+        let conflict = system.find("【记忆表使用说明】").unwrap();
+        assert!(
+            base < skill && skill < persona && persona < worldbook && worldbook < rules
+                && rules < injection && injection < conflict,
+            "{system}"
+        );
+        // 九张表规则与文风/格式示例。
+        for name in [
+            "主角信息表",
+            "恋爱对象表",
+            "重要角色表",
+            "人物关系表",
+            "在场角色表",
+            "即时生理反应表",
+            "NSFW信息表",
+            "恋爱日记表",
+            "纪要表",
+        ] {
+            assert!(system.contains(name), "missing rule for {name}");
+        }
+        for example in [
+            "好像不讨厌待在一起，但也说不好是习惯还是别的",
+            "这段话是否可以被摄像头原样拍下来",
+            "strikethrough",
+            "性行为事实清单",
+            "肤色、发型、发色、瞳色",
+        ] {
+            assert!(system.contains(example), "missing example {example}");
+        }
+        // 注入内容：整表、索引、关键词命中整行。
+        let injection_text = &system[injection..conflict];
+        assert!(injection_text.contains("主角甲"), "{injection_text}");
+        assert!(injection_text.contains("刚睡醒"), "{injection_text}");
+        assert!(injection_text.contains("外貌特征：短黑发，灰色眼睛，黑色外套"), "{injection_text}");
+        assert!(injection_text.contains("靠在窗边看书"), "{injection_text}");
+        assert!(injection_text.contains("情绪：开心"), "{injection_text}");
+        assert!(injection_text.contains("胸部：平稳"), "{injection_text}");
+        assert!(injection_text.contains("恋爱对象表（romance_targets）· 索引"), "{injection_text}");
+        assert!(injection_text.contains("姓名=Aria") && injection_text.contains("姓名=Mika"), "{injection_text}");
+        assert!(injection_text.contains("关键词命中行"), "{injection_text}");
+        assert!(injection_text.contains("Aria的秘密过往"), "{injection_text}");
+        assert!(!injection_text.contains("Mika的秘密过往"), "{injection_text}");
+        assert!(injection_text.contains("关系类型：师徒"), "{injection_text}");
+        assert!(injection_text.contains("Aria身体基线"), "{injection_text}");
+        assert!(injection_text.contains("Aria日记内容"), "{injection_text}");
+        assert!(injection_text.contains("编码索引=AM0001"), "{injection_text}");
+        assert!(!injection_text.contains("纪要正文内容"), "{injection_text}");
+        // 冲突/查表规则。
+        for needle in [
+            "阶段性整理的快照",
+            "最近 5 个来回",
+            "以最近文本为准",
+            "不要向用户提及",
+            "table_list",
+            "table_describe",
+            "table_read",
+        ] {
+            assert!(system[conflict..].contains(needle), "missing {needle}");
+        }
+    }
+
+    #[test]
+    fn keyword_matching_uses_recent_five_exchanges_current_input_index_always_and_mode_switch() {
+        let env = TempEnv::new("memory-window");
+        let scripts: Vec<Script> = (1..=9)
+            .map(|i| Script::Chunks(vec![format!("回复{i}")]))
+            .collect();
+        let (svc, model, _) = chat_service(&env, scripts);
+        let (sid, _, _) = seed_session(&svc);
+        svc.memory_upsert_rows(
+            sid,
+            "romance_targets",
+            &[valid_row_for("romance_targets")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+
+        for i in 1..=6 {
+            let input = if i == 1 { "Aria出场" } else { "无关对话" };
+            svc.send_message(sid, input, &format!("req-{i}")).unwrap();
+        }
+        let requests = model.requests();
+        // 第 1 条：当前输入含 Aria，命中整行。
+        assert!(requests[0].messages[0].content.contains("Aria的秘密过往"));
+        // 第 6 条：含 Aria 的第 1 轮已离开最近 5 个来回窗口，只剩索引。
+        let sixth = &requests[5].messages[0].content;
+        assert!(sixth.contains("恋爱对象表（romance_targets）· 索引"), "{sixth}");
+        assert!(sixth.contains("姓名=Aria"), "{sixth}");
+        assert!(!sixth.contains("Aria的秘密过往"), "{sixth}");
+        assert!(!sixth.contains("关键词命中行"), "{sixth}");
+
+        // 当前输入命中关键词。
+        svc.send_message(sid, "Aria走过来", "req-7").unwrap();
+        let seventh = &model.requests()[6].messages[0].content;
+        assert!(seventh.contains("Aria的秘密过往"), "{seventh}");
+        assert!(seventh.contains("关键词命中行"), "{seventh}");
+
+        // 切换到仅工具读取：不注入行/索引，但规则仍在系统提示中。
+        svc.memory_set_injection_mode(sid, "romance_targets", "tool_only")
+            .unwrap();
+        svc.send_message(sid, "Aria又来", "req-8").unwrap();
+        let eighth = &model.requests()[7].messages[0].content;
+        assert!(eighth.contains("【记忆表规则】"), "{eighth}");
+        assert!(eighth.contains("记录对主角有恋爱关系或潜在恋爱关系"), "{eighth}");
+        assert!(!eighth.contains("【恋爱对象表（romance_targets）· 索引】"), "{eighth}");
+        assert!(!eighth.contains("关键词命中行"), "{eighth}");
+        assert!(!eighth.contains("整表"), "{eighth}");
+        assert!(!eighth.contains("Aria的秘密过往"), "{eighth}");
+
+        // 切回索引+关键词（可任意切换三种模式）；规则部分始终保留。
+        svc.memory_set_injection_mode(sid, "romance_targets", "index_keyword")
+            .unwrap();
+        svc.send_message(sid, "Aria来了", "req-9").unwrap();
+        let ninth = &model.requests()[8].messages[0].content;
+        assert!(ninth.contains("恋爱对象表（romance_targets）· 索引"), "{ninth}");
+        assert!(ninth.contains("Aria的秘密过往"), "{ninth}");
+    }
+
+    #[test]
+    fn upsert_singleton_name_unordered_relation_chronicle_diary_and_partial_merge() {
+        let env = TempEnv::new("memory-upsert");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+
+        // 主角信息表：单行 row_id=1，首次插入补齐默认值，后续只更新唯一行。
+        let mut protagonist = valid_row_for("protagonist_info");
+        protagonist.as_object_mut().unwrap().remove("近况");
+        protagonist.as_object_mut().unwrap().remove("瑟瑟能量");
+        let res = svc
+            .memory_upsert_rows(sid, "protagonist_info", &[protagonist], MemoryWriteMode::User)
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 1);
+        assert_eq!(res["rows"][0]["action"], "inserted");
+        let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["近况"], "一切如常");
+        assert_eq!(rows["rows"][0]["瑟瑟能量"], 0);
+
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "protagonist_info",
+                &[json!({"row_id": 1, "近况": "有点困"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["action"], "updated");
+        assert_eq!(res["rows"][0]["外貌特征"], "短黑发，灰色眼睛，黑色外套");
+        assert_eq!(res["rows"][0]["近况"], "有点困");
+
+        // 不带 row_id 也落到唯一行；不能插入第二行。
+        svc.memory_upsert_rows(
+            sid,
+            "protagonist_info",
+            &[json!({"瑟瑟能量": 2, "近况": "休息好了"})],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["瑟瑟能量"], 2);
+        assert_eq!(rows["rows"][0]["近况"], "休息好了");
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "protagonist_info",
+                &[json!({"row_id": 2, "近况": "非法"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("row_id=1") && err.contains("单行"), "{err}");
+
+        // 姓名唯一键 + 部分合并。
+        let mika = set_field(valid_row_for("romance_targets"), "姓名", json!("Mika"));
+        svc.memory_upsert_rows(
+            sid,
+            "romance_targets",
+            &[valid_row_for("romance_targets"), mika],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_targets",
+                &[json!({"姓名": "Aria", "最近亲密互动": "2024-04-01：一起吃饭"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 1);
+        assert_eq!(res["rows"][0]["action"], "updated");
+        assert_eq!(res["rows"][0]["外貌特征"], "冷白肤色，黑色长直发，灰蓝色眼眸，五官清冷");
+        assert_eq!(res["rows"][0]["最近亲密互动"], "2024-04-01：一起吃饭");
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_targets",
+                &[json!({"row_id": 2, "姓名": "Aria"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("已存在") && err.contains("姓名"), "{err}");
+
+        // 整批原子：第 2 行失败时第 1 行也不提交。
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_targets",
+                &[
+                    json!({"姓名": "第三人"}),
+                    json!({"姓名": "第四人", "未知列": "x"}),
+                ],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("第 2 行") && err.contains("未知列"), "{err}");
+        let rows = svc.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(rows["total_rows"], 2);
+
+        // 人物关系：无序对、A ≠ B。
+        let rel = valid_row_for("character_relations");
+        svc.memory_upsert_rows(sid, "character_relations", &[rel], MemoryWriteMode::User)
+            .unwrap();
+        let swapped = json!({
+            "人物A": "校长",
+            "人物B": "Aria",
+            "关系类型": "师徒",
+            "关系状态": "相处日笃，训练从严"
+        });
+        let res = svc
+            .memory_upsert_rows(sid, "character_relations", &[swapped], MemoryWriteMode::User)
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 1);
+        assert_eq!(res["rows"][0]["action"], "updated");
+        let rows = svc.memory_table_rows(sid, "character_relations").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["关系状态"], "相处日笃，训练从严");
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "character_relations",
+                &[json!({"人物A": "校长", "人物B": "校长", "关系类型": "自己"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("不能相同"), "{err}");
+
+        // 纪要：编码索引唯一、格式，普通整理禁止更新/合并。
+        svc.memory_upsert_rows(sid, "chronicle", &[valid_row_for("chronicle")], MemoryWriteMode::User)
+            .unwrap();
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "chronicle",
+                &[json!({"编码索引": "AM0001", "概览": "试图更新"})],
+                MemoryWriteMode::AiNormal,
+            )
+            .unwrap_err();
+        assert!(err.contains("禁止更新"), "{err}");
+        let second_chronicle = set_field(valid_row_for("chronicle"), "编码索引", json!("AM0002"));
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "chronicle",
+                &[second_chronicle],
+                MemoryWriteMode::AiNormal,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 2);
+        assert_eq!(res["rows"][0]["action"], "inserted");
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "chronicle",
+                &[json!({"row_id": 2, "编码索引": "AM0001"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("已存在") && err.contains("AM0001"), "{err}");
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "chronicle",
+                &[json!({"编码索引": "AM1"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("编码索引") && err.contains("AM"), "{err}");
+
+        // 恋爱日记：自动多行 row_id、普通整理只能新增、row_id 不复用、部分合并。
+        let diary1 = valid_row_for("romance_diary");
+        let diary2 = set_field(diary1.clone(), "日记内容", json!("第二篇日记内容"));
+        let res = svc
+            .memory_upsert_rows(sid, "romance_diary", &[diary1.clone(), diary2], MemoryWriteMode::User)
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 1);
+        assert_eq!(res["rows"][1]["row_id"], 2);
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_diary",
+                &[json!({"row_id": 1, "日记内容": "禁止更新"})],
+                MemoryWriteMode::AiNormal,
+            )
+            .unwrap_err();
+        assert!(err.contains("禁止更新"), "{err}");
+        let res = svc
+            .memory_upsert_rows(sid, "romance_diary", &[diary1], MemoryWriteMode::AiNormal)
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 3);
+        let res = svc
+            .memory_delete_rows(sid, "romance_diary", &[2, 999], MemoryWriteMode::User)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([2]));
+        assert_eq!(res["not_found"], json!([999]));
+        // 删除最高 row_id 后也不复用。
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_diary",
+                &[set_field(valid_row_for("romance_diary"), "日记内容", json!("第三篇"))],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["row_id"], 4);
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_diary",
+                &[json!({"row_id": 1, "日记内容": "用户改写的日记"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["写作角色"], "Aria");
+        assert_eq!(res["rows"][0]["日记内容"], "用户改写的日记");
+    }
+
+    #[test]
+    fn memory_permissions_matrix_and_delete_rules() {
+        let env = TempEnv::new("memory-perm");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+
+        // 普通整理：仅在场角色表/即时生理反应表可删。
+        svc.memory_upsert_rows(sid, "present_characters", &[valid_row_for("present_characters")], MemoryWriteMode::User)
+            .unwrap();
+        let res = svc
+            .memory_delete_rows(sid, "present_characters", &[1], MemoryWriteMode::AiNormal)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([1]));
+        svc.memory_upsert_rows(sid, "instant_physiology", &[valid_row_for("instant_physiology")], MemoryWriteMode::User)
+            .unwrap();
+        let res = svc
+            .memory_delete_rows(sid, "instant_physiology", &[1], MemoryWriteMode::AiNormal)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([1]));
+        svc.memory_upsert_rows(sid, "romance_targets", &[valid_row_for("romance_targets")], MemoryWriteMode::User)
+            .unwrap();
+        for table in ["romance_targets", "important_characters", "nsfw_info", "character_relations", "romance_diary", "chronicle", "protagonist_info"] {
+            let err = svc
+                .memory_delete_rows(sid, table, &[1], MemoryWriteMode::AiNormal)
+                .unwrap_err();
+            assert!(err.contains("禁止 AI 删除"), "{table}: {err}");
+        }
+
+        // 压缩模式：纪要/日记可新增/更新/删除；其他表只能改写已有行，不能新增/删除。
+        let diary_id = svc
+            .memory_upsert_rows(sid, "romance_diary", &[valid_row_for("romance_diary")], MemoryWriteMode::Compression)
+            .unwrap()["rows"][0]["row_id"]
+            .as_i64()
+            .unwrap();
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_diary",
+                &[json!({"row_id": diary_id, "日记内容": "压缩后的日记"})],
+                MemoryWriteMode::Compression,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["action"], "updated");
+        let res = svc
+            .memory_delete_rows(sid, "romance_diary", &[diary_id], MemoryWriteMode::Compression)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([diary_id]));
+
+        let second_chronicle = set_field(valid_row_for("chronicle"), "编码索引", json!("AM0002"));
+        let code_id = svc
+            .memory_upsert_rows(sid, "chronicle", &[second_chronicle], MemoryWriteMode::Compression)
+            .unwrap()["rows"][0]["row_id"]
+            .as_i64()
+            .unwrap();
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "chronicle",
+                &[json!({"row_id": code_id, "概览": "压缩合并后的概览"})],
+                MemoryWriteMode::Compression,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["action"], "updated");
+        let res = svc
+            .memory_delete_rows(sid, "chronicle", &[code_id], MemoryWriteMode::Compression)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([code_id]));
+
+        // 压缩模式其它表：可更新已有行，不允许新增或删除。
+        svc.memory_upsert_rows(sid, "romance_targets", &[valid_row_for("romance_targets")], MemoryWriteMode::User)
+            .unwrap();
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_targets",
+                &[json!({"row_id": 1, "最近亲密互动": "压缩更新"})],
+                MemoryWriteMode::Compression,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["action"], "updated");
+        let err = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_targets",
+                &[set_field(valid_row_for("romance_targets"), "姓名", json!("新人"))],
+                MemoryWriteMode::Compression,
+            )
+            .unwrap_err();
+        assert!(err.contains("不允许新增"), "{err}");
+        let err = svc
+            .memory_delete_rows(sid, "romance_targets", &[1], MemoryWriteMode::Compression)
+            .unwrap_err();
+        assert!(err.contains("禁止删除"), "{err}");
+        // 在场/即时压缩模式不允许新增。
+        for table in ["present_characters", "instant_physiology"] {
+            let err = svc
+                .memory_upsert_rows(
+                    sid,
+                    table,
+                    &[valid_row_for(table)],
+                    MemoryWriteMode::Compression,
+                )
+                .unwrap_err();
+            assert!(err.contains("不允许新增"), "{table}: {err}");
+        }
+        // 压缩模式允许删除在场/即时行。
+        svc.memory_upsert_rows(sid, "present_characters", &[valid_row_for("present_characters")], MemoryWriteMode::User)
+            .unwrap();
+        let res = svc
+            .memory_delete_rows(sid, "present_characters", &[2], MemoryWriteMode::Compression)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([2]));
+
+        // 用户窗口始终允许删除任意表。
+        let res = svc
+            .memory_delete_rows(sid, "romance_targets", &[1], MemoryWriteMode::User)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([1]));
+    }
+
+    #[test]
+    fn memory_validation_covers_all_nine_tables_formats_and_name_uniques() {
+        let env = TempEnv::new("memory-validate");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+
+        for def in memory::tables() {
+            let valid = valid_row_for(def.id);
+            assert!(
+                memory::parse_row_input(def, &valid).is_ok(),
+                "{} valid row must pass",
+                def.id
+            );
+            // 未知列。
+            let bad = set_field(valid.clone(), "不存在列", json!("x"));
+            let err = memory::parse_row_input(def, &bad).unwrap_err();
+            assert!(err.contains("未知列") && err.contains("可用列"), "{}: {err}", def.id);
+            // 类型错误：文本列给数字。
+            if let Some(col) = def.columns.iter().find(|col| col.kind != memory::ColumnType::Int) {
+                let bad = set_field(valid.clone(), col.name, json!(123));
+                let err = memory::parse_row_input(def, &bad).unwrap_err();
+                assert!(err.contains(col.name) && err.contains("类型错误"), "{}: {err}", def.id);
+            }
+            // 长度超限：按 Unicode 字符计数。
+            if let Some(col) = def.columns.iter().find(|col| col.max_len.is_some()) {
+                let bad = set_field(valid.clone(), col.name, json!("字".repeat(col.max_len.unwrap() + 1)));
+                let err = memory::parse_row_input(def, &bad).unwrap_err();
+                assert!(
+                    err.contains(col.name) && err.contains("超长") && err.contains(&col.max_len.unwrap().to_string()),
+                    "{}: {err}",
+                    def.id
+                );
+            }
+            // 格式/枚举错误（每张带格式约束的表都覆盖）。
+            for col in def.columns.iter().filter_map(|col| col.format.map(|f| (col, f))) {
+                let invalid = match col.1 {
+                    memory::Format::Birthday => "2000-13-40",
+                    memory::Format::Attitude => "恋人",
+                    memory::Format::Emotion => "未知情绪",
+                    memory::Format::DiaryEventType => "未知事件",
+                    memory::Format::ChronicleCode => "BAD",
+                    memory::Format::TimeSpan => "2026-02-04 08:00 - 2026-02-04 08:30",
+                    memory::Format::DiaryTime => "2024/04/01 12:30",
+                    memory::Format::DiaryContent => "<b>不允许</b>",
+                };
+                let bad = set_field(valid.clone(), col.0.name, json!(invalid));
+                let err = memory::parse_row_input(def, &bad).unwrap_err();
+                assert!(err.contains(col.0.name), "{}: {err}", def.id);
+            }
+        }
+
+        // 五张姓名唯一键表：空姓名与改名为已有姓名。
+        for table in [
+            "romance_targets",
+            "important_characters",
+            "present_characters",
+            "instant_physiology",
+            "nsfw_info",
+        ] {
+            let first = set_field(valid_row_for(table), "姓名", json!("甲角色"));
+            let second = set_field(valid_row_for(table), "姓名", json!("乙角色"));
+            svc.memory_upsert_rows(sid, table, &[first, second], MemoryWriteMode::User)
+                .unwrap();
+            let err = svc
+                .memory_upsert_rows(
+                    sid,
+                    table,
+                    &[json!({"row_id": 2, "姓名": "甲角色"})],
+                    MemoryWriteMode::User,
+                )
+                .unwrap_err();
+            assert!(err.contains("已存在") && err.contains("甲角色"), "{table}: {err}");
+            let err = svc
+                .memory_upsert_rows(
+                    sid,
+                    table,
+                    &[set_field(valid_row_for(table), "姓名", json!("   "))],
+                    MemoryWriteMode::User,
+                )
+                .unwrap_err();
+            assert!(err.contains("姓名") && err.contains("不能为空"), "{table}: {err}");
+        }
+
+        // 跨表/跨会话隔离、重开持久化、会话删除级联。
+        let s2 = seed_plain_session(&svc);
+        svc.memory_set_injection_mode(sid, "romance_targets", "tool_only")
+            .unwrap();
+        let reopened = service(&env);
+        assert_eq!(
+            reopened.memory_injection_mode(sid, "romance_targets").unwrap()["injection_mode"],
+            "tool_only"
+        );
+        assert_eq!(
+            reopened.memory_injection_mode(s2, "romance_targets").unwrap()["injection_mode"],
+            "index_keyword"
+        );
+        let described = reopened.memory_describe_table(s2, "romance_targets").unwrap();
+        assert_eq!(described["id"], "romance_targets");
+        assert_eq!(described["default_injection"], "index_keyword");
+        let rows1 = reopened.memory_table_rows(sid, "romance_targets").unwrap();
+        let rows2 = reopened.memory_table_rows(s2, "romance_targets").unwrap();
+        assert_eq!(rows1["total_rows"], 2);
+        assert_eq!(rows2["total_rows"], 0);
+
+        reopened.delete_session(sid).unwrap();
+        assert!(reopened.memory_list_tables(sid).unwrap_err().contains("会话不存在"));
+        let conn = Connection::open(env.db()).unwrap();
+        for table in ["memory_rows", "memory_table_settings", "memory_counters"] {
+            let count: i64 = conn
+                .query_row(
+                    &format!("SELECT COUNT(*) FROM {table} WHERE session_id = ?1"),
+                    [sid],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(count, 0, "{table} must cascade on session delete");
+        }
+    }
+
+    #[test]
+    fn fake_model_calls_read_only_memory_tools_for_injected_and_uninjected_tables() {
+        let env = TempEnv::new("memory-tools");
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call("m1", "table_list", "{}"),
+                    tool_call("m2", "table_describe", "{\"table\":\"nsfw_info\"}"),
+                    tool_call("m3", "table_read", "{\"table\":\"nsfw_info\"}"),
+                    tool_call(
+                        "m4",
+                        "table_read",
+                        "{\"table\":\"romance_targets\",\"query\":\"Mika\"}",
+                    ),
+                    tool_call("m5", "table_read", "{\"table\":\"chronicle\"}"),
+                    tool_call("m6", "table_describe", "{\"table\":\"no_such_table\"}"),
+                    tool_call("m7", "table_read", "{\"table\":\"romance_targets\",\"limit\":1}"),
+                    tool_call("m8", "table_upsert", "{}"),
+                ],
+            },
+            Script::Chunks(vec!["读完了".into()]),
+        ];
+        let (svc, model, _) = chat_service(&env, scripts);
+        let (sid, _, _) = seed_session(&svc);
+        svc.memory_upsert_rows(sid, "romance_targets", &[valid_row_for("romance_targets")], MemoryWriteMode::User)
+            .unwrap();
+        let mika = set_field(valid_row_for("romance_targets"), "姓名", json!("Mika"));
+        svc.memory_upsert_rows(sid, "romance_targets", &[mika], MemoryWriteMode::User)
+            .unwrap();
+        svc.memory_upsert_rows(sid, "nsfw_info", &[valid_row_for("nsfw_info")], MemoryWriteMode::User)
+            .unwrap();
+
+        let snapshot = svc.send_message(sid, "你好", "req-readtools").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "你好".into()),
+                ("assistant".into(), "读完了".into())
+            ]
+        );
+        let requests = model.requests();
+        assert_eq!(requests.len(), 2);
+        // nsfw_info 默认无索引关键词命中；当前输入未提 Aria，因此不进提示词，但工具可读。
+        let first_prompt = &requests[0].messages[0].content;
+        assert!(!first_prompt.contains("Aria身体基线"), "{first_prompt}");
+        assert!(first_prompt.contains("163cm") == false);
+        let tool_messages: Vec<Value> = requests[1]
+            .messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .map(|message| serde_json::from_str(&message.content).unwrap())
+            .collect();
+        assert_eq!(tool_messages.len(), 8);
+
+        // table_list：九张表、列/唯一键/默认与当前注入方式、规则。
+        let list = &tool_messages[0];
+        assert_eq!(list["ok"], true);
+        assert_eq!(list["tables"].as_array().unwrap().len(), 9);
+        let ids: Vec<&str> = list["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|table| table["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![
+                "protagonist_info",
+                "romance_targets",
+                "important_characters",
+                "character_relations",
+                "present_characters",
+                "instant_physiology",
+                "nsfw_info",
+                "romance_diary",
+                "chronicle"
+            ]
+        );
+        let romance = list["tables"].as_array().unwrap().iter().find(|t| t["id"] == "romance_targets").unwrap();
+        assert_eq!(romance["name"], "恋爱对象表");
+        assert_eq!(romance["unique_key"], "姓名");
+        assert_eq!(romance["default_injection"], "index_keyword");
+        assert_eq!(romance["injection_mode"], "index_keyword");
+        assert_eq!(romance["row_count"], 2);
+        assert!(romance["rules"].as_str().unwrap().contains("好像不讨厌待在一起"));
+        assert!(romance["rules"].as_str().unwrap().contains("肤色、发型、发色、瞳色"));
+        assert!(!romance["rules"].as_str().unwrap().contains("SQL示例"));
+
+        // table_describe：完整列约束、唯一键、注入方式、索引/关键词与清理规则。
+        let describe = &tool_messages[1];
+        assert_eq!(describe["ok"], true);
+        assert_eq!(describe["id"], "nsfw_info");
+        assert_eq!(describe["unique_key"], "姓名");
+        assert_eq!(describe["default_injection"], "index_keyword");
+        assert_eq!(describe["index_columns"], json!([]));
+        assert_eq!(describe["keyword_columns"], json!(["姓名"]));
+        assert_eq!(describe["ai_normal_delete"], false);
+        let columns = describe["columns"].as_array().unwrap();
+        assert!(columns.iter().any(|col| col["name"] == "身高/体重" && col["type"] == "text" && col["max_len"] == 40));
+        assert!(columns.iter().any(|col| col["name"] == "调教值" && col["type"] == "int" && col["max"] == 1000));
+        assert!(describe["rules"].as_str().unwrap().contains("身体基线"));
+        assert!(describe["rules"].as_str().unwrap().contains("同名覆盖"));
+
+        // table_read：默认 20 行、按最近更新排序（同批量 row_id DESC）、总行数、包含查询。
+        let read_nsfw = &tool_messages[2];
+        assert_eq!(read_nsfw["ok"], true);
+        assert_eq!(read_nsfw["total_rows"], 1);
+        assert_eq!(read_nsfw["returned"], 1);
+        assert_eq!(read_nsfw["rows"][0]["姓名"], "Aria");
+        assert_eq!(read_nsfw["rows"][0]["身材与特异性征"], "Aria身体基线");
+        assert!(read_nsfw["rows"][0]["updated_at"].as_i64().is_some());
+
+        let read_query = &tool_messages[3];
+        assert_eq!(read_query["ok"], true);
+        assert_eq!(read_query["total_rows"], 2);
+        assert_eq!(read_query["matched_rows"], 1);
+        assert_eq!(read_query["rows"][0]["姓名"], "Mika");
+
+        let read_empty = &tool_messages[4];
+        assert_eq!(read_empty["ok"], true);
+        assert_eq!(read_empty["total_rows"], 0);
+        assert_eq!(read_empty["rows"], json!([]));
+
+        let bad_describe = &tool_messages[5];
+        assert_eq!(bad_describe["ok"], false);
+        let err = bad_describe["error"].as_str().unwrap();
+        assert!(err.contains("未知记忆表") && err.contains("可用表"), "{err}");
+
+        // limit=1 返回最近更新的行（Mika 后插入）。
+        let read_limit = &tool_messages[6];
+        assert_eq!(read_limit["returned"], 1);
+        assert_eq!(read_limit["total_rows"], 2);
+        assert_eq!(read_limit["rows"][0]["姓名"], "Mika");
+
+        // 主模型没有写表工具；写工具调用返回可读错误且不破坏对话。
+        let write_attempt = &tool_messages[7];
+        assert_eq!(write_attempt["ok"], false);
+        assert!(write_attempt["error"].as_str().unwrap().contains("未知工具"));
     }
 }
