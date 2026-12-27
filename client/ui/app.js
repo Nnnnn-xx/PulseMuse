@@ -59,8 +59,16 @@
   const aiWorldbookChip = $("aiWorldbookChip");
   const aiRenameSessionBtn = $("aiRenameSessionBtn");
   const aiDeleteSessionBtn = $("aiDeleteSessionBtn");
+  const aiPlaceholder = $("aiPlaceholder");
   const aiPlaceholderTitle = $("aiPlaceholderTitle");
   const aiPlaceholderDesc = $("aiPlaceholderDesc");
+  const aiChat = $("aiChat");
+  const aiMessages = $("aiMessages");
+  const aiComposer = $("aiComposer");
+  const aiInput = $("aiInput");
+  const aiSendBtn = $("aiSendBtn");
+  const aiStopBtn = $("aiStopBtn");
+  const aiRegenerateBtn = $("aiRegenerateBtn");
   const aiAlert = $("aiAlert");
   const aiError = $("aiError");
   const aiSettingsModal = $("aiSettingsModal");
@@ -167,6 +175,16 @@
   let aiEditingWorldbookId = null;
   let activeAiSessionId = null;
   let confirmAction = null;
+  let aiMessagesList = [];
+  let aiMessagesToken = 0;
+  let aiGenerating = false;
+  let aiGeneratingSessionId = null;
+  let aiCurrentRequestId = null;
+  let aiRequestSeq = 0;
+  let aiStreamContent = "";
+  let aiStreamBubble = null;
+  let aiEventReady = null;
+  let aiEventListening = false;
 
   for (let m = 1; m <= 10; m++) {
     const btn = document.createElement("button");
@@ -562,27 +580,408 @@
     );
   }
 
+  function escapeHtml(value) {
+    return String(value == null ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function renderInline(escaped) {
+    const codes = [];
+    let text = String(escaped).replace(/`([^`\n]+)`/g, (_, code) => {
+      codes.push(code);
+      return `\u0001${codes.length - 1}\u0001`;
+    });
+    text = text.replace(
+      /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      (_, label, url) =>
+        `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+    );
+    text = text.replace(/\*\*([^\n*]+)\*\*/g, "<strong>$1</strong>");
+    text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    text = text.replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_/g, "$1<em>$2</em>");
+    text = text.replace(/\u0001(\d+)\u0001/g, (_, index) => `<code>${codes[Number(index)]}</code>`);
+    return text;
+  }
+
+  function renderTextBlock(text) {
+    if (!text) return "";
+    const lines = text.split("\n");
+    let html = "";
+    let listTag = null;
+    let paragraph = [];
+    const flushParagraph = () => {
+      if (!paragraph.length) return;
+      html += `<p>${paragraph.map(renderInline).join("<br>")}</p>`;
+      paragraph = [];
+    };
+    const closeList = () => {
+      if (!listTag) return;
+      html += `</${listTag}>`;
+      listTag = null;
+    };
+    lines.forEach((line) => {
+      const unordered = line.match(/^\s*[-*+]\s+(.*)$/);
+      const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (unordered || ordered) {
+        flushParagraph();
+        const tag = unordered ? "ul" : "ol";
+        if (listTag !== tag) {
+          closeList();
+          html += `<${tag}>`;
+          listTag = tag;
+        }
+        html += `<li>${renderInline(escapeHtml((unordered || ordered)[1]))}</li>`;
+        return;
+      }
+      if (line.trim() === "") {
+        flushParagraph();
+        closeList();
+        return;
+      }
+      closeList();
+      paragraph.push(renderInline(escapeHtml(line)));
+    });
+    flushParagraph();
+    closeList();
+    return html;
+  }
+
+  // 先转义原始 HTML，再做有限的 Markdown 替换；永远不会把未经转义的模型文本写入 innerHTML。
+  function renderMarkdown(text) {
+    const source = String(text == null ? "" : text)
+      .replace(/\r\n?/g, "\n")
+      .replace(/[\u0001\u0002]/g, "");
+    const segments = source.split("```");
+    let html = "";
+    segments.forEach((segment, index) => {
+      if (index % 2 === 1) {
+        let code = segment;
+        const firstNewline = code.indexOf("\n");
+        if (firstNewline >= 0) {
+          // 开围栏后第一行是语言标记（或空行），不进入代码内容。
+          code = code.slice(firstNewline + 1);
+        }
+        html += `<pre><code>${escapeHtml(code)}</code></pre>`;
+        return;
+      }
+      html += renderTextBlock(segment);
+    });
+    return html;
+  }
+
+  function scrollAiToBottom() {
+    aiMessages.scrollTop = aiMessages.scrollHeight;
+  }
+
+  async function copyText(text, button) {
+    let ok = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      }
+    } catch (err) {
+      ok = false;
+    }
+    if (!ok) {
+      try {
+        const helper = document.createElement("textarea");
+        helper.value = text;
+        helper.setAttribute("readonly", "");
+        helper.style.position = "fixed";
+        helper.style.opacity = "0";
+        document.body.appendChild(helper);
+        helper.select();
+        ok = document.execCommand("copy");
+        helper.remove();
+      } catch (err) {
+        ok = false;
+      }
+    }
+    button.textContent = ok ? "已复制" : "复制失败";
+    setTimeout(() => {
+      if (button.isConnected) button.textContent = "复制";
+    }, 1200);
+    if (!ok) console.error("复制失败");
+  }
+
+  function createMessageNode(message, options = {}) {
+    const role = message.role === "user" ? "user" : "assistant";
+    const row = document.createElement("div");
+    row.className = `ai-msg ${role}`;
+    if (message.id != null) row.dataset.id = String(message.id);
+    if (options.streaming) row.classList.add("is-streaming");
+    const col = document.createElement("div");
+    col.className = "ai-bubble-col";
+    const bubble = document.createElement("div");
+    bubble.className = "ai-bubble";
+    const initialContent = typeof message.content === "string" ? message.content : "";
+    bubble.innerHTML = renderMarkdown(initialContent);
+    const actions = document.createElement("div");
+    actions.className = "ai-msg-actions";
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "ai-copy-btn";
+    copyBtn.textContent = "复制";
+    copyBtn.setAttribute("aria-label", role === "user" ? "复制我的消息" : "复制 AI 消息");
+    copyBtn.addEventListener("click", () => {
+      const content = options.getContent ? options.getContent() : initialContent;
+      copyText(content, copyBtn);
+    });
+    actions.appendChild(copyBtn);
+    col.append(bubble, actions);
+    row.appendChild(col);
+    return { row, bubble, copyBtn };
+  }
+
+  function renderAiMessages(messages, emptyText) {
+    aiMessagesList = Array.isArray(messages) ? messages.slice() : [];
+    aiMessages.replaceChildren();
+    if (!aiMessagesList.length) {
+      const empty = document.createElement("p");
+      empty.className = "ai-chat-empty";
+      empty.textContent = emptyText || "还没有消息，发送第一条消息开始角色扮演。";
+      aiMessages.appendChild(empty);
+    } else {
+      aiMessagesList.forEach((message) => {
+        aiMessages.appendChild(createMessageNode(message).row);
+      });
+    }
+    scrollAiToBottom();
+    updateChatControls();
+  }
+
+  function createLocalMessage(role, content, options = {}) {
+    const empty = aiMessages.querySelector(".ai-chat-empty");
+    if (empty) empty.remove();
+    const node = createMessageNode({ role, content }, options);
+    aiMessages.appendChild(node.row);
+    scrollAiToBottom();
+    return node;
+  }
+
+  function canRegenerate() {
+    const last = aiMessagesList[aiMessagesList.length - 1];
+    return Boolean(last && last.role === "assistant");
+  }
+
+  function updateChatControls() {
+    const session = activeAiSession();
+    const hasSession = Boolean(session);
+    const generatingHere =
+      Boolean(aiGenerating) &&
+      session != null &&
+      (aiGeneratingSessionId == null ||
+        String(aiGeneratingSessionId) === String(session.id));
+    aiInput.disabled = !aiReady || !hasSession;
+    aiSendBtn.disabled = !aiReady || !hasSession || generatingHere;
+    aiStopBtn.hidden = !generatingHere;
+    aiStopBtn.disabled = !generatingHere;
+    aiRegenerateBtn.hidden = !hasSession;
+    aiRegenerateBtn.disabled = !aiReady || !hasSession || generatingHere || !canRegenerate();
+  }
+
+  function aiClearGenerationState() {
+    aiGenerating = false;
+    aiGeneratingSessionId = null;
+    aiCurrentRequestId = null;
+    aiStreamContent = "";
+    aiStreamBubble = null;
+  }
+
+  async function loadAiMessages() {
+    if (!api) return;
+    const session = activeAiSession();
+    const token = ++aiMessagesToken;
+    if (!session) {
+      aiMessagesList = [];
+      aiMessages.replaceChildren();
+      updateChatControls();
+      return;
+    }
+    const sessionId = session.id;
+    try {
+      const snapshot = await api.ai_messages(sessionId);
+      if (token !== aiMessagesToken || String(activeAiSessionId) !== String(sessionId)) return;
+      renderAiMessages(snapshot && snapshot.messages);
+    } catch (err) {
+      if (token !== aiMessagesToken || String(activeAiSessionId) !== String(sessionId)) return;
+      showAiError(errText(err));
+      renderAiMessages([]);
+    }
+  }
+
+  function nextAiRequestId() {
+    aiRequestSeq += 1;
+    return `ai-${Date.now().toString(36)}-${aiRequestSeq}`;
+  }
+
+  function handleAiEvent(payload) {
+    if (!payload || typeof payload !== "object") return;
+    if (payload.type !== "delta") return;
+    if (!aiGenerating || aiCurrentRequestId == null || !aiStreamBubble) return;
+    if (String(payload.session_id) !== String(activeAiSessionId)) return;
+    if (String(payload.session_id) !== String(aiGeneratingSessionId)) return;
+    if (payload.request_id !== aiCurrentRequestId) return;
+    if (typeof payload.content !== "string") return;
+    aiStreamContent += payload.content;
+    aiStreamBubble.innerHTML = renderMarkdown(aiStreamContent);
+    scrollAiToBottom();
+  }
+
+  function ensureAiEvents() {
+    if (!aiEventReady && window.__TAURI__ && window.__TAURI__.event) {
+      aiEventReady = window.__TAURI__.event
+        .listen("ai_event", (event) => handleAiEvent(event && event.payload))
+        .catch((err) => {
+          console.error(err);
+          aiEventReady = null;
+          return null;
+        });
+    }
+    return aiEventReady || Promise.resolve();
+  }
+
+  async function sendAiMessage() {
+    if (!api || aiGenerating) return;
+    const session = activeAiSession();
+    if (!session) return;
+    const raw = aiInput.value;
+    const text = raw.trim();
+    if (!text) return;
+    hideAiError();
+    const requestId = nextAiRequestId();
+    await ensureAiEvents();
+    const current = activeAiSession();
+    if (!current || String(current.id) !== String(session.id) || aiGenerating) return;
+
+    aiGenerating = true;
+    aiGeneratingSessionId = session.id;
+    aiCurrentRequestId = requestId;
+    aiStreamContent = "";
+    aiInput.value = "";
+    createLocalMessage("user", text);
+    const streamNode = createLocalMessage("assistant", "", {
+      streaming: true,
+      getContent: () => aiStreamContent,
+    });
+    aiStreamBubble = streamNode.bubble;
+    updateChatControls();
+
+    try {
+      const snapshot = await api.ai_send(session.id, text, requestId);
+      if (aiCurrentRequestId !== requestId) return;
+      aiClearGenerationState();
+      if (snapshot && String(snapshot.session_id) === String(activeAiSessionId)) {
+        renderAiMessages(snapshot.messages);
+      } else if (String(activeAiSessionId) === String(session.id)) {
+        await loadAiMessages();
+      } else {
+        updateChatControls();
+      }
+    } catch (err) {
+      if (aiCurrentRequestId !== requestId) return;
+      aiClearGenerationState();
+      showAiError(errText(err));
+      if (String(activeAiSessionId) === String(session.id)) {
+        aiInput.value = raw;
+        await loadAiMessages();
+      }
+      updateChatControls();
+    }
+  }
+
+  async function regenerateAiMessage() {
+    if (!api || aiGenerating) return;
+    const session = activeAiSession();
+    if (!session || !canRegenerate()) return;
+    hideAiError();
+    const requestId = nextAiRequestId();
+    await ensureAiEvents();
+    const current = activeAiSession();
+    if (!current || String(current.id) !== String(session.id) || aiGenerating) return;
+
+    const last = aiMessagesList[aiMessagesList.length - 1];
+    const rows = aiMessages.querySelectorAll(".ai-msg");
+    const lastRow = rows[rows.length - 1];
+    if (lastRow && last && lastRow.dataset.id === String(last.id)) lastRow.remove();
+
+    aiGenerating = true;
+    aiGeneratingSessionId = session.id;
+    aiCurrentRequestId = requestId;
+    aiStreamContent = "";
+    const streamNode = createLocalMessage("assistant", "", {
+      streaming: true,
+      getContent: () => aiStreamContent,
+    });
+    aiStreamBubble = streamNode.bubble;
+    updateChatControls();
+
+    try {
+      const snapshot = await api.ai_regenerate(session.id, requestId);
+      if (aiCurrentRequestId !== requestId) return;
+      aiClearGenerationState();
+      if (snapshot && String(snapshot.session_id) === String(activeAiSessionId)) {
+        renderAiMessages(snapshot.messages);
+      } else if (String(activeAiSessionId) === String(session.id)) {
+        await loadAiMessages();
+      } else {
+        updateChatControls();
+      }
+    } catch (err) {
+      if (aiCurrentRequestId !== requestId) return;
+      aiClearGenerationState();
+      showAiError(errText(err));
+      if (String(activeAiSessionId) === String(session.id)) {
+        await loadAiMessages();
+      }
+      updateChatControls();
+    }
+  }
+
+  async function stopAiGeneration() {
+    if (!api || !aiGenerating) return;
+    const sessionId = aiGeneratingSessionId != null ? aiGeneratingSessionId : activeAiSessionId;
+    if (sessionId == null) return;
+    aiStopBtn.disabled = true;
+    try {
+      await api.ai_stop(sessionId);
+    } catch (err) {
+      showAiError(errText(err));
+    }
+  }
+
   function renderAiSessionMeta() {
     const session = activeAiSession();
     if (!session) {
       aiSessionMeta.hidden = true;
+      aiPlaceholder.hidden = false;
+      aiChat.hidden = true;
+      aiComposer.hidden = true;
       aiPlaceholderTitle.textContent = "还没有会话";
       aiPlaceholderDesc.textContent = "先在设置中配置主模型并添加人设，然后新建会话。";
       aiRenameSessionBtn.disabled = true;
       aiDeleteSessionBtn.disabled = true;
+      updateChatControls();
       return;
     }
     aiSessionMeta.hidden = false;
+    aiPlaceholder.hidden = true;
+    aiChat.hidden = false;
+    aiComposer.hidden = false;
     aiPersonaChip.textContent = `人设：${session.persona_name}`;
     aiPersonaChip.title = session.persona_name || "";
     aiWorldbookChip.textContent = session.worldbook_name
       ? `世界书：${session.worldbook_name}`
       : "无世界书";
     aiWorldbookChip.title = session.worldbook_name || "";
-    aiPlaceholderTitle.textContent = "暂无消息";
-    aiPlaceholderDesc.textContent = "当前会话已就绪。";
     aiRenameSessionBtn.disabled = false;
     aiDeleteSessionBtn.disabled = false;
+    updateChatControls();
   }
 
   function renderAiManageList(container, items, emptyText, onEdit, onDelete) {
@@ -645,6 +1044,7 @@
   }
 
   function applyAiState(raw, options = {}) {
+    const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
     const sessions = aiState.sessions;
     const preferred =
@@ -681,6 +1081,24 @@
     renderWorldbookList();
     aiSettingsBtn.disabled = !aiReady;
     aiNewSessionBtn.disabled = !aiReady;
+    const sessionChanged =
+      (previousActive == null) !== (activeAiSessionId == null) ||
+      (previousActive != null &&
+        activeAiSessionId != null &&
+        String(previousActive) !== String(activeAiSessionId));
+    if (sessionChanged) {
+      if (aiGenerating) {
+        const oldSessionId = aiGeneratingSessionId;
+        aiClearGenerationState();
+        if (oldSessionId != null && api) {
+          api.ai_stop(oldSessionId).catch(() => {});
+        }
+      }
+      updateChatControls();
+      if (aiReady) loadAiMessages();
+    } else {
+      updateChatControls();
+    }
   }
 
   async function refreshAi() {
@@ -966,9 +1384,15 @@
         applyAiState(next);
         const sessions = aiState.sessions;
         if (sessions.length) {
-          activeAiSessionId = sessions[sessions.length - 1].id;
-          aiSessionSelect.value = String(activeAiSessionId);
-          renderAiSessionMeta();
+          const newestId = sessions[sessions.length - 1].id;
+          if (String(activeAiSessionId) !== String(newestId)) {
+            activeAiSessionId = newestId;
+            aiSessionSelect.value = String(newestId);
+            renderAiSessionMeta();
+            await loadAiMessages();
+          } else {
+            aiSessionSelect.value = String(newestId);
+          }
         }
       }
       closeModal(newSessionModal);
@@ -982,8 +1406,37 @@
   });
 
   aiSessionSelect.addEventListener("change", () => {
-    activeAiSessionId = aiSessionSelect.value ? Number(aiSessionSelect.value) : null;
+    const nextId = aiSessionSelect.value ? Number(aiSessionSelect.value) : null;
+    const changed = String(nextId) !== String(activeAiSessionId);
+    activeAiSessionId = nextId;
     renderAiSessionMeta();
+    if (!changed) return;
+    if (aiGenerating) {
+      const oldSessionId = aiGeneratingSessionId;
+      aiClearGenerationState();
+      if (oldSessionId != null && api) {
+        api.ai_stop(oldSessionId).catch(() => {});
+      }
+      renderAiSessionMeta();
+    }
+    hideAiError();
+    loadAiMessages();
+  });
+
+  aiSendBtn.addEventListener("click", () => {
+    sendAiMessage();
+  });
+  aiRegenerateBtn.addEventListener("click", () => {
+    regenerateAiMessage();
+  });
+  aiStopBtn.addEventListener("click", () => {
+    stopAiGeneration();
+  });
+  aiInput.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (aiGenerating) return;
+    event.preventDefault();
+    sendAiMessage();
   });
 
   aiRenameSessionBtn.addEventListener("click", () => {
@@ -1265,6 +1718,12 @@
         invoke("session_create", { name, personaId, worldbookId }),
       session_rename: (id, name) => invoke("session_rename", { id, name }),
       session_delete: (id) => invoke("session_delete", { id }),
+      ai_messages: (sessionId) => invoke("ai_messages", { sessionId }),
+      ai_send: (sessionId, text, requestId) =>
+        invoke("ai_send", { sessionId, text, requestId }),
+      ai_stop: (sessionId) => invoke("ai_stop", { sessionId }),
+      ai_regenerate: (sessionId, requestId) =>
+        invoke("ai_regenerate", { sessionId, requestId }),
     };
   }
 
@@ -1276,6 +1735,7 @@
     api = bridge;
     applyState(state);
     poll();
+    ensureAiEvents();
     refreshAi();
     setInterval(poll, 100);
   }
