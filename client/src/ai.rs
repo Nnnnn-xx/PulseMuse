@@ -3411,4 +3411,193 @@ mod tests {
         assert_eq!(write_attempt["ok"], false);
         assert!(write_attempt["error"].as_str().unwrap().contains("未知工具"));
     }
+
+    #[test]
+    fn memory_window_edits_persist_validation_rejects_and_next_main_request_uses_changes() {
+        let env = TempEnv::new("memory-window-ticket");
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Chunks(vec!["回复二".into()]),
+        ];
+        let (svc, model, _) = chat_service(&env, scripts);
+        let (sid, _, _) = seed_session(&svc);
+
+        // 初始为空：9 张表、0 行、默认注入方式。
+        let listed = svc.memory_list_tables(sid).unwrap();
+        let tables = listed["tables"].as_array().unwrap();
+        assert_eq!(tables.len(), 9);
+        assert!(tables.iter().all(|table| table["row_count"] == 0));
+
+        // 用户窗口为每张表新增一行。
+        for def in memory::tables() {
+            let res = svc
+                .memory_upsert_rows(
+                    sid,
+                    def.id,
+                    &[valid_row_for(def.id)],
+                    MemoryWriteMode::User,
+                )
+                .unwrap();
+            assert_eq!(res["rows"][0]["row_id"], 1, "{}", def.id);
+            assert_eq!(res["rows"][0]["action"], "inserted", "{}", def.id);
+        }
+        let listed = svc.memory_list_tables(sid).unwrap();
+        for table in listed["tables"].as_array().unwrap() {
+            assert_eq!(table["row_count"], 1, "{}", table["id"]);
+        }
+
+        // 单元格编辑（部分字段更新）只改该字段，其余列保持原值。
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_targets",
+                &[json!({"row_id": 1, "最近亲密互动": "窗边拥抱"})],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["action"], "updated");
+        let rows = svc.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(rows["rows"][0]["最近亲密互动"], "窗边拥抱");
+        assert_eq!(rows["rows"][0]["姓名"], "Aria");
+        assert_eq!(rows["rows"][0]["过往经历"], "Aria的秘密过往");
+
+        // 新增第二行与删除该行（用户模式允许全部表的新增/更新/删除）。
+        let added = set_field(valid_row_for("important_characters"), "姓名", json!("新角色"));
+        let res = svc
+            .memory_upsert_rows(sid, "important_characters", &[added], MemoryWriteMode::User)
+            .unwrap();
+        let added_id = res["rows"][0]["row_id"].as_i64().unwrap();
+        assert_eq!(added_id, 2);
+        assert_eq!(
+            svc.memory_table_rows(sid, "important_characters").unwrap()["total_rows"],
+            2
+        );
+        let existing_name = valid_row_for("important_characters")["姓名"].clone();
+        let duplicate_name = svc
+            .memory_upsert_rows(
+                sid,
+                "important_characters",
+                &[json!({"row_id": added_id, "姓名": existing_name})],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(duplicate_name.contains("已存在"), "{duplicate_name}");
+        let res = svc
+            .memory_delete_rows(sid, "important_characters", &[added_id], MemoryWriteMode::User)
+            .unwrap();
+        assert_eq!(res["deleted"], json!([2]));
+        assert_eq!(
+            svc.memory_table_rows(sid, "important_characters").unwrap()["total_rows"],
+            1
+        );
+
+        // 非法输入整批拒绝并提示，原有数据保持不变。
+        let romance_def = memory::table_def("romance_targets").unwrap();
+        let too_long = "字".repeat(
+            romance_def
+                .column("外貌特征")
+                .unwrap()
+                .max_len
+                .unwrap()
+                + 1,
+        );
+        let bad_cases = vec![
+            (
+                "romance_targets",
+                json!({"row_id": 1, "不存在列": "x"}),
+                "未知列",
+            ),
+            (
+                "romance_targets",
+                json!({"row_id": 1, "姓名": "Aria", "一句话介绍": 123}),
+                "类型错误",
+            ),
+            (
+                "romance_targets",
+                json!({"row_id": 1, "外貌特征": too_long}),
+                "超长",
+            ),
+            (
+                "protagonist_info",
+                json!({"row_id": 1, "生日": "2000-13-40"}),
+                "生日",
+            ),
+            (
+                "protagonist_info",
+                json!({"row_id": 1, "瑟瑟能量": "abc"}),
+                "瑟瑟能量",
+            ),
+            (
+                "romance_targets",
+                json!({"row_id": 1, "姓名": "   "}),
+                "不能为空",
+            ),
+        ];
+        for (table, bad_row, needle) in bad_cases {
+            let err = svc
+                .memory_upsert_rows(sid, table, &[bad_row], MemoryWriteMode::User)
+                .unwrap_err();
+            assert!(err.contains(needle), "{table}: {err}");
+        }
+        let rows = svc.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["最近亲密互动"], "窗边拥抱");
+        assert_eq!(
+            svc.memory_table_rows(sid, "protagonist_info").unwrap()["rows"][0]["生日"],
+            valid_row_for("protagonist_info")["生日"]
+        );
+
+        // 注入方式切换持久化，且下一次主模型请求立即按新注入方式组装并使用最新行数据。
+        svc.memory_set_injection_mode(sid, "romance_targets", "full")
+            .unwrap();
+        svc.send_message(sid, "今天天气不错", "mw-req-1").unwrap();
+        let first_system = &model.requests()[0].messages[0].content;
+        assert!(first_system.contains("【恋爱对象表（romance_targets）· 整表】"), "{first_system}");
+        assert!(first_system.contains("窗边拥抱"), "{first_system}");
+
+        svc.memory_upsert_rows(
+            sid,
+            "romance_targets",
+            &[json!({"row_id": 1, "最近亲密互动": "牵手散步"})],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.memory_set_injection_mode(sid, "romance_targets", "tool_only")
+            .unwrap();
+        svc.send_message(sid, "Aria来了", "mw-req-2").unwrap();
+        let second_system = &model.requests()[1].messages[0].content;
+        assert!(second_system.contains("【记忆表规则】"), "{second_system}");
+        assert!(second_system.contains("记录对主角有恋爱关系或潜在恋爱关系"), "{second_system}");
+        assert!(!second_system.contains("【恋爱对象表（romance_targets）· 索引】"), "{second_system}");
+        assert!(!second_system.contains("牵手散步"), "{second_system}");
+        assert!(!second_system.contains("窗边拥抱"), "{second_system}");
+
+        // 重开后编辑结果、注入模式与行计数持久化。
+        let reopened = service(&env);
+        let described = reopened.memory_describe_table(sid, "romance_targets").unwrap();
+        assert_eq!(described["injection_mode"], "tool_only");
+        assert_eq!(described["row_count"], 1);
+        let rows = reopened.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(rows["rows"][0]["最近亲密互动"], "牵手散步");
+        assert_eq!(
+            reopened
+                .memory_injection_mode(sid, "romance_targets")
+                .unwrap()["injection_mode"],
+            "tool_only"
+        );
+
+        // 用户模式可确认删除任意表的行（全部 9 张表）。
+        for def in memory::tables() {
+            let res = svc
+                .memory_delete_rows(sid, def.id, &[1], MemoryWriteMode::User)
+                .unwrap();
+            assert_eq!(res["deleted"], json!([1]), "{}", def.id);
+            assert_eq!(
+                svc.memory_table_rows(sid, def.id).unwrap()["total_rows"],
+                0,
+                "{}",
+                def.id
+            );
+        }
+    }
 }
