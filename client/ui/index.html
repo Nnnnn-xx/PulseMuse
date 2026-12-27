@@ -265,6 +265,7 @@
         <button type="button" class="tab" data-ai-settings-tab="model" aria-pressed="true">主模型</button>
         <button type="button" class="tab" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
         <button type="button" class="tab" data-ai-settings-tab="worldbooks" aria-pressed="false">世界书</button>
+        <button type="button" class="tab" data-ai-settings-tab="skill" aria-pressed="false">控制规则</button>
       </div>
       <div class="modal-body">
         <section class="ai-settings-section" data-ai-settings-panel="model">
@@ -327,6 +328,18 @@
               <button type="button" class="btn btn-ghost" id="aiWorldbookCancel">取消</button>
               <button type="button" class="btn btn-primary" id="aiWorldbookSave">保存世界书</button>
             </div>
+          </div>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="skill" hidden>
+          <p class="form-hint">控制规则（Skill）指导 AI 何时以及如何控制玩具，每次主模型请求都会注入；保存后对下一次请求立即生效。</p>
+          <div class="form-field">
+            <label class="field-label" for="aiSkill">控制规则（Skill）</label>
+            <textarea id="aiSkill" class="textarea ai-skill-textarea" rows="14" spellcheck="false"></textarea>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiSkillSaved" hidden>已保存</span>
+            <button type="button" class="btn btn-primary" id="aiSkillSaveBtn">保存控制规则</button>
           </div>
         </section>
 

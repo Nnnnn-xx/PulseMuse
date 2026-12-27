@@ -96,6 +96,9 @@
   const aiWorldbookContent = $("aiWorldbookContent");
   const aiWorldbookSave = $("aiWorldbookSave");
   const aiWorldbookCancel = $("aiWorldbookCancel");
+  const aiSkill = $("aiSkill");
+  const aiSkillSaveBtn = $("aiSkillSaveBtn");
+  const aiSkillSaved = $("aiSkillSaved");
   const newSessionModal = $("newSessionModal");
   const newSessionClose = $("newSessionClose");
   const newSessionPersona = $("newSessionPersona");
@@ -164,6 +167,7 @@
 
   const EMPTY_AI_STATE = {
     main_model: { base_url: "", model: "", api_key: "" },
+    skill: "",
     personas: [],
     worldbooks: [],
     sessions: [],
@@ -506,6 +510,7 @@
         model: typeof mm.model === "string" ? mm.model : "",
         api_key: typeof mm.api_key === "string" ? mm.api_key : "",
       },
+      skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       personas: list(raw && raw.personas),
       worldbooks: list(raw && raw.worldbooks),
       sessions: list(raw && raw.sessions),
@@ -1120,6 +1125,11 @@
     aiModelSaved.hidden = true;
   }
 
+  function fillSkillForm() {
+    aiSkill.value = aiState.skill || "";
+    aiSkillSaved.hidden = true;
+  }
+
   function switchAiSettingsTab(name) {
     aiSettingsTabs.forEach((button) => {
       button.setAttribute(
@@ -1218,6 +1228,7 @@
   aiSettingsBtn.addEventListener("click", () => {
     if (!api) return;
     fillMainModelForm();
+    fillSkillForm();
     closePersonaEditor();
     closeWorldbookEditor();
     switchAiSettingsTab("model");
@@ -1253,6 +1264,34 @@
     } finally {
       aiBusy = false;
       aiModelSaveBtn.disabled = false;
+    }
+  });
+
+  aiSkill.addEventListener("input", () => {
+    aiSkillSaved.hidden = true;
+    hideAiSettingsError();
+  });
+
+  aiSkillSaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const skill = aiSkill.value.trim();
+    if (!skill) {
+      showAiSettingsError("控制规则不能为空。");
+      return;
+    }
+    aiBusy = true;
+    aiSkillSaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_set_skill(skill);
+      if (next) applyAiState(next);
+      aiSkill.value = aiState.skill || "";
+      aiSkillSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiSkillSaveBtn.disabled = false;
     }
   });
 
@@ -1705,6 +1744,7 @@
       ai_get_state: () => invoke("ai_get_state"),
       ai_set_main_model: (baseUrl, model, apiKey) =>
         invoke("ai_set_main_model", { baseUrl, model, apiKey }),
+      ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
       persona_create: (name, content) => invoke("persona_create", { name, content }),
       persona_update: (id, name, content) =>
         invoke("persona_update", { id, name, content }),
