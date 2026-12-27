@@ -2,6 +2,13 @@
 
 本规则指导你在角色扮演过程中何时以及如何控制 TF-ROCK 玩具。无论你是通过内置函数调用（function calling）还是通过 MCP 接口调用工具，工具名称与参数都完全一致。
 
+## MCP 接口
+
+- 外部 AI 客户端可通过 TF-ROCK 客户端的 MCP Streamable HTTP 接口连接：在接口服务页签开启「MCP 接口」后，请求发往 `http://<主机>:<端口>/mcp`（默认端口 `8765`）。
+- 接口为无状态 JSON-RPC 2.0：使用 JSON 请求体，支持 `initialize`、`tools/list`、`tools/call`，响应为 `application/json`；通知（无 `id`）返回 `202` 空响应。
+- 鉴权在请求头携带 `X-API-Key: <密钥>`（也兼容 `Authorization: Bearer <密钥>`）；密钥在客户端接口服务页签中查看或生成。未开启 MCP 接口时 `/mcp` 返回 `404`，缺少或错误密钥返回 `401`。
+- MCP 只暴露下方四个玩具控制工具（`vibrate`、`wave`、`stop`、`get_status`），不暴露记忆表、预设模式、加热或接口服务配置；不要尝试调用其他工具或编造参数。
+
 ## 可用工具
 
 - `vibrate(level: 整数 0–50)`：以指定强度持续震动，会取消当前正在播放的波形。

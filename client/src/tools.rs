@@ -158,19 +158,7 @@ pub fn toy_tool_specs() -> Vec<ToolSpec> {
 
 /// 把模型无关的玩具工具规格转换成 OpenAI function calling 工具定义。
 pub fn toy_tool_definitions() -> Vec<Value> {
-    toy_tool_specs()
-        .into_iter()
-        .map(|spec| {
-            json!({
-                "type": "function",
-                "function": {
-                    "name": spec.name,
-                    "description": spec.description,
-                    "parameters": spec.input_schema,
-                }
-            })
-        })
-        .collect()
+    toy_tool_registry().definitions()
 }
 
 /// 解析模型返回的 JSON 参数文本；空字符串视为 `{}`，要求最终为 JSON 对象。
@@ -261,6 +249,63 @@ pub fn execute_toy_tool(
         TOOL_STOP => tool_stop(device),
         TOOL_GET_STATUS => tool_get_status(device),
         other => Err(format!("未知工具：{other}")),
+    }
+}
+
+/// 可复用的玩具工具注册表：内置主模型 function calling 与 MCP 接口共用同一份工具规格、定义与调度。
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToyToolRegistry;
+
+pub fn toy_tool_registry() -> ToyToolRegistry {
+    ToyToolRegistry
+}
+
+impl ToyToolRegistry {
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        toy_tool_specs()
+    }
+
+    pub fn definitions(&self) -> Vec<Value> {
+        self.specs()
+            .into_iter()
+            .map(|spec| {
+                json!({
+                    "type": "function",
+                    "function": {
+                        "name": spec.name,
+                        "description": spec.description,
+                        "parameters": spec.input_schema,
+                    }
+                })
+            })
+            .collect()
+    }
+
+    /// MCP `tools/list` 使用的工具描述（`inputSchema` 驼峰字段）。
+    pub fn mcp_tools(&self) -> Vec<Value> {
+        self.specs()
+            .into_iter()
+            .map(|spec| {
+                json!({
+                    "name": spec.name,
+                    "description": spec.description,
+                    "inputSchema": spec.input_schema,
+                })
+            })
+            .collect()
+    }
+
+    pub fn has_tool(&self, name: &str) -> bool {
+        self.specs().iter().any(|spec| spec.name == name)
+    }
+
+    pub fn execute(
+        &self,
+        device: &dyn DeviceControl,
+        name: &str,
+        args: &Value,
+    ) -> Result<Value, String> {
+        execute_toy_tool(device, name, args)
     }
 }
 
@@ -374,6 +419,37 @@ mod tests {
 
     fn connected_device() -> RecordingDevice {
         RecordingDevice::new()
+    }
+
+    #[test]
+    fn registry_exposes_the_same_four_tools_for_function_calling_and_mcp() {
+        let registry = toy_tool_registry();
+        assert_eq!(registry.definitions().len(), 4);
+        let mcp_tools = registry.mcp_tools();
+        let names: Vec<&str> = mcp_tools
+            .iter()
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, vec!["vibrate", "wave", "stop", "get_status"]);
+        assert!(registry.has_tool("vibrate"));
+        assert!(registry.has_tool("get_status"));
+        assert!(!registry.has_tool("table_upsert"));
+        assert!(!registry.has_tool("mode"));
+        assert!(!registry.has_tool("heat"));
+
+        let device = RecordingDevice::new();
+        registry
+            .execute(&device, "vibrate", &json!({"level": 12}))
+            .unwrap();
+        registry.execute(&device, "stop", &json!({})).unwrap();
+        assert_eq!(
+            device.calls(),
+            vec![DeviceCall::Vibrate(12), DeviceCall::Stop]
+        );
+        let err = registry
+            .execute(&device, "table_read", &json!({}))
+            .unwrap_err();
+        assert!(err.contains("未知工具"));
     }
 
     #[test]

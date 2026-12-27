@@ -6,6 +6,7 @@ mod controller;
 // 记忆表的校验/写入 API 与客户端窗口、记忆模型共用，后续票接入命令层。
 #[allow(dead_code)]
 mod memory;
+mod mcp;
 mod model_client;
 mod prompts;
 mod settings;
@@ -82,11 +83,12 @@ fn stop_wave(controller: State<'_, Controller>) -> Value {
 #[tauri::command]
 fn set_service(
     controller: State<'_, Controller>,
-    enabled: bool,
+    http_enabled: bool,
+    mcp_enabled: bool,
     port: Option<i64>,
     api_key: Option<String>,
 ) -> Value {
-    controller.set_service(enabled, port, api_key)
+    controller.set_service(http_enabled, mcp_enabled, port, api_key)
 }
 
 #[tauri::command]

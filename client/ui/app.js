@@ -23,12 +23,14 @@
   const tabWave = $("tab-wave");
   const tabSound = $("tab-sound");
   const tabService = $("tab-service");
-  const serviceToggle = $("serviceToggle");
+  const serviceHttpToggle = $("serviceHttpToggle");
+  const serviceMcpToggle = $("serviceMcpToggle");
   const servicePort = $("servicePort");
   const serviceKey = $("serviceKey");
   const genKeyBtn = $("genKeyBtn");
   const serviceLive = $("serviceLive");
   const serviceUrl = $("serviceUrl");
+  const serviceMcpUrl = $("serviceMcpUrl");
   const serviceAlert = $("serviceAlert");
   const serviceError = $("serviceError");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
@@ -132,6 +134,8 @@
   };
   const EMPTY_SERVICE = {
     enabled: false,
+    http_enabled: false,
+    mcp_enabled: false,
     port: 8765,
     key: "",
     error: null,
@@ -460,38 +464,55 @@
     serviceLocalError = "";
     applyState(state);
   });
-  serviceToggle.addEventListener("change", async () => {
+  function serviceCheckboxesFromState() {
+    const service = state.service || EMPTY_SERVICE;
+    const httpEnabled =
+      service.http_enabled !== undefined
+        ? Boolean(service.http_enabled)
+        : Boolean(service.enabled);
+    return { http: httpEnabled, mcp: Boolean(service.mcp_enabled) };
+  }
+
+  async function applyServiceSwitches() {
     if (!api || serviceBusy) return;
-    const want = serviceToggle.checked;
+    const wantHttp = serviceHttpToggle.checked;
+    const wantMcp = serviceMcpToggle.checked;
+    const want = wantHttp || wantMcp;
     const portRaw = servicePort.value.trim();
     const port = /^\d+$/.test(portRaw) ? Number(portRaw) : NaN;
     const key = serviceKey.value;
     serviceLocalError = "";
+    const restore = () => {
+      const current = serviceCheckboxesFromState();
+      serviceHttpToggle.checked = current.http;
+      serviceMcpToggle.checked = current.mcp;
+    };
     if (want) {
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
         serviceLocalError = "端口需为 1–65535 的整数。";
-        serviceToggle.checked = Boolean(state.service && state.service.enabled);
+        restore();
         applyState(state);
         return;
       }
       if (key.length < 8) {
         serviceLocalError = "鉴权密钥至少需要 8 个字符。";
-        serviceToggle.checked = Boolean(state.service && state.service.enabled);
+        restore();
         applyState(state);
         return;
       }
       if (/\s/.test(key)) {
         serviceLocalError = "鉴权密钥不能包含空白字符。";
-        serviceToggle.checked = Boolean(state.service && state.service.enabled);
+        restore();
         applyState(state);
         return;
       }
     }
     serviceBusy = true;
-    serviceToggle.disabled = true;
+    serviceHttpToggle.disabled = true;
+    serviceMcpToggle.disabled = true;
     try {
       const portArg = Number.isInteger(port) ? port : null;
-      const next = await api.set_service(want, portArg, key);
+      const next = await api.set_service(wantHttp, wantMcp, portArg, key);
       if (next) applyState(next);
     } catch (err) {
       serviceLocalError = errText(err);
@@ -499,7 +520,9 @@
       serviceBusy = false;
       applyState(state);
     }
-  });
+  }
+  serviceHttpToggle.addEventListener("change", applyServiceSwitches);
+  serviceMcpToggle.addEventListener("change", applyServiceSwitches);
 
   function normalizeAiState(raw) {
     const mm = (raw && raw.main_model) || {};
@@ -1656,11 +1679,18 @@
       serviceKey.value = service.key;
       serviceFormInit = true;
     }
-    const serviceEnabled = Boolean(service.enabled);
+    const httpEnabled =
+      service.http_enabled !== undefined
+        ? Boolean(service.http_enabled)
+        : Boolean(service.enabled);
+    const mcpEnabled = Boolean(service.mcp_enabled);
+    const serviceEnabled = Boolean(service.enabled) || httpEnabled || mcpEnabled;
     tabService.classList.toggle("is-running", serviceEnabled);
     if (!serviceBusy) {
-      serviceToggle.checked = serviceEnabled;
-      serviceToggle.disabled = false;
+      serviceHttpToggle.checked = httpEnabled;
+      serviceMcpToggle.checked = mcpEnabled;
+      serviceHttpToggle.disabled = false;
+      serviceMcpToggle.disabled = false;
     }
     servicePort.disabled = serviceEnabled;
     serviceKey.disabled = serviceEnabled;
@@ -1671,7 +1701,11 @@
         service.urls && service.urls.length
           ? service.urls[0]
           : `http://127.0.0.1:${service.port}`;
-      serviceUrl.textContent = url;
+      const base = url.replace(/\/$/, "");
+      serviceUrl.textContent = base;
+      serviceUrl.hidden = !httpEnabled;
+      serviceMcpUrl.textContent = `${base}/mcp`;
+      serviceMcpUrl.hidden = !mcpEnabled;
     }
     const serviceMessage = serviceLocalError || service.error || "";
     serviceAlert.hidden = !serviceMessage;
@@ -1739,8 +1773,8 @@
       set_sensitivity: (value) => invoke("set_sensitivity", { value }),
       start_wave: (steps, loop) => invoke("start_wave", { steps, loopFlag: loop }),
       stop_wave: () => invoke("stop_wave"),
-      set_service: (enabled, port, apiKey) =>
-        invoke("set_service", { enabled, port, apiKey }),
+      set_service: (httpEnabled, mcpEnabled, port, apiKey) =>
+        invoke("set_service", { httpEnabled, mcpEnabled, port, apiKey }),
       ai_get_state: () => invoke("ai_get_state"),
       ai_set_main_model: (baseUrl, model, apiKey) =>
         invoke("ai_set_main_model", { baseUrl, model, apiKey }),
