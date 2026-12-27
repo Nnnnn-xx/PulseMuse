@@ -53,6 +53,7 @@
   const soundAlert = $("soundAlert");
   const soundError = $("soundError");
 
+  const aiMemoryBtn = $("aiMemoryBtn");
   const aiSettingsBtn = $("aiSettingsBtn");
   const aiSessionSelect = $("aiSessionSelect");
   const aiNewSessionBtn = $("aiNewSessionBtn");
@@ -1138,6 +1139,7 @@
       aiPlaceholderDesc.textContent = "先在设置中配置主模型并添加人设，然后新建会话。";
       aiRenameSessionBtn.disabled = true;
       aiDeleteSessionBtn.disabled = true;
+      aiMemoryBtn.disabled = true;
       updateChatControls();
       return;
     }
@@ -1153,6 +1155,7 @@
     aiWorldbookChip.title = session.worldbook_name || "";
     aiRenameSessionBtn.disabled = false;
     aiDeleteSessionBtn.disabled = false;
+    aiMemoryBtn.disabled = !aiReady;
     updateChatControls();
   }
 
@@ -1253,6 +1256,7 @@
     renderWorldbookList();
     aiSettingsBtn.disabled = !aiReady;
     aiNewSessionBtn.disabled = !aiReady;
+    aiMemoryBtn.disabled = !aiReady || activeAiSessionId == null;
     const sessionChanged =
       (previousActive == null) !== (activeAiSessionId == null) ||
       (previousActive != null &&
@@ -1398,6 +1402,16 @@
       }
     );
   }
+
+  aiMemoryBtn.addEventListener("click", async () => {
+    if (!api || activeAiSessionId == null) return;
+    try {
+      hideAiError();
+      await api.memory_open_window(Number(activeAiSessionId));
+    } catch (err) {
+      showAiError(errText(err));
+    }
+  });
 
   aiSettingsBtn.addEventListener("click", () => {
     if (!api) return;
@@ -2006,6 +2020,7 @@
       ai_stop: (sessionId) => invoke("ai_stop", { sessionId }),
       ai_regenerate: (sessionId, requestId) =>
         invoke("ai_regenerate", { sessionId, requestId }),
+      memory_open_window: (sessionId) => invoke("memory_open_window", { sessionId }),
       ai_update_memory: (sessionId, requestId) =>
         invoke("ai_update_memory", { sessionId, requestId }),
     };
