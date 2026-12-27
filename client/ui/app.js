@@ -84,6 +84,16 @@
   const aiApiKey = $("aiApiKey");
   const aiModelSaved = $("aiModelSaved");
   const aiModelSaveBtn = $("aiModelSaveBtn");
+  const aiMemoryBaseUrl = $("aiMemoryBaseUrl");
+  const aiMemoryModel = $("aiMemoryModel");
+  const aiMemoryApiKey = $("aiMemoryApiKey");
+  const aiMemoryCopyBtn = $("aiMemoryCopyBtn");
+  const aiMemorySaveBtn = $("aiMemorySaveBtn");
+  const aiMemorySaved = $("aiMemorySaved");
+  const aiMemoryBar = $("aiMemoryBar");
+  const aiMemoryUpdateBtn = $("aiMemoryUpdateBtn");
+  const aiMemoryUpdateStatus = $("aiMemoryUpdateStatus");
+  const aiMemoryRetryBtn = $("aiMemoryRetryBtn");
   const aiPersonaList = $("aiPersonaList");
   const aiPersonaAdd = $("aiPersonaAdd");
   const aiPersonaEditor = $("aiPersonaEditor");
@@ -171,6 +181,7 @@
 
   const EMPTY_AI_STATE = {
     main_model: { base_url: "", model: "", api_key: "" },
+    memory_model: { base_url: "", model: "", api_key: "" },
     skill: "",
     personas: [],
     worldbooks: [],
@@ -193,6 +204,10 @@
   let aiStreamBubble = null;
   let aiEventReady = null;
   let aiEventListening = false;
+  let aiMemoryBusy = false;
+  let aiMemorySessionId = null;
+  let aiMemoryRequestId = null;
+  const aiMemoryStatusBySession = new Map();
 
   for (let m = 1; m <= 10; m++) {
     const btn = document.createElement("button");
@@ -526,12 +541,18 @@
 
   function normalizeAiState(raw) {
     const mm = (raw && raw.main_model) || {};
+    const mem = (raw && raw.memory_model) || {};
     const list = (value) => (Array.isArray(value) ? value : []);
     return {
       main_model: {
         base_url: typeof mm.base_url === "string" ? mm.base_url : "",
         model: typeof mm.model === "string" ? mm.model : "",
         api_key: typeof mm.api_key === "string" ? mm.api_key : "",
+      },
+      memory_model: {
+        base_url: typeof mem.base_url === "string" ? mem.base_url : "",
+        model: typeof mem.model === "string" ? mem.model : "",
+        api_key: typeof mem.api_key === "string" ? mem.api_key : "",
       },
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       personas: list(raw && raw.personas),
@@ -797,6 +818,47 @@
     return Boolean(last && last.role === "assistant");
   }
 
+  function setAiMemoryStatus(sessionId, next) {
+    if (sessionId == null) return;
+    aiMemoryStatusBySession.set(String(sessionId), next);
+  }
+
+  function formatMemorySummary(result) {
+    if (!result || typeof result !== "object") return "记忆表更新成功";
+    const rounds = Number(result.rounds) || 0;
+    const inserted = Number(result.inserted) || 0;
+    const updated = Number(result.updated) || 0;
+    const deleted = Number(result.deleted) || 0;
+    return `记忆表更新成功：${rounds} 轮工具调用，新增 ${inserted} 行，更新 ${updated} 行，删除 ${deleted} 行`;
+  }
+
+  function updateMemoryControls() {
+    const session = activeAiSession();
+    const hasSession = Boolean(session);
+    aiMemoryBar.hidden = !hasSession;
+    if (!hasSession) {
+      aiMemoryUpdateBtn.disabled = true;
+      aiMemoryUpdateBtn.textContent = "立即更新记忆表";
+      aiMemoryUpdateStatus.textContent = "";
+      aiMemoryUpdateStatus.dataset.tone = "";
+      aiMemoryRetryBtn.hidden = true;
+      return;
+    }
+    const sessionKey = String(session.id);
+    const busyHere =
+      aiMemoryBusy && aiMemorySessionId != null && String(aiMemorySessionId) === sessionKey;
+    aiMemoryUpdateBtn.disabled = !aiReady || aiMemoryBusy;
+    aiMemoryUpdateBtn.textContent = busyHere ? "正在更新记忆表…" : "立即更新记忆表";
+    let status = aiMemoryStatusBySession.get(sessionKey);
+    if (aiMemoryBusy && !busyHere) {
+      status = { tone: "busy", text: "其他会话正在更新记忆表…", retry: false };
+    }
+    aiMemoryUpdateStatus.dataset.tone = status ? status.tone : "";
+    aiMemoryUpdateStatus.textContent = status ? status.text : "";
+    aiMemoryRetryBtn.hidden = !(status && status.retry && !aiMemoryBusy);
+    aiMemoryRetryBtn.disabled = !aiReady || aiMemoryBusy;
+  }
+
   function updateChatControls() {
     const session = activeAiSession();
     const hasSession = Boolean(session);
@@ -811,6 +873,7 @@
     aiStopBtn.disabled = !generatingHere;
     aiRegenerateBtn.hidden = !hasSession;
     aiRegenerateBtn.disabled = !aiReady || !hasSession || generatingHere || !canRegenerate();
+    updateMemoryControls();
   }
 
   function aiClearGenerationState() {
@@ -848,8 +911,46 @@
     return `ai-${Date.now().toString(36)}-${aiRequestSeq}`;
   }
 
+  function handleMemoryUpdateEvent(payload) {
+    const sessionId = payload.session_id;
+    if (sessionId == null) return;
+    if (payload.type === "memory_update_started") {
+      setAiMemoryStatus(sessionId, { tone: "busy", text: "正在更新记忆表…", retry: false });
+    } else if (payload.type === "memory_update_succeeded") {
+      setAiMemoryStatus(sessionId, {
+        tone: "ok",
+        text: formatMemorySummary(payload),
+        retry: false,
+      });
+      if (aiMemoryBusy && payload.request_id === aiMemoryRequestId) {
+        aiMemoryBusy = false;
+        aiMemorySessionId = null;
+        aiMemoryRequestId = null;
+      }
+    } else if (payload.type === "memory_update_failed") {
+      setAiMemoryStatus(sessionId, {
+        tone: "error",
+        text: `记忆表更新失败：${payload.message || "未知错误"}`,
+        retry: true,
+      });
+      if (aiMemoryBusy && payload.request_id === aiMemoryRequestId) {
+        aiMemoryBusy = false;
+        aiMemorySessionId = null;
+        aiMemoryRequestId = null;
+      }
+    }
+    updateChatControls();
+  }
+
   function handleAiEvent(payload) {
     if (!payload || typeof payload !== "object") return;
+    if (
+      typeof payload.type === "string" &&
+      payload.type.startsWith("memory_update_")
+    ) {
+      handleMemoryUpdateEvent(payload);
+      return;
+    }
     if (payload.type !== "delta") return;
     if (!aiGenerating || aiCurrentRequestId == null || !aiStreamBubble) return;
     if (String(payload.session_id) !== String(activeAiSessionId)) return;
@@ -872,6 +973,49 @@
         });
     }
     return aiEventReady || Promise.resolve();
+  }
+
+  async function updateAiMemory() {
+    if (!api || aiMemoryBusy) return;
+    const session = activeAiSession();
+    if (!session) return;
+    hideAiError();
+    const requestId = `mem-${Date.now().toString(36)}-${++aiRequestSeq}`;
+    await ensureAiEvents();
+    if (aiMemoryBusy) return;
+    const current = activeAiSession();
+    if (!current || String(current.id) !== String(session.id)) return;
+    aiMemoryBusy = true;
+    aiMemorySessionId = session.id;
+    aiMemoryRequestId = requestId;
+    setAiMemoryStatus(session.id, { tone: "busy", text: "正在更新记忆表…", retry: false });
+    updateChatControls();
+    try {
+      const result = await api.ai_update_memory(session.id, requestId);
+      if (aiMemoryRequestId === requestId) {
+        setAiMemoryStatus(session.id, {
+          tone: "ok",
+          text: formatMemorySummary(result),
+          retry: false,
+        });
+        aiMemoryBusy = false;
+        aiMemorySessionId = null;
+        aiMemoryRequestId = null;
+      }
+    } catch (err) {
+      if (aiMemoryRequestId === requestId) {
+        setAiMemoryStatus(session.id, {
+          tone: "error",
+          text: `记忆表更新失败：${errText(err)}`,
+          retry: true,
+        });
+        aiMemoryBusy = false;
+        aiMemorySessionId = null;
+        aiMemoryRequestId = null;
+      }
+    } finally {
+      updateChatControls();
+    }
   }
 
   async function sendAiMessage() {
@@ -1148,6 +1292,13 @@
     aiModelSaved.hidden = true;
   }
 
+  function fillMemoryModelForm() {
+    aiMemoryBaseUrl.value = aiState.memory_model.base_url || "";
+    aiMemoryModel.value = aiState.memory_model.model || "";
+    aiMemoryApiKey.value = aiState.memory_model.api_key || "";
+    aiMemorySaved.hidden = true;
+  }
+
   function fillSkillForm() {
     aiSkill.value = aiState.skill || "";
     aiSkillSaved.hidden = true;
@@ -1251,6 +1402,7 @@
   aiSettingsBtn.addEventListener("click", () => {
     if (!api) return;
     fillMainModelForm();
+    fillMemoryModelForm();
     fillSkillForm();
     closePersonaEditor();
     closeWorldbookEditor();
@@ -1287,6 +1439,53 @@
     } finally {
       aiBusy = false;
       aiModelSaveBtn.disabled = false;
+    }
+  });
+
+  [aiMemoryBaseUrl, aiMemoryModel, aiMemoryApiKey].forEach((input) => {
+    input.addEventListener("input", () => {
+      aiMemorySaved.hidden = true;
+      hideAiSettingsError();
+    });
+  });
+
+  aiMemorySaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    aiBusy = true;
+    aiMemorySaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_set_memory_model(
+        aiMemoryBaseUrl.value,
+        aiMemoryModel.value,
+        aiMemoryApiKey.value
+      );
+      if (next) applyAiState(next);
+      fillMemoryModelForm();
+      aiMemorySaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiMemorySaveBtn.disabled = false;
+    }
+  });
+
+  aiMemoryCopyBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    aiBusy = true;
+    aiMemoryCopyBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_copy_main_model_to_memory();
+      if (next) applyAiState(next);
+      fillMemoryModelForm();
+      aiMemorySaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiMemoryCopyBtn.disabled = false;
     }
   });
 
@@ -1493,6 +1692,12 @@
   });
   aiStopBtn.addEventListener("click", () => {
     stopAiGeneration();
+  });
+  aiMemoryUpdateBtn.addEventListener("click", () => {
+    updateAiMemory();
+  });
+  aiMemoryRetryBtn.addEventListener("click", () => {
+    updateAiMemory();
   });
   aiInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -1778,6 +1983,9 @@
       ai_get_state: () => invoke("ai_get_state"),
       ai_set_main_model: (baseUrl, model, apiKey) =>
         invoke("ai_set_main_model", { baseUrl, model, apiKey }),
+      ai_set_memory_model: (baseUrl, model, apiKey) =>
+        invoke("ai_set_memory_model", { baseUrl, model, apiKey }),
+      ai_copy_main_model_to_memory: () => invoke("ai_copy_main_model_to_memory"),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
       persona_create: (name, content) => invoke("persona_create", { name, content }),
       persona_update: (id, name, content) =>
@@ -1798,6 +2006,8 @@
       ai_stop: (sessionId) => invoke("ai_stop", { sessionId }),
       ai_regenerate: (sessionId, requestId) =>
         invoke("ai_regenerate", { sessionId, requestId }),
+      ai_update_memory: (sessionId, requestId) =>
+        invoke("ai_update_memory", { sessionId, requestId }),
     };
   }
 

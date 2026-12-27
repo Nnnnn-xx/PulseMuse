@@ -107,6 +107,21 @@ fn ai_set_main_model(
 }
 
 #[tauri::command]
+fn ai_set_memory_model(
+    ai: State<'_, AiService>,
+    base_url: String,
+    model: String,
+    api_key: String,
+) -> Result<Value, String> {
+    ai.set_memory_model(&base_url, &model, &api_key)
+}
+
+#[tauri::command]
+fn ai_copy_main_model_to_memory(ai: State<'_, AiService>) -> Result<Value, String> {
+    ai.copy_main_model_to_memory()
+}
+
+#[tauri::command]
 fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String> {
     ai.set_skill(&skill)
 }
@@ -214,6 +229,20 @@ fn ai_stop(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
     ai.stop_generation(session_id)
 }
 
+#[tauri::command]
+async fn ai_update_memory(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    request_id: String,
+) -> Result<Value, String> {
+    let service = ai.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.update_memory_now(session_id, &request_id)
+    })
+    .await
+    .map_err(|e| format!("更新记忆表失败：{e}"))?
+}
+
 fn parse_args() -> (Option<String>, Option<String>) {
     let mut address = None;
     let mut name = None;
@@ -259,6 +288,8 @@ fn main() {
             set_service,
             ai_get_state,
             ai_set_main_model,
+            ai_set_memory_model,
+            ai_copy_main_model_to_memory,
             ai_set_skill,
             persona_create,
             persona_update,
@@ -272,7 +303,8 @@ fn main() {
             ai_messages,
             ai_send,
             ai_stop,
-            ai_regenerate
+            ai_regenerate,
+            ai_update_memory
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
