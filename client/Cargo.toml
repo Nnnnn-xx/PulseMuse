@@ -1,0 +1,30 @@
+[package]
+name = "tfrock-client"
+version = "0.1.0"
+edition = "2021"
+description = "TF-ROCK desktop controller (Tauri + Rust)"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+btleplug = "0.13"
+futures = "0.3"
+uuid = "1"
+windows = { version = "0.58", features = [
+  "Win32_Foundation",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+] }
+tiny_http = "0.12"
+rand = "0.8"
+rusqlite = { version = "0.32", features = ["bundled"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true

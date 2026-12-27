@@ -1,0 +1,418 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TF-ROCK 控制端</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M3 10v4M7 8v8M12 5v14M17 8v8M21 10v4"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <h1>TF-ROCK 控制端</h1>
+          <p class="brand-sub">蓝牙震动设备</p>
+        </div>
+      </div>
+      <div class="status-pill" id="statusPill" data-tone="connecting" role="status" aria-live="polite">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span class="status-text" id="statusText">正在连接…</span>
+      </div>
+    </header>
+
+    <div class="alert" id="connAlert" role="alert" hidden>
+      <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 8v5M12 16.5v.01"/>
+      </svg>
+      <span class="alert-text" id="connError"></span>
+      <button type="button" class="btn btn-small" id="retryBtn">重新连接</button>
+    </div>
+
+    <div class="tabs" role="tablist" aria-label="控制模式">
+      <button type="button" class="tab" id="tab-basic" role="tab" aria-selected="true" aria-controls="panel-basic" tabindex="0">基础</button>
+      <button type="button" class="tab" id="tab-wave" role="tab" aria-selected="false" aria-controls="panel-wave" tabindex="-1">波形定制</button>
+      <button type="button" class="tab" id="tab-sound" role="tab" aria-selected="false" aria-controls="panel-sound" tabindex="-1">声音共鸣</button>
+      <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口服务</button>
+      <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
+    </div>
+
+    <section class="panel" id="panel-basic" role="tabpanel" aria-labelledby="tab-basic">
+      <section class="card" aria-labelledby="manualTitle">
+        <div class="card-head">
+          <h2 id="manualTitle">手动强度</h2>
+          <output class="value" id="levelValue" for="levelSlider">20 / 50</output>
+        </div>
+        <label class="sr-only" for="levelSlider">手动强度（0–50）</label>
+        <input type="range" class="slider" id="levelSlider" min="0" max="50" step="1" value="20">
+        <div class="scale-ends"><span>0</span><span>50</span></div>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
+          <button type="button" class="btn" id="stopBtn" disabled>停止</button>
+          <label class="switch actions-switch">
+            <input type="checkbox" id="heatToggle" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-label">加热</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card" aria-labelledby="modesTitle">
+        <div class="card-head">
+          <h2 id="modesTitle">预设模式</h2>
+          <span class="hint">1–10 档</span>
+        </div>
+        <div class="modes" id="modes" role="group" aria-label="预设模式"></div>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-wave" role="tabpanel" aria-labelledby="tab-wave" hidden>
+      <section class="card" aria-labelledby="waveTitle">
+        <div class="card-head">
+          <h2 id="waveTitle">播放序列</h2>
+          <label class="switch">
+            <input type="checkbox" id="waveLoop" aria-label="循环播放波形">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-label">循环</span>
+          </label>
+        </div>
+        <p class="card-desc">按顺序输出每一步的强度与时长，可单步执行，也可组合多步。</p>
+        <div class="wave-preview" id="wavePreview" aria-hidden="true"></div>
+        <div class="wave-steps" id="waveSteps"></div>
+        <div class="wave-mid">
+          <button type="button" class="btn btn-ghost" id="addStepBtn" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+            添加步骤
+          </button>
+        </div>
+        <div class="wave-foot">
+          <button type="button" class="btn btn-primary" id="wavePlayBtn" disabled>播放波形</button>
+          <span class="wave-status" id="waveStatus">未播放</span>
+        </div>
+        <div class="alert alert-inline" id="waveAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="waveError"></span>
+        </div>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-sound" role="tabpanel" aria-labelledby="tab-sound" hidden>
+      <section class="card" aria-labelledby="soundTitle">
+        <div class="card-head">
+          <h2 id="soundTitle">音量映射</h2>
+          <label class="switch">
+            <input type="checkbox" id="soundToggle" aria-label="开启声音共鸣">
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <p class="card-desc">开启后按系统输出音量实时调整震动强度，静音时停止输出。</p>
+
+        <div class="source">
+          <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/>
+            <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>
+          </svg>
+          <span class="source-label">音频源</span>
+          <span class="source-name" id="deviceName">系统默认扬声器</span>
+        </div>
+
+        <div class="meter-grid">
+          <div class="metric">
+            <span class="metric-label">系统音量</span>
+            <span class="metric-value" id="volValue">—</span>
+          </div>
+          <div class="metric">
+            <span class="metric-label">震动强度</span>
+            <span class="metric-value metric-accent" id="outValue">—</span>
+          </div>
+        </div>
+        <div class="meter" id="meter" role="progressbar" aria-label="声音输出映射强度" aria-valuemin="0" aria-valuemax="50" aria-valuenow="0">
+          <span class="meter-fill" id="meterFill"></span>
+        </div>
+
+        <div class="sens">
+          <div class="card-head">
+            <label class="label" for="sensSlider">敏感度</label>
+            <output class="value" id="sensValue" for="sensSlider">50</output>
+          </div>
+          <input type="range" class="slider" id="sensSlider" min="0" max="100" step="1" value="50">
+          <div class="scale-ends"><span>低 · 需要更大音量</span><span>高 · 小音量也可触发</span></div>
+        </div>
+
+        <div class="alert alert-inline" id="soundAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="soundError"></span>
+        </div>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-service" role="tabpanel" aria-labelledby="tab-service" hidden>
+      <section class="card" aria-labelledby="serviceTitle">
+        <div class="card-head">
+          <h2 id="serviceTitle">服务配置</h2>
+          <label class="switch">
+            <input type="checkbox" id="serviceToggle" aria-label="开启接口服务">
+            <span class="switch-track" aria-hidden="true"></span>
+          </label>
+        </div>
+        <p class="card-desc">开启后其他程序可通过 HTTP 接口控制设备；关闭时仅本程序可控制。</p>
+        <div class="service-form">
+          <div class="service-field">
+            <label class="field-label" for="servicePort">端口</label>
+            <span class="input-wrap input-wrap-port">
+              <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
+            </span>
+          </div>
+          <div class="service-field">
+            <label class="field-label" for="serviceKey">鉴权密钥</label>
+            <div class="key-row">
+              <span class="input-wrap input-wrap-key">
+                <input type="text" id="serviceKey" spellcheck="false" autocomplete="off" autocapitalize="off">
+              </span>
+              <button type="button" class="btn btn-ghost" id="genKeyBtn">随机生成</button>
+            </div>
+          </div>
+        </div>
+        <div class="service-live" id="serviceLive" hidden>
+          <span class="service-live-dot" aria-hidden="true"></span>
+          <span>服务运行中</span>
+          <code id="serviceUrl">http://127.0.0.1:8765</code>
+        </div>
+        <p class="service-hint" id="serviceHint">调用时在请求头携带 <code>X-API-Key</code>。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
+        <div class="alert alert-inline" id="serviceAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="serviceError"></span>
+        </div>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+      <section class="card" aria-labelledby="aiTitle">
+        <div class="card-head">
+          <h2 id="aiTitle">角色扮演</h2>
+          <button type="button" class="btn btn-ghost ai-settings-btn" id="aiSettingsBtn" disabled>设置</button>
+        </div>
+        <div class="ai-top-row">
+          <label class="sr-only" for="aiSessionSelect">当前会话</label>
+          <select id="aiSessionSelect" class="select" disabled>
+            <option value="">暂无会话</option>
+          </select>
+          <button type="button" class="btn btn-primary" id="aiNewSessionBtn" disabled>新建会话</button>
+        </div>
+        <div class="ai-session-meta" id="aiSessionMeta" hidden>
+          <span class="ai-meta-chip" id="aiPersonaChip"></span>
+          <span class="ai-meta-chip" id="aiWorldbookChip"></span>
+          <span class="ai-session-actions">
+            <button type="button" class="link-btn" id="aiRenameSessionBtn">重命名</button>
+            <button type="button" class="link-btn danger" id="aiDeleteSessionBtn">删除</button>
+          </span>
+        </div>
+        <div class="ai-placeholder" id="aiPlaceholder">
+          <p class="ai-placeholder-title" id="aiPlaceholderTitle">还没有会话</p>
+          <p class="card-desc" id="aiPlaceholderDesc">先在设置中配置主模型并添加人设，然后新建会话。</p>
+        </div>
+        <div class="alert alert-inline" id="aiAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="aiError"></span>
+        </div>
+      </section>
+    </section>
+
+    <p class="footnote">退出程序时将自动停止震动；蓝牙连接中断不会使设备停止。</p>
+  </main>
+
+  <div class="modal-backdrop" id="aiSettingsModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
+      <div class="modal-head">
+        <h2 id="aiSettingsTitle">AI 设置</h2>
+        <button type="button" class="icon-btn" id="aiSettingsClose" aria-label="关闭设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-tabs" role="group" aria-label="AI 设置分类">
+        <button type="button" class="tab" data-ai-settings-tab="model" aria-pressed="true">主模型</button>
+        <button type="button" class="tab" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
+        <button type="button" class="tab" data-ai-settings-tab="worldbooks" aria-pressed="false">世界书</button>
+      </div>
+      <div class="modal-body">
+        <section class="ai-settings-section" data-ai-settings-panel="model">
+          <div class="form-field">
+            <label class="field-label" for="aiBaseUrl">Base URL</label>
+            <span class="input-wrap">
+              <input type="url" id="aiBaseUrl" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off">
+            </span>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="aiModel">模型</label>
+            <span class="input-wrap">
+              <input type="text" id="aiModel" placeholder="model-name" spellcheck="false" autocomplete="off">
+            </span>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="aiApiKey">API Key（可选）</label>
+            <span class="input-wrap input-wrap-key">
+              <input type="password" id="aiApiKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
+            </span>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiModelSaved" hidden>已保存</span>
+            <button type="button" class="btn btn-primary" id="aiModelSaveBtn">保存</button>
+          </div>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="personas" hidden>
+          <div class="ai-manage-list" id="aiPersonaList"></div>
+          <button type="button" class="btn btn-ghost btn-add" id="aiPersonaAdd">添加人设</button>
+          <div class="ai-inline-editor" id="aiPersonaEditor" hidden>
+            <div class="form-field">
+              <label class="field-label" for="aiPersonaName">名称</label>
+              <span class="input-wrap"><input type="text" id="aiPersonaName" maxlength="60" autocomplete="off"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiPersonaContent">人设内容</label>
+              <textarea id="aiPersonaContent" class="textarea" rows="5" placeholder="描述 AI 要扮演的角色……"></textarea>
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-ghost" id="aiPersonaCancel">取消</button>
+              <button type="button" class="btn btn-primary" id="aiPersonaSave">保存人设</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="worldbooks" hidden>
+          <div class="ai-manage-list" id="aiWorldbookList"></div>
+          <button type="button" class="btn btn-ghost btn-add" id="aiWorldbookAdd">添加世界书</button>
+          <div class="ai-inline-editor" id="aiWorldbookEditor" hidden>
+            <div class="form-field">
+              <label class="field-label" for="aiWorldbookName">名称</label>
+              <span class="input-wrap"><input type="text" id="aiWorldbookName" maxlength="60" autocomplete="off"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiWorldbookContent">世界书内容</label>
+              <textarea id="aiWorldbookContent" class="textarea" rows="5" placeholder="描述角色扮演所处的世界与设定……"></textarea>
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-ghost" id="aiWorldbookCancel">取消</button>
+              <button type="button" class="btn btn-primary" id="aiWorldbookSave">保存世界书</button>
+            </div>
+          </div>
+        </section>
+
+        <div class="alert alert-inline" id="aiSettingsAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="aiSettingsError"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="newSessionModal" hidden>
+    <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="newSessionTitle">
+      <div class="modal-head">
+        <h2 id="newSessionTitle">新建会话</h2>
+        <button type="button" class="icon-btn" id="newSessionClose" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label class="field-label" for="newSessionPersona">人设（必选）</label>
+          <select id="newSessionPersona" class="select"></select>
+        </div>
+        <div class="form-field">
+          <label class="field-label" for="newSessionWorldbook">世界书（可选）</label>
+          <select id="newSessionWorldbook" class="select"></select>
+        </div>
+        <div class="form-field">
+          <label class="field-label" for="newSessionName">会话名称</label>
+          <span class="input-wrap">
+            <input type="text" id="newSessionName" maxlength="80" placeholder="新会话" autocomplete="off">
+          </span>
+        </div>
+        <p class="form-hint" id="newSessionHint" hidden>还没有人设，请先在「设置 → 人设」中添加人设。</p>
+        <div class="alert alert-inline" id="newSessionAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="newSessionError"></span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="newSessionCancel">取消</button>
+          <button type="button" class="btn btn-primary" id="newSessionCreate">创建会话</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="renameSessionModal" hidden>
+    <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="renameSessionTitle">
+      <div class="modal-head">
+        <h2 id="renameSessionTitle">重命名会话</h2>
+        <button type="button" class="icon-btn" id="renameSessionClose" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label class="field-label" for="renameSessionInput">会话名称</label>
+          <span class="input-wrap">
+            <input type="text" id="renameSessionInput" maxlength="80" autocomplete="off">
+          </span>
+        </div>
+        <div class="alert alert-inline" id="renameSessionAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="renameSessionError"></span>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="renameSessionCancel">取消</button>
+          <button type="button" class="btn btn-primary" id="renameSessionSave">保存</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-head">
+        <h2 id="confirmTitle">确认删除</h2>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-text" id="confirmText"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="confirmCancel">取消</button>
+          <button type="button" class="btn btn-danger" id="confirmOk">删除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

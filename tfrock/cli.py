@@ -12,6 +12,7 @@ from bleak import BleakScanner
 
 from . import protocol
 from .toy import DEFAULT_NAME, Toy
+from .wave import WaveSequencer, parse_steps
 
 
 def _add_common(p: argparse.ArgumentParser) -> None:
@@ -115,7 +116,45 @@ def _cmd_heat(args) -> int:
 def _cmd_serve(args) -> int:
     from .server import serve
 
-    serve(host=args.host, port=args.port, address=args.address, name=args.name)
+    serve(
+        host=args.host,
+        port=args.port,
+        address=args.address,
+        name=args.name,
+        key=args.key,
+    )
+    return 0
+
+
+def _cmd_wave(args) -> int:
+    raw = []
+    for token in args.steps:
+        if ":" not in token:
+            raise ValueError(f"步骤格式应为 强度%:秒（例如 30:5），收到 {token!r}")
+        strength, seconds = token.split(":", 1)
+        raw.append({"strength": float(strength), "seconds": float(seconds)})
+    steps = parse_steps(raw)
+    seq = WaveSequencer()
+    toy = _open(args)
+    try:
+        first = seq.start(steps, args.loop, time.monotonic())
+        toy.vibrate(first.level, fast=True)
+        print(f"播放波形: {len(steps)} 步{'（循环）' if args.loop else ''}（Ctrl+C 停止）")
+        while True:
+            step, alive = seq.tick(time.monotonic())
+            if not alive:
+                break
+            if step is not None:
+                toy.vibrate(step.level, fast=True)
+            time.sleep(0.05)
+    except KeyboardInterrupt:
+        print("\n中断")
+    finally:
+        try:
+            toy.stop()
+        except Exception:
+            pass
+        toy.disconnect()
     return 0
 
 
@@ -150,6 +189,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("serve", parents=[common], help="启动本地 HTTP JSON API")
     p.add_argument("--host", default="127.0.0.1", help="监听地址（默认 127.0.0.1）")
     p.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
+    p.add_argument("--key", default="", help="鉴权密钥（默认不鉴权；设置后需请求头 X-API-Key）")
+
+    p = sub.add_parser("wave", parents=[common], help="播放波形序列（强度%%:秒 ...）")
+    p.add_argument(
+        "steps",
+        nargs="+",
+        help="步骤，格式 强度%%:秒，例如 30:5 50:10 10:20",
+    )
+    p.add_argument("--loop", action="store_true", help="循环播放直到 Ctrl+C")
 
     return parser
 
@@ -162,6 +210,7 @@ _HANDLERS = {
     "stop": _cmd_stop,
     "heat": _cmd_heat,
     "serve": _cmd_serve,
+    "wave": _cmd_wave,
 }
 
 
