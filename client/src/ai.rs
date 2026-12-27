@@ -471,6 +471,7 @@ mod tests {
         assert!(svc.update_persona(pid, "", "x").is_err());
         assert!(svc.update_persona(999_999, "x", "y").is_err());
 
+        assert!(svc.create_worldbook(" ", "内容").is_err());
         assert!(svc.create_worldbook("学园", "  ").is_err());
         let state = svc.create_worldbook(" 学园 ", "魔法学园").unwrap();
         assert_eq!(state["worldbooks"][0]["name"], "学园");
@@ -478,6 +479,8 @@ mod tests {
         let state = svc.update_worldbook(wid, "学园都市", "更新世界").unwrap();
         assert_eq!(state["worldbooks"][0]["name"], "学园都市");
         assert_eq!(state["worldbooks"][0]["content"], "更新世界");
+        assert!(svc.update_worldbook(wid, "", "x").is_err());
+        assert!(svc.update_worldbook(wid, "x", "  ").is_err());
         assert!(svc.update_worldbook(999_999, "x", "y").is_err());
 
         let reopened = service(&env);
@@ -518,12 +521,14 @@ mod tests {
         let sid2 = state["sessions"][1]["id"].as_i64().unwrap();
 
         let state = svc.update_persona(pid, "爱丽丝改", "人设B").unwrap();
+        assert_eq!(state["personas"][0]["content"], "人设B");
         assert!(state["sessions"]
             .as_array()
             .unwrap()
             .iter()
             .all(|s| s["persona_name"] == "爱丽丝改"));
         let state = svc.update_worldbook(wid, "新学园", "世界B").unwrap();
+        assert_eq!(state["worldbooks"][0]["content"], "世界B");
         assert_eq!(state["sessions"][1]["worldbook_name"], "新学园");
 
         let err = svc.delete_persona(pid).unwrap_err();

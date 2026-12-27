@@ -37,6 +37,27 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
+fn api_key_from_headers(headers: &[Header]) -> String {
+    if let Some(value) = headers
+        .iter()
+        .find(|h| h.field.equiv("X-API-Key"))
+        .map(|h| h.value.as_str().trim())
+        .filter(|v| !v.is_empty())
+    {
+        return value.to_string();
+    }
+    if let Some(value) = headers.iter().find(|h| h.field.equiv("Authorization")) {
+        let raw = value.value.as_str().trim();
+        if let Some(token) = raw
+            .strip_prefix("Bearer ")
+            .or_else(|| raw.strip_prefix("bearer "))
+        {
+            return token.trim().to_string();
+        }
+    }
+    String::new()
+}
+
 fn respond(request: Request, code: u16, value: Value) {
     let body = serde_json::to_string(&value).unwrap_or_else(|_| "{\"ok\":false}".to_string());
     let header =
@@ -86,20 +107,15 @@ fn handle(mut request: Request, ctrl: &Controller) {
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
 
-    // 鉴权：所有请求必须携带 X-API-Key
+    // 鉴权：X-API-Key（兼容 Authorization: Bearer）
     let key = ctrl.service_key();
     if !key.is_empty() {
-        let given = request
-            .headers()
-            .iter()
-            .find(|h| h.field.equiv("X-API-Key"))
-            .map(|h| h.value.as_str().to_string())
-            .unwrap_or_default();
+        let given = api_key_from_headers(request.headers());
         if !constant_time_eq(given.as_bytes(), key.as_bytes()) {
             respond(
                 request,
                 401,
-                json!({"ok": false, "error": "鉴权失败：缺少或错误的 X-API-Key"}),
+                json!({"ok": false, "error": "鉴权失败：缺少或错误的 API Key"}),
             );
             return;
         }
@@ -214,5 +230,45 @@ fn handle(mut request: Request, ctrl: &Controller) {
     match ctrl.api_status() {
         Ok(status) => respond(request, 200, ok_status(status)),
         Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> Vec<Header> {
+        pairs
+            .iter()
+            .map(|(k, v)| Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn api_key_accepts_x_api_key_and_bearer_token() {
+        assert_eq!(
+            api_key_from_headers(&headers(&[("X-API-Key", " key-a ")])),
+            "key-a"
+        );
+        assert_eq!(
+            api_key_from_headers(&headers(&[("Authorization", "Bearer key-b")])),
+            "key-b"
+        );
+        assert_eq!(
+            api_key_from_headers(&headers(&[("Authorization", "bearer key-c")])),
+            "key-c"
+        );
+        assert_eq!(
+            api_key_from_headers(&headers(&[
+                ("X-API-Key", "key-a"),
+                ("Authorization", "Bearer key-b")
+            ])),
+            "key-a"
+        );
+        assert_eq!(
+            api_key_from_headers(&headers(&[("Authorization", "Basic zzz")])),
+            ""
+        );
+        assert_eq!(api_key_from_headers(&headers(&[])), "");
     }
 }

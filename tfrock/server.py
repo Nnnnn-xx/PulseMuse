@@ -3,7 +3,7 @@
 独立运行:
     python -m tfrock serve --port 8765 [--key <密钥>]
 
-接口（配置了密钥时需请求头 X-API-Key: <密钥>）:
+接口（配置了密钥时需请求头 X-API-Key: <密钥>，兼容 Authorization: Bearer <密钥>）:
     GET  /status
     POST /vibrate  {"level": 30}     level 0..50
     POST /mode     {"mode": 3}       mode 1..10
@@ -13,7 +13,6 @@
     POST /heat     {"on": true}
 
 返回 JSON {"ok": true, ...状态字段}；参数错误 400；鉴权失败 401；连不上设备 503。
-图形控制端里的「接口服务」页签复用同一套 Handler（见 gui.py）。
 """
 
 from __future__ import annotations
@@ -171,11 +170,15 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.api_key:
             return True
         given = self.headers.get("X-API-Key") or ""
+        if not given:
+            auth = self.headers.get("Authorization") or ""
+            if auth.lower().startswith("bearer "):
+                given = auth[7:].strip()
         if hmac.compare_digest(
             given.encode("utf-8"), self.api_key.encode("utf-8")
         ):
             return True
-        self._json(401, {"ok": False, "error": "鉴权失败：缺少或错误的 X-API-Key"})
+        self._json(401, {"ok": False, "error": "鉴权失败：缺少或错误的 API Key"})
         return False
 
     def _call(self, fn) -> None:
@@ -294,7 +297,7 @@ def serve(
     httpd = make_http_server(backend, host, port, key)
     print(f"TF-ROCK HTTP API: http://{host}:{port}  (Ctrl+C 退出)")
     if key:
-        print("鉴权：请求头 X-API-Key")
+        print("鉴权：请求头 X-API-Key（兼容 Authorization: Bearer）")
     else:
         print("鉴权：未启用（--key 可设置密钥）")
     try:

@@ -7,7 +7,7 @@ name = "tfrock"
 version = "0.1.0"
 description = "PC-side interface for the TF-ROCK (NetEase Chunfeng) BLE vibrator"
 requires-python = ">=3.10"
-dependencies = ["bleak>=0.22", "soundcard>=0.4"]
+dependencies = ["bleak>=0.22"]
 
 [project.scripts]
 tfrock = "tfrock.cli:main"
