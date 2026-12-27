@@ -3,17 +3,22 @@
 mod ai;
 mod ble;
 mod controller;
+mod model_client;
+mod prompts;
 mod settings;
 mod protocol;
 mod service;
 mod sound;
 mod wave;
 
+use std::sync::Arc;
+
 use serde_json::Value;
 use tauri::{Manager, State};
 
-use ai::AiService;
+use ai::{AiService, TauriEventSink};
 use controller::Controller;
+use model_client::HttpModelClient;
 use settings::{default_ai_db_path, default_config_path};
 
 #[tauri::command]
@@ -159,6 +164,45 @@ fn session_delete(ai: State<'_, AiService>, id: i64) -> Result<Value, String> {
     ai.delete_session(id)
 }
 
+#[tauri::command]
+fn ai_messages(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
+    ai.messages(session_id)
+}
+
+#[tauri::command]
+async fn ai_send(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    text: String,
+    request_id: String,
+) -> Result<Value, String> {
+    let service = ai.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.send_message(session_id, &text, &request_id)
+    })
+    .await
+    .map_err(|e| format!("发送消息失败：{e}"))?
+}
+
+#[tauri::command]
+async fn ai_regenerate(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    request_id: String,
+) -> Result<Value, String> {
+    let service = ai.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.regenerate_last(session_id, &request_id)
+    })
+    .await
+    .map_err(|e| format!("重新生成失败：{e}"))?
+}
+
+#[tauri::command]
+fn ai_stop(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
+    ai.stop_generation(session_id)
+}
+
 fn parse_args() -> (Option<String>, Option<String>) {
     let mut address = None;
     let mut name = None;
@@ -177,11 +221,18 @@ fn main() {
     let (address, name) = parse_args();
     let controller = Controller::new(address, name);
     let managed = controller.clone();
-    let ai = AiService::new(default_ai_db_path(), default_config_path())
-        .expect("初始化 AI 数据失败");
+    let db_path = default_ai_db_path();
+    let config_path = default_config_path();
     tauri::Builder::default()
         .manage(managed)
-        .manage(ai)
+        .setup(move |app| {
+            let sink = Arc::new(TauriEventSink::new(app.handle().clone()));
+            let model = Arc::new(HttpModelClient::new());
+            let ai = AiService::with_deps(db_path, config_path, model, sink)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            app.manage(ai);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_state,
             vibrate,
@@ -204,7 +255,11 @@ fn main() {
             worldbook_delete,
             session_create,
             session_rename,
-            session_delete
+            session_delete,
+            ai_messages,
+            ai_send,
+            ai_stop,
+            ai_regenerate
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {

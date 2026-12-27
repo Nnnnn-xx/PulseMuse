@@ -1,11 +1,114 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
+use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::model_client::{ChatMessage, ChatRequest, HttpModelClient, ModelClient, StreamEvent};
+use crate::prompts::{build_system_prompt, conversation_window, SystemPromptParts};
 use crate::settings::{load_config, update_config};
+
+/// 前端通过 `window.__TAURI__.event.listen` 订阅的事件名。
+pub const AI_EVENT_NAME: &str = "ai_event";
+
+/// 推送给前端的 AI 事件；后续记忆整理/压缩/状态事件在此枚举上扩展即可。
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AiEvent {
+    Delta {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        content: String,
+    },
+    Done {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        content: String,
+        cancelled: bool,
+        #[serde(rename = "message_id")]
+        message_id: Option<i64>,
+    },
+    Error {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        message: String,
+    },
+}
+
+/// 事件输出接缝：生产通过 Tauri 发事件，测试记录到内存。
+pub trait EventSink: Send + Sync {
+    fn emit(&self, event: AiEvent);
+}
+
+#[allow(dead_code)] // 保留无事件接收器的构造路径（ticket #2 的 `AiService::new` 使用）
+pub struct NoopEventSink;
+
+impl EventSink for NoopEventSink {
+    fn emit(&self, _event: AiEvent) {}
+}
+
+pub struct TauriEventSink {
+    app: tauri::AppHandle,
+}
+
+impl TauriEventSink {
+    pub fn new(app: tauri::AppHandle) -> Self {
+        TauriEventSink { app }
+    }
+}
+
+impl EventSink for TauriEventSink {
+    fn emit(&self, event: AiEvent) {
+        use tauri::Emitter;
+        let _ = self.app.emit(AI_EVENT_NAME, &event);
+    }
+}
+
+struct ActiveGeneration {
+    cancel: Arc<AtomicBool>,
+    request_id: String,
+    token: u64,
+}
+
+#[derive(Clone, Debug)]
+struct MessageRow {
+    id: i64,
+    role: String,
+    content: String,
+    created_at: i64,
+}
+
+impl MessageRow {
+    fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "role": self.role,
+            "content": self.content,
+            "created_at": self.created_at,
+        })
+    }
+}
+
+struct SessionContext {
+    persona: String,
+    worldbook: Option<String>,
+}
+
+struct MainModelConfig {
+    base_url: String,
+    model: String,
+    api_key: String,
+}
 
 #[derive(Clone)]
 pub struct AiService {
@@ -15,6 +118,10 @@ pub struct AiService {
 struct AiInner {
     conn: Mutex<Connection>,
     config_path: PathBuf,
+    model: Arc<dyn ModelClient>,
+    events: Arc<dyn EventSink>,
+    active: Mutex<HashMap<i64, ActiveGeneration>>,
+    next_generation: AtomicU64,
 }
 
 fn now_ts() -> i64 {
@@ -41,8 +148,55 @@ fn main_model_from_config(config_path: &Path) -> Value {
     })
 }
 
+fn read_main_model(config_path: &Path) -> MainModelConfig {
+    let cfg = load_config(config_path);
+    let section = cfg.get("ai").and_then(|ai| ai.get("main_model"));
+    let text = |key: &str| {
+        section
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    MainModelConfig {
+        base_url: text("base_url").trim().to_string(),
+        model: text("model").trim().to_string(),
+        api_key: text("api_key").trim().to_string(),
+    }
+}
+
+fn require_model_config(config_path: &Path) -> Result<MainModelConfig, String> {
+    let cfg = read_main_model(config_path);
+    if cfg.base_url.is_empty() {
+        return Err("请先在 AI 设置中配置主模型 Base URL".into());
+    }
+    if !(cfg.base_url.starts_with("http://") || cfg.base_url.starts_with("https://")) {
+        return Err("主模型 Base URL 需以 http:// 或 https:// 开头".into());
+    }
+    if cfg.model.is_empty() {
+        return Err("请先在 AI 设置中配置主模型名称".into());
+    }
+    Ok(cfg)
+}
+
 impl AiService {
+    #[allow(dead_code)] // 保留 ticket #2 的公开构造接口，供测试与无事件场景使用
     pub fn new(db_path: PathBuf, config_path: PathBuf) -> Result<Self, String> {
+        Self::with_deps(
+            db_path,
+            config_path,
+            Arc::new(HttpModelClient::new()),
+            Arc::new(NoopEventSink),
+        )
+    }
+
+    /// 注入模型客户端与事件接收器；测试用脚本化假模型 + 内存事件记录器。
+    pub fn with_deps(
+        db_path: PathBuf,
+        config_path: PathBuf,
+        model: Arc<dyn ModelClient>,
+        events: Arc<dyn EventSink>,
+    ) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             if !parent.as_os_str().is_empty() {
                 std::fs::create_dir_all(parent)
@@ -74,13 +228,26 @@ impl AiService {
                  worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT,
                  created_at INTEGER NOT NULL,
                  updated_at INTEGER NOT NULL
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS messages (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                 role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                 content TEXT NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);",
         )
         .map_err(|e| format!("初始化 AI 数据库失败：{e}"))?;
         Ok(AiService {
             inner: Arc::new(AiInner {
                 conn: Mutex::new(conn),
                 config_path,
+                model,
+                events,
+                active: Mutex::new(HashMap::new()),
+                next_generation: AtomicU64::new(1),
             }),
         })
     }
@@ -340,15 +507,377 @@ impl AiService {
 
     pub fn delete_session(&self, id: i64) -> Result<Value, String> {
         {
+            if let Some(active) = self.inner.active.lock().unwrap().get(&id) {
+                active.cancel.store(true, Ordering::SeqCst);
+            }
             let conn = self.inner.conn.lock().unwrap();
-            let changed = conn
+            let tx = conn
+                .unchecked_transaction()
+                .map_err(|e| format!("删除会话失败：{e}"))?;
+            // 外键已设 ON DELETE CASCADE；显式清理消息，兼容旧库或外键未生效的连接。
+            tx.execute("DELETE FROM messages WHERE session_id = ?1", [id])
+                .map_err(|e| format!("删除会话消息失败：{e}"))?;
+            let changed = tx
                 .execute("DELETE FROM sessions WHERE id = ?1", [id])
                 .map_err(|e| format!("删除会话失败：{e}"))?;
             if changed == 0 {
                 return Err("会话不存在".into());
             }
+            tx.commit().map_err(|e| format!("删除会话失败：{e}"))?;
         }
         self.get_state()
+    }
+
+    pub fn messages(&self, session_id: i64) -> Result<Value, String> {
+        {
+            let conn = self.inner.conn.lock().unwrap();
+            let exists: Option<i64> = conn
+                .query_row("SELECT id FROM sessions WHERE id = ?1", [session_id], |row| {
+                    row.get(0)
+                })
+                .optional()
+                .map_err(|e| format!("读取会话失败：{e}"))?;
+            if exists.is_none() {
+                return Err("会话不存在".into());
+            }
+        }
+        let rows = self.load_messages(session_id)?;
+        Ok(json!({
+            "session_id": session_id,
+            "messages": rows.iter().map(MessageRow::to_json).collect::<Vec<_>>(),
+        }))
+    }
+
+    fn session_context(&self, session_id: i64) -> Result<SessionContext, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        let row = conn
+            .query_row(
+                "SELECT p.content, w.content
+                 FROM sessions s
+                 JOIN personas p ON p.id = s.persona_id
+                 LEFT JOIN worldbooks w ON w.id = s.worldbook_id
+                 WHERE s.id = ?1",
+                [session_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )
+            .optional()
+            .map_err(|e| format!("读取会话失败：{e}"))?;
+        let Some((persona, worldbook)) = row else {
+            return Err("会话不存在".into());
+        };
+        let persona = persona.trim().to_string();
+        if persona.is_empty() {
+            return Err("会话的人设内容为空，请先在设置中填写人设".into());
+        }
+        Ok(SessionContext {
+            persona,
+            worldbook: worldbook
+                .map(|content| content.trim().to_string())
+                .filter(|content| !content.is_empty()),
+        })
+    }
+
+    fn load_messages(&self, session_id: i64) -> Result<Vec<MessageRow>, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        conn.prepare(
+            "SELECT id, role, content, created_at
+             FROM messages WHERE session_id = ?1 ORDER BY id ASC",
+        )
+        .and_then(|mut stmt| {
+            stmt.query_map([session_id], |row| {
+                Ok(MessageRow {
+                    id: row.get(0)?,
+                    role: row.get(1)?,
+                    content: row.get(2)?,
+                    created_at: row.get(3)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| format!("读取消息失败：{e}"))
+    }
+
+    fn insert_message(&self, session_id: i64, role: &str, content: &str) -> Result<i64, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        let ts = now_ts();
+        conn.execute(
+            "INSERT INTO messages (session_id, role, content, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?4)",
+            rusqlite::params![session_id, role, content, ts],
+        )
+        .map_err(|e| format!("保存消息失败：{e}"))?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    fn delete_message(&self, message_id: i64) -> Result<(), String> {
+        let conn = self.inner.conn.lock().unwrap();
+        conn.execute("DELETE FROM messages WHERE id = ?1", [message_id])
+            .map_err(|e| format!("回滚消息失败：{e}"))?;
+        Ok(())
+    }
+
+    fn update_message_content(&self, message_id: i64, content: &str) -> Result<(), String> {
+        let conn = self.inner.conn.lock().unwrap();
+        let changed = conn
+            .execute(
+                "UPDATE messages SET content = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![content, now_ts(), message_id],
+            )
+            .map_err(|e| format!("更新消息失败：{e}"))?;
+        if changed == 0 {
+            return Err("消息不存在".into());
+        }
+        Ok(())
+    }
+
+    fn begin_generation(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<u64, String> {
+        let mut active = self.inner.active.lock().unwrap();
+        if active.contains_key(&session_id) {
+            return Err("该会话正在生成回复，请先停止生成".into());
+        }
+        let token = self.inner.next_generation.fetch_add(1, Ordering::SeqCst);
+        active.insert(
+            session_id,
+            ActiveGeneration {
+                cancel,
+                request_id: request_id.to_string(),
+                token,
+            },
+        );
+        Ok(token)
+    }
+
+    fn end_generation(&self, session_id: i64, token: u64) {
+        let mut active = self.inner.active.lock().unwrap();
+        if active.get(&session_id).map(|generation| generation.token) == Some(token) {
+            active.remove(&session_id);
+        }
+    }
+
+    fn build_request(
+        &self,
+        cfg: &MainModelConfig,
+        context: &SessionContext,
+        history: &[MessageRow],
+    ) -> ChatRequest {
+        let mut messages = vec![ChatMessage::system(build_system_prompt(
+            &SystemPromptParts {
+                persona: &context.persona,
+                worldbook: context.worldbook.as_deref(),
+                ..Default::default()
+            },
+        ))];
+        let conversation: Vec<ChatMessage> = history
+            .iter()
+            .map(|row| ChatMessage::new(row.role.clone(), row.content.clone()))
+            .collect();
+        messages.extend(conversation_window(&conversation).iter().cloned());
+        ChatRequest {
+            base_url: cfg.base_url.clone(),
+            model: cfg.model.clone(),
+            api_key: cfg.api_key.clone(),
+            messages,
+            tools: Vec::new(),
+        }
+    }
+
+    fn stream_request(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        request: ChatRequest,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<crate::model_client::ChatResult, String> {
+        let sink = &self.inner.events;
+        let mut on_event = |event: StreamEvent| {
+            if let StreamEvent::ContentDelta(content) = event {
+                sink.emit(AiEvent::Delta {
+                    session_id,
+                    request_id: request_id.to_string(),
+                    content,
+                });
+            }
+        };
+        self.inner.model.chat_stream(request, cancel, &mut on_event)
+    }
+
+    /// 发送一条用户消息并流式获取 AI 回复，完成后返回最新消息快照。
+    pub fn send_message(
+        &self,
+        session_id: i64,
+        text: &str,
+        request_id: &str,
+    ) -> Result<Value, String> {
+        let content = required(text, "消息不能为空")?;
+        let request_id = required(request_id, "请求标识不能为空")?;
+        let context = self.session_context(session_id)?;
+        let cfg = require_model_config(&self.inner.config_path)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = self.begin_generation(session_id, &request_id, cancel.clone())?;
+
+        let user_message_id = match self.insert_message(session_id, "user", &content) {
+            Ok(id) => id,
+            Err(err) => {
+                self.end_generation(session_id, token);
+                return Err(err);
+            }
+        };
+
+        let finish_error = |err: String| -> Result<Value, String> {
+            let rollback = self.delete_message(user_message_id);
+            self.end_generation(session_id, token);
+            let message = match rollback {
+                Ok(()) => err,
+                Err(rollback_err) => format!("{err}（{rollback_err}）"),
+            };
+            self.inner.events.emit(AiEvent::Error {
+                session_id,
+                request_id: request_id.clone(),
+                message: message.clone(),
+            });
+            Err(message)
+        };
+
+        let history = match self.load_messages(session_id) {
+            Ok(rows) => rows,
+            Err(err) => return finish_error(err),
+        };
+        let request = self.build_request(&cfg, &context, &history);
+        let result = self.stream_request(session_id, &request_id, request, cancel);
+        match result {
+            Ok(result) if result.cancelled => {
+                let partial = result.content;
+                let assistant_id = if partial.is_empty() {
+                    None
+                } else {
+                    match self.insert_message(session_id, "assistant", &partial) {
+                        Ok(id) => Some(id),
+                        Err(err) => return finish_error(err),
+                    }
+                };
+                self.end_generation(session_id, token);
+                self.inner.events.emit(AiEvent::Done {
+                    session_id,
+                    request_id,
+                    content: partial,
+                    cancelled: true,
+                    message_id: assistant_id,
+                });
+                self.messages(session_id)
+            }
+            Ok(result) => {
+                let assistant_id =
+                    match self.insert_message(session_id, "assistant", &result.content) {
+                        Ok(id) => id,
+                        Err(err) => return finish_error(err),
+                    };
+                self.end_generation(session_id, token);
+                self.inner.events.emit(AiEvent::Done {
+                    session_id,
+                    request_id,
+                    content: result.content,
+                    cancelled: false,
+                    message_id: Some(assistant_id),
+                });
+                self.messages(session_id)
+            }
+            Err(err) => finish_error(err),
+        }
+    }
+
+    /// 重新生成最后一条 AI 回复；失败时保留原回复。
+    pub fn regenerate_last(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
+        let request_id = required(request_id, "请求标识不能为空")?;
+        let context = self.session_context(session_id)?;
+        let cfg = require_model_config(&self.inner.config_path)?;
+        let history = self.load_messages(session_id)?;
+        let old_message = match history.last() {
+            Some(row) if row.role == "assistant" => row.clone(),
+            _ => return Err("没有可重新生成的 AI 回复".into()),
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let token = self.begin_generation(session_id, &request_id, cancel.clone())?;
+
+        let finish_error = |err: String| -> Result<Value, String> {
+            self.end_generation(session_id, token);
+            self.inner.events.emit(AiEvent::Error {
+                session_id,
+                request_id: request_id.clone(),
+                message: err.clone(),
+            });
+            Err(err)
+        };
+
+        let prior_history = &history[..history.len() - 1];
+        let request = self.build_request(&cfg, &context, prior_history);
+        let result = self.stream_request(session_id, &request_id, request, cancel);
+        match result {
+            Ok(result) if result.cancelled => {
+                let partial = result.content;
+                if partial.is_empty() {
+                    self.end_generation(session_id, token);
+                    self.inner.events.emit(AiEvent::Done {
+                        session_id,
+                        request_id,
+                        content: old_message.content.clone(),
+                        cancelled: true,
+                        message_id: Some(old_message.id),
+                    });
+                    return self.messages(session_id);
+                }
+                if let Err(err) = self.update_message_content(old_message.id, &partial) {
+                    return finish_error(err);
+                }
+                self.end_generation(session_id, token);
+                self.inner.events.emit(AiEvent::Done {
+                    session_id,
+                    request_id,
+                    content: partial,
+                    cancelled: true,
+                    message_id: Some(old_message.id),
+                });
+                self.messages(session_id)
+            }
+            Ok(result) => {
+                if let Err(err) = self.update_message_content(old_message.id, &result.content) {
+                    return finish_error(err);
+                }
+                self.end_generation(session_id, token);
+                self.inner.events.emit(AiEvent::Done {
+                    session_id,
+                    request_id,
+                    content: result.content,
+                    cancelled: false,
+                    message_id: Some(old_message.id),
+                });
+                self.messages(session_id)
+            }
+            Err(err) => finish_error(err),
+        }
+    }
+
+    /// 请求中止当前生成；已生成的部分由发送流程保留。没有生成时安全返回。
+    pub fn stop_generation(&self, session_id: i64) -> Result<Value, String> {
+        let stopped = {
+            let active = self.inner.active.lock().unwrap();
+            match active.get(&session_id) {
+                Some(generation) => {
+                    generation.cancel.store(true, Ordering::SeqCst);
+                    Some(generation.request_id.clone())
+                }
+                None => None,
+            }
+        };
+        Ok(json!({
+            "session_id": session_id,
+            "stopped": stopped.is_some(),
+            "request_id": stopped,
+        }))
     }
 }
 
@@ -556,5 +1085,543 @@ mod tests {
         assert!(state["worldbooks"].as_array().unwrap().is_empty());
         let state = reopened.delete_persona(pid).unwrap();
         assert!(state["personas"].as_array().unwrap().is_empty());
+    }
+
+    enum Script {
+        Chunks(Vec<String>),
+        WaitForCancel { before: String },
+        Fail { before: Vec<String>, error: String },
+    }
+
+    struct ScriptedModel {
+        scripts: Mutex<std::collections::VecDeque<Script>>,
+        requests: Mutex<Vec<ChatRequest>>,
+    }
+
+    impl ScriptedModel {
+        fn new(scripts: Vec<Script>) -> Self {
+            ScriptedModel {
+                scripts: Mutex::new(scripts.into_iter().collect()),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn requests(&self) -> Vec<ChatRequest> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    impl ModelClient for ScriptedModel {
+        fn chat_stream(
+            &self,
+            request: ChatRequest,
+            cancel: Arc<AtomicBool>,
+            on_event: &mut (dyn FnMut(StreamEvent) + Send),
+        ) -> Result<crate::model_client::ChatResult, String> {
+            self.requests.lock().unwrap().push(request);
+            let script = self
+                .scripts
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("scripted model ran out of scripts");
+            match script {
+                Script::Chunks(chunks) => {
+                    let mut content = String::new();
+                    for chunk in chunks {
+                        if cancel.load(Ordering::SeqCst) {
+                            return Ok(crate::model_client::ChatResult {
+                                content,
+                                cancelled: true,
+                                ..Default::default()
+                            });
+                        }
+                        content.push_str(&chunk);
+                        on_event(StreamEvent::ContentDelta(chunk));
+                    }
+                    Ok(crate::model_client::ChatResult {
+                        content,
+                        finish_reason: Some("stop".into()),
+                        ..Default::default()
+                    })
+                }
+                Script::WaitForCancel { before } => {
+                    on_event(StreamEvent::ContentDelta(before.clone()));
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                    while !cancel.load(Ordering::SeqCst) {
+                        if std::time::Instant::now() > deadline {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    let cancelled = cancel.load(Ordering::SeqCst);
+                    Ok(crate::model_client::ChatResult {
+                        content: before,
+                        cancelled,
+                        finish_reason: if cancelled { None } else { Some("stop".into()) },
+                        ..Default::default()
+                    })
+                }
+                Script::Fail { before, error } => {
+                    for chunk in before {
+                        on_event(StreamEvent::ContentDelta(chunk));
+                    }
+                    Err(error)
+                }
+            }
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingSink {
+        events: Mutex<Vec<AiEvent>>,
+    }
+
+    impl RecordingSink {
+        fn events(&self) -> Vec<AiEvent> {
+            self.events.lock().unwrap().clone()
+        }
+
+        fn wait_for_events(&self, count: usize) -> Vec<AiEvent> {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let events = self.events();
+                if events.len() >= count || std::time::Instant::now() > deadline {
+                    return events;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+    }
+
+    impl EventSink for RecordingSink {
+        fn emit(&self, event: AiEvent) {
+            self.events.lock().unwrap().push(event);
+        }
+    }
+
+    fn chat_service(
+        env: &TempEnv,
+        scripts: Vec<Script>,
+    ) -> (AiService, Arc<ScriptedModel>, Arc<RecordingSink>) {
+        let model = Arc::new(ScriptedModel::new(scripts));
+        let sink = Arc::new(RecordingSink::default());
+        let svc = AiService::with_deps(
+            env.db(),
+            env.config(),
+            model.clone(),
+            sink.clone(),
+        )
+        .unwrap();
+        (svc, model, sink)
+    }
+
+    fn seed_session(svc: &AiService) -> (i64, i64, i64) {
+        let state = svc.create_persona("女仆", "你是女仆小春，温柔体贴。").unwrap();
+        let pid = state["personas"][0]["id"].as_i64().unwrap();
+        let state = svc.create_worldbook("学园", "故事发生在海边的魔法学园。").unwrap();
+        let wid = state["worldbooks"][0]["id"].as_i64().unwrap();
+        let state = svc.create_session(Some("主线"), pid, Some(wid)).unwrap();
+        let sid = state["sessions"][0]["id"].as_i64().unwrap();
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        (sid, pid, wid)
+    }
+
+    fn contents(snapshot: &Value) -> Vec<(String, String)> {
+        snapshot["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["role"].as_str().unwrap().to_string(),
+                    m["content"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn send_streams_chunks_persists_messages_and_builds_ordered_prompt() {
+        let env = TempEnv::new("stream");
+        let (svc, model, sink) = chat_service(
+            &env,
+            vec![Script::Chunks(vec!["你好".into(), "，世界".into(), "！".into()])],
+        );
+        let (sid, _, _) = seed_session(&svc);
+
+        let snapshot = svc.send_message(sid, " 你好呀 ", "req-1").unwrap();
+        assert_eq!(snapshot["session_id"], sid);
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "你好呀".into()),
+                ("assistant".into(), "你好，世界！".into())
+            ]
+        );
+        assert_eq!(svc.messages(sid).unwrap(), snapshot);
+
+        let requests = model.requests();
+        assert_eq!(requests.len(), 1);
+        let request = &requests[0];
+        assert_eq!(request.base_url, "http://127.0.0.1:9/v1");
+        assert_eq!(request.model, "test-model");
+        assert_eq!(request.api_key, "sk-test");
+        assert!(request.tools.is_empty());
+        assert_eq!(request.messages.len(), 2);
+        assert_eq!(request.messages[0].role, "system");
+        assert_eq!(request.messages[1].role, "user");
+        assert_eq!(request.messages[1].content, "你好呀");
+        let system = &request.messages[0].content;
+        let base = system.find("你正在进行角色扮演").unwrap();
+        let persona = system.find("你是女仆小春").unwrap();
+        let worldbook = system.find("海边的魔法学园").unwrap();
+        assert!(base < persona && persona < worldbook, "{system}");
+        assert!(system.starts_with("你正在进行角色扮演"));
+
+        let events = sink.events();
+        assert_eq!(
+            events,
+            vec![
+                AiEvent::Delta {
+                    session_id: sid,
+                    request_id: "req-1".into(),
+                    content: "你好".into(),
+                },
+                AiEvent::Delta {
+                    session_id: sid,
+                    request_id: "req-1".into(),
+                    content: "，世界".into(),
+                },
+                AiEvent::Delta {
+                    session_id: sid,
+                    request_id: "req-1".into(),
+                    content: "！".into(),
+                },
+                AiEvent::Done {
+                    session_id: sid,
+                    request_id: "req-1".into(),
+                    content: "你好，世界！".into(),
+                    cancelled: false,
+                    message_id: Some(2),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn main_model_request_carries_only_last_five_exchanges_but_keeps_history() {
+        let env = TempEnv::new("window");
+        let scripts: Vec<Script> = (1..=8)
+            .map(|i| Script::Chunks(vec![format!("A{i}")]))
+            .collect();
+        let (svc, model, _) = chat_service(&env, scripts);
+        let (sid, _, _) = seed_session(&svc);
+
+        for i in 1..=8 {
+            svc.send_message(sid, &format!("U{i}"), &format!("req-{i}"))
+                .unwrap();
+        }
+        let all = contents(&svc.messages(sid).unwrap());
+        assert_eq!(all.len(), 16);
+        assert_eq!(all[0], ("user".into(), "U1".into()));
+
+        let requests = model.requests();
+        assert_eq!(requests.len(), 8);
+        let last = &requests[7];
+        // 系统提示 + 最近 10 条对话消息。
+        assert_eq!(last.messages.len(), 11);
+        assert_eq!(last.messages[0].role, "system");
+        let conversation: Vec<(&str, &str)> = last.messages[1..]
+            .iter()
+            .map(|m| (m.role.as_str(), m.content.as_str()))
+            .collect();
+        assert_eq!(
+            conversation,
+            vec![
+                ("assistant", "A3"),
+                ("user", "U4"),
+                ("assistant", "A4"),
+                ("user", "U5"),
+                ("assistant", "A5"),
+                ("user", "U6"),
+                ("assistant", "A6"),
+                ("user", "U7"),
+                ("assistant", "A7"),
+                ("user", "U8"),
+            ]
+        );
+    }
+
+    #[test]
+    fn messages_persist_across_reopen_and_live_persona_edits_apply_to_next_request() {
+        let env = TempEnv::new("persist");
+        let (svc, _, _) = chat_service(&env, vec![Script::Chunks(vec!["旧设定回复".into()])]);
+        let (sid, pid, _) = seed_session(&svc);
+        svc.send_message(sid, "第一句", "req-1").unwrap();
+
+        let model = Arc::new(ScriptedModel::new(vec![Script::Chunks(vec!["新设定回复".into()])]));
+        let sink = Arc::new(RecordingSink::default());
+        let reopened =
+            AiService::with_deps(env.db(), env.config(), model.clone(), sink).unwrap();
+        let snapshot = reopened.messages(sid).unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "第一句".into()),
+                ("assistant".into(), "旧设定回复".into())
+            ]
+        );
+
+        reopened
+            .update_persona(pid, "女仆", "更新后的人设内容")
+            .unwrap();
+        reopened.send_message(sid, "第二句", "req-2").unwrap();
+        let request = &model.requests()[0];
+        assert!(request.messages[0]
+            .content
+            .contains("更新后的人设内容"));
+        assert_eq!(request.messages.len(), 4);
+        assert_eq!(request.messages[1].content, "第一句");
+        assert_eq!(request.messages[2].content, "旧设定回复");
+        assert_eq!(request.messages[3].content, "第二句");
+    }
+
+    #[test]
+    fn stop_generation_aborts_stream_and_keeps_partial_output() {
+        let env = TempEnv::new("stop");
+        let (svc, _, sink) = chat_service(
+            &env,
+            vec![Script::WaitForCancel {
+                before: "前半段已经生成".into(),
+            }],
+        );
+        let (sid, _, _) = seed_session(&svc);
+
+        let worker = svc.clone();
+        let handle =
+            std::thread::spawn(move || worker.send_message(sid, "讲讲", "req-stop"));
+        let events = sink.wait_for_events(1);
+        assert_eq!(
+            events[0],
+            AiEvent::Delta {
+                session_id: sid,
+                request_id: "req-stop".into(),
+                content: "前半段已经生成".into(),
+            }
+        );
+
+        let busy = svc.send_message(sid, "再发", "req-busy").unwrap_err();
+        assert!(busy.contains("正在生成"), "{busy}");
+
+        let stopped = svc.stop_generation(sid).unwrap();
+        assert_eq!(stopped["stopped"], true);
+        let snapshot = handle.join().unwrap().unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "讲讲".into()),
+                ("assistant".into(), "前半段已经生成".into())
+            ]
+        );
+        let events = sink.events();
+        assert_eq!(
+            events.last(),
+            Some(&AiEvent::Done {
+                session_id: sid,
+                request_id: "req-stop".into(),
+                content: "前半段已经生成".into(),
+                cancelled: true,
+                message_id: Some(2),
+            })
+        );
+        let idle = svc.stop_generation(sid).unwrap();
+        assert_eq!(idle["stopped"], false);
+    }
+
+    #[test]
+    fn regenerate_replaces_last_ai_reply_and_error_preserves_it() {
+        let env = TempEnv::new("regen");
+        let (svc, model, sink) = chat_service(
+            &env,
+            vec![
+                Script::Chunks(vec!["第一答".into()]),
+                Script::Chunks(vec!["第二答".into()]),
+                Script::Chunks(vec!["重新".into(), "生成".into()]),
+                Script::Fail {
+                    before: vec!["坏的".into()],
+                    error: "模型接口请求失败（HTTP 500）：upstream boom".into(),
+                },
+            ],
+        );
+        let (sid, _, _) = seed_session(&svc);
+        svc.send_message(sid, "U1", "req-1").unwrap();
+        svc.send_message(sid, "U2", "req-2").unwrap();
+
+        let snapshot = svc.regenerate_last(sid, "req-regen").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "U1".into()),
+                ("assistant".into(), "第一答".into()),
+                ("user".into(), "U2".into()),
+                ("assistant".into(), "重新生成".into()),
+            ]
+        );
+        let regen_request = &model.requests()[2];
+        assert_eq!(regen_request.messages.len(), 4);
+        assert_eq!(regen_request.messages[0].role, "system");
+        assert_eq!(regen_request.messages[1].content, "U1");
+        assert_eq!(regen_request.messages[2].content, "第一答");
+        assert_eq!(regen_request.messages[3].content, "U2");
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            AiEvent::Done { request_id, cancelled: false, content, .. }
+                if request_id == "req-regen" && content == "重新生成"
+        )));
+
+        let err = svc.regenerate_last(sid, "req-regen-fail").unwrap_err();
+        assert!(err.contains("HTTP 500") && err.contains("boom"), "{err}");
+        let snapshot = svc.messages(sid).unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "U1".into()),
+                ("assistant".into(), "第一答".into()),
+                ("user".into(), "U2".into()),
+                ("assistant".into(), "重新生成".into()),
+            ]
+        );
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            AiEvent::Error { request_id, message, .. }
+                if request_id == "req-regen-fail" && message.contains("boom")
+        )));
+
+        let reopened = service(&env);
+        assert_eq!(contents(&reopened.messages(sid).unwrap()), contents(&snapshot));
+
+        let state = reopened.create_session(Some("空会话"), 1, None).unwrap();
+        let empty_sid = state["sessions"].as_array().unwrap().last().unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let err = reopened.regenerate_last(empty_sid, "req-empty").unwrap_err();
+        assert!(err.contains("没有可重新生成"), "{err}");
+        assert_eq!(model.requests().len(), 4);
+    }
+
+    #[test]
+    fn missing_model_config_and_empty_persona_fail_without_persisting_messages() {
+        let env = TempEnv::new("config");
+        let (svc, model, sink) = chat_service(&env, Vec::new());
+        let state = svc.create_persona("女仆", "人设内容").unwrap();
+        let pid = state["personas"][0]["id"].as_i64().unwrap();
+        let state = svc.create_session(None, pid, None).unwrap();
+        let sid = state["sessions"][0]["id"].as_i64().unwrap();
+
+        let err = svc.send_message(sid, "你好", "req-a").unwrap_err();
+        assert!(err.contains("Base URL"), "{err}");
+        svc.set_main_model("ftp://bad", "m", "").unwrap();
+        let err = svc.send_message(sid, "你好", "req-b").unwrap_err();
+        assert!(err.contains("http://"), "{err}");
+        svc.set_main_model("http://127.0.0.1:9/v1", "  ", "").unwrap();
+        let err = svc.send_message(sid, "你好", "req-c").unwrap_err();
+        assert!(err.contains("模型"), "{err}");
+
+        svc.set_main_model("http://127.0.0.1:9/v1", "m", "").unwrap();
+        let err = svc.send_message(sid, "  ", "req-d").unwrap_err();
+        assert!(err.contains("消息不能为空"), "{err}");
+
+        {
+            let conn = Connection::open(env.db()).unwrap();
+            conn.execute("UPDATE personas SET content = '   ' WHERE id = ?1", [pid])
+                .unwrap();
+        }
+        let err = svc.send_message(sid, "你好", "req-e").unwrap_err();
+        assert!(err.contains("人设"), "{err}");
+
+        assert_eq!(contents(&svc.messages(sid).unwrap()), Vec::<(String, String)>::new());
+        assert!(model.requests().is_empty());
+        assert!(sink.events().is_empty());
+    }
+
+    #[test]
+    fn api_error_rolls_back_attempt_and_preserves_existing_messages() {
+        let env = TempEnv::new("apierror");
+        let (svc, model, sink) = chat_service(
+            &env,
+            vec![
+                Script::Chunks(vec!["旧回复".into()]),
+                Script::Fail {
+                    before: vec!["半截".into()],
+                    error: "流式响应意外中断：连接在回复完成前关闭".into(),
+                },
+            ],
+        );
+        let (sid, _, _) = seed_session(&svc);
+        svc.send_message(sid, "U1", "req-1").unwrap();
+
+        let err = svc.send_message(sid, "U2", "req-fail").unwrap_err();
+        assert!(err.contains("意外中断"), "{err}");
+        let snapshot = svc.messages(sid).unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), "U1".into()),
+                ("assistant".into(), "旧回复".into())
+            ]
+        );
+        let events = sink.events();
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AiEvent::Delta { request_id, content, .. }
+                if request_id == "req-fail" && content == "半截"
+        )));
+        assert_eq!(
+            events.last(),
+            Some(&AiEvent::Error {
+                session_id: sid,
+                request_id: "req-fail".into(),
+                message: err.clone(),
+            })
+        );
+        assert_eq!(model.requests().len(), 2);
+        let reopened = service(&env);
+        assert_eq!(contents(&reopened.messages(sid).unwrap()), contents(&snapshot));
+        // 失败后仍能正常继续发送。
+        let (svc2, _, _) = chat_service(&env, vec![Script::Chunks(vec!["恢复".into()])]);
+        let snapshot = svc2.send_message(sid, "U3", "req-3").unwrap();
+        assert_eq!(contents(&snapshot).last().unwrap().1, "恢复");
+    }
+
+    #[test]
+    fn deleting_session_cascades_messages_and_legacy_database_still_opens() {
+        let env = TempEnv::new("legacy");
+        {
+            let conn = Connection::open(env.db()).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE personas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                 CREATE TABLE worldbooks (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                 CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE RESTRICT, worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+                 INSERT INTO personas (id, name, content, created_at, updated_at) VALUES (1, '旧人设', '旧人设内容', 1, 1);
+                 INSERT INTO sessions (id, name, persona_id, worldbook_id, created_at, updated_at) VALUES (1, '旧会话', 1, NULL, 1, 1);",
+            )
+            .unwrap();
+        }
+        let (svc, _, _) = chat_service(&env, vec![Script::Chunks(vec!["升级后回复".into()])]);
+        svc.set_main_model("http://127.0.0.1:9/v1", "m", "")
+            .unwrap();
+        assert!(contents(&svc.messages(1).unwrap()).is_empty());
+        let snapshot = svc.send_message(1, "旧会话消息", "req-legacy").unwrap();
+        assert_eq!(snapshot["messages"].as_array().unwrap().len(), 2);
+
+        svc.delete_session(1).unwrap();
+        assert!(svc.messages(1).unwrap_err().contains("会话不存在"));
+        let conn = Connection::open(env.db()).unwrap();
+        let count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
     }
 }
