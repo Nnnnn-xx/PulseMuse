@@ -50,6 +50,29 @@ pub fn build_system_prompt(parts: &SystemPromptParts) -> String {
     out
 }
 
+/// 组装记忆模型整理请求的 `(system, user)` 提示词。
+///
+/// 固定规则不使用可编辑的控制规则（Skill）；表规则与注入快照来自共享记忆层。
+pub fn build_memory_update_prompt(
+    table_rules: &str,
+    injection_snapshot: &str,
+    recent_messages: &str,
+) -> (String, String) {
+    let mut system = String::from(crate::memory::MEMORY_MODEL_FIXED_RULES);
+    push_section(&mut system, "九张核心记忆表规则", table_rules);
+    let snapshot = if injection_snapshot.trim().is_empty() {
+        "（当前没有按参考窗口关键词命中的记忆表内容；需要时请用 table_list / table_describe / table_read 查询。）"
+    } else {
+        injection_snapshot
+    };
+    push_section(&mut system, "当前记忆表快照（按参考窗口关键词匹配生成）", snapshot);
+    let user = format!(
+        "【最近参考层消息】\n{}\n\n请依据以上固定规则、九张记忆表规则与最近参考层消息，使用工具增量整理本会话记忆表；完成后输出简短中文摘要。",
+        recent_messages.trim()
+    );
+    (system, user)
+}
+
 /// 只保留最近 5 个来回（最多 10 条消息）用于主模型请求。
 pub fn conversation_window(messages: &[ChatMessage]) -> &[ChatMessage] {
     if messages.len() <= RECENT_MESSAGE_LIMIT {

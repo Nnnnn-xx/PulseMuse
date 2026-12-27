@@ -12,7 +12,10 @@ use crate::memory::{self, InjectionMode, MemoryWriteMode};
 use crate::model_client::{
     ChatMessage, ChatRequest, ChatResult, HttpModelClient, ModelClient, StreamEvent, ToolCall,
 };
-use crate::prompts::{build_system_prompt, conversation_window, SystemPromptParts, DEFAULT_SKILL};
+use crate::prompts::{
+    build_memory_update_prompt, build_system_prompt, conversation_window, SystemPromptParts,
+    DEFAULT_SKILL,
+};
 use crate::settings::{load_config, update_config};
 use crate::tools::{
     execute_toy_tool, parse_tool_arguments, toy_tool_definitions, DeviceControl, UnavailableDevice,
@@ -46,6 +49,32 @@ pub enum AiEvent {
         message_id: Option<i64>,
     },
     Error {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        message: String,
+    },
+    MemoryUpdateStarted {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+    },
+    MemoryUpdateSucceeded {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        summary: Value,
+        rounds: usize,
+        #[serde(rename = "tool_calls")]
+        tool_calls: usize,
+        inserted: usize,
+        updated: usize,
+        deleted: usize,
+    },
+    MemoryUpdateFailed {
         #[serde(rename = "session_id")]
         session_id: i64,
         #[serde(rename = "request_id")]
@@ -114,6 +143,12 @@ struct SessionContext {
 }
 
 struct MainModelConfig {
+    base_url: String,
+    model: String,
+    api_key: String,
+}
+
+struct MemoryModelConfig {
     base_url: String,
     model: String,
     api_key: String,
@@ -203,6 +238,71 @@ fn require_model_config(config_path: &Path) -> Result<MainModelConfig, String> {
         return Err("请先在 AI 设置中配置主模型名称".into());
     }
     Ok(cfg)
+}
+
+fn memory_model_from_config(config_path: &Path) -> Value {
+    let cfg = load_config(config_path);
+    let section = cfg.get("ai").and_then(|ai| ai.get("memory_model"));
+    let text = |key: &str| {
+        section
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    json!({
+        "base_url": text("base_url"),
+        "model": text("model"),
+        "api_key": text("api_key"),
+    })
+}
+
+fn read_memory_model(config_path: &Path) -> MemoryModelConfig {
+    let cfg = load_config(config_path);
+    let section = cfg.get("ai").and_then(|ai| ai.get("memory_model"));
+    let text = |key: &str| {
+        section
+            .and_then(|s| s.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    MemoryModelConfig {
+        base_url: text("base_url"),
+        model: text("model"),
+        api_key: text("api_key"),
+    }
+}
+
+fn require_memory_model_config(config_path: &Path) -> Result<MemoryModelConfig, String> {
+    let cfg = read_memory_model(config_path);
+    if cfg.base_url.is_empty() {
+        return Err("请先在 AI 设置中配置记忆模型 Base URL".into());
+    }
+    if !(cfg.base_url.starts_with("http://") || cfg.base_url.starts_with("https://")) {
+        return Err("记忆模型 Base URL 需以 http:// 或 https:// 开头".into());
+    }
+    if cfg.model.is_empty() {
+        return Err("请先在 AI 设置中配置记忆模型名称".into());
+    }
+    Ok(cfg)
+}
+
+/// 手动/自动整理参考的最近消息条数（层）；读取 `ai.auto_ref_layers`，缺省 3。
+fn read_auto_ref_layers(config_path: &Path) -> usize {
+    let cfg = load_config(config_path);
+    let layers = cfg
+        .get("ai")
+        .and_then(|ai| ai.get("auto_ref_layers"))
+        .and_then(Value::as_u64)
+        .map(|value| value as usize)
+        .unwrap_or(3);
+    if layers == 0 {
+        3
+    } else {
+        layers.min(100)
+    }
 }
 
 impl AiService {
@@ -334,6 +434,7 @@ impl AiService {
             .map_err(|e| format!("读取会话失败：{e}"))?;
         Ok(json!({
             "main_model": main_model_from_config(&self.inner.config_path),
+            "memory_model": memory_model_from_config(&self.inner.config_path),
             "skill": read_skill(&self.inner.config_path),
             "personas": personas,
             "worldbooks": worldbooks,
@@ -358,6 +459,32 @@ impl AiService {
         });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
+    }
+
+    /// 保存独立记忆模型配置（trim；调用前要求 Base URL 与模型名称，API Key 可为空）。
+    pub fn set_memory_model(
+        &self,
+        base_url: &str,
+        model: &str,
+        api_key: &str,
+    ) -> Result<Value, String> {
+        let patch = json!({
+            "ai": {
+                "memory_model": {
+                    "base_url": base_url.trim(),
+                    "model": model.trim(),
+                    "api_key": api_key.trim(),
+                }
+            }
+        });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    /// 一键把当前主模型配置复制到记忆模型配置并持久化。
+    pub fn copy_main_model_to_memory(&self) -> Result<Value, String> {
+        let cfg = read_main_model(&self.inner.config_path);
+        self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
     }
 
     /// 保存全局控制规则（Skill）；只写入 `ai.skill`，保留其它配置字段。
@@ -677,6 +804,213 @@ impl AiService {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
         memory::injection_text_for_session(&conn, session_id, keyword_context)
+    }
+
+    /// 立即用记忆模型整理某会话的记忆表（手动按钮与后续自动整理任务共用）。
+    ///
+    /// 输入：9 张表清理规则 + 按参考窗口关键词生成的注入快照 + 最近 N 条消息
+    /// （`ai.auto_ref_layers`，默认 3）；记忆模型可通过工具继续读取更多表。
+    pub fn update_memory_now(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
+        let request_id = required(request_id, "请求标识不能为空")?;
+        self.inner.events.emit(AiEvent::MemoryUpdateStarted {
+            session_id,
+            request_id: request_id.clone(),
+        });
+        let result = self.run_memory_update(session_id, &request_id);
+        match &result {
+            Ok(summary) => {
+                let count = |key: &str| {
+                    summary
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0) as usize
+                };
+                self.inner.events.emit(AiEvent::MemoryUpdateSucceeded {
+                    session_id,
+                    request_id,
+                    summary: summary.clone(),
+                    rounds: count("rounds"),
+                    tool_calls: count("tool_calls"),
+                    inserted: count("inserted"),
+                    updated: count("updated"),
+                    deleted: count("deleted"),
+                });
+            }
+            Err(message) => {
+                self.inner.events.emit(AiEvent::MemoryUpdateFailed {
+                    session_id,
+                    request_id,
+                    message: message.clone(),
+                });
+            }
+        }
+        result
+    }
+
+    fn run_memory_update(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
+        let cfg = require_memory_model_config(&self.inner.config_path)?;
+        ensure_session_exists(&self.inner.conn.lock().unwrap(), session_id)?;
+        let layers = read_auto_ref_layers(&self.inner.config_path);
+        let all_messages = self.load_messages(session_id)?;
+        if all_messages.is_empty() {
+            return Err("当前会话还没有消息，无法整理记忆表".into());
+        }
+        let start = all_messages.len().saturating_sub(layers);
+        let recent = &all_messages[start..];
+        let keyword_context = recent
+            .iter()
+            .map(|row| row.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let snapshot = {
+            let conn = self.inner.conn.lock().unwrap();
+            memory::injection_text_for_session(&conn, session_id, &keyword_context)?
+        };
+        let recent_text = recent
+            .iter()
+            .map(|row| {
+                let speaker = if row.role == "assistant" { "AI" } else { "用户" };
+                format!("{speaker}：{}", row.content)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (system, user) = build_memory_update_prompt(
+            memory::memory_rules_prompt(),
+            &snapshot,
+            &recent_text,
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.run_memory_model_loop(session_id, request_id, &cfg, system, user, cancel)
+    }
+
+    /// 记忆模型的工具调用循环：最多 `MAX_TOOL_ROUNDS` 轮，工具错误作为结果返回给模型继续。
+    fn run_memory_model_loop(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        cfg: &MemoryModelConfig,
+        system_prompt: String,
+        user_prompt: String,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Value, String> {
+        let tools = memory::memory_all_tool_definitions();
+        let mut messages = vec![
+            ChatMessage::system(system_prompt),
+            ChatMessage::new("user", user_prompt),
+        ];
+        let mut rounds = 0usize;
+        let mut tool_calls = 0usize;
+        let mut inserted = 0usize;
+        let mut updated = 0usize;
+        let mut deleted = 0usize;
+        let mut model_content = String::new();
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err("记忆整理已取消".into());
+            }
+            let request = ChatRequest {
+                base_url: cfg.base_url.clone(),
+                model: cfg.model.clone(),
+                api_key: cfg.api_key.clone(),
+                messages: messages.clone(),
+                tools: tools.clone(),
+            };
+            let result = self
+                .inner
+                .model
+                .chat_stream(request, cancel.clone(), &mut |_event| {})?;
+            if result.cancelled {
+                return Err("记忆整理已取消".into());
+            }
+            if !result.content.trim().is_empty() {
+                model_content = result.content.clone();
+            }
+            if result.tool_calls.is_empty() {
+                return Ok(json!({
+                    "ok": true,
+                    "session_id": session_id,
+                    "request_id": request_id,
+                    "rounds": rounds,
+                    "tool_calls": tool_calls,
+                    "upserted": inserted + updated,
+                    "inserted": inserted,
+                    "updated": updated,
+                    "deleted": deleted,
+                    "summary": model_content.trim(),
+                }));
+            }
+            rounds += 1;
+            if rounds > MAX_TOOL_ROUNDS {
+                return Err(format!(
+                    "记忆整理工具调用已超过 {MAX_TOOL_ROUNDS} 轮上限，已停止；请检查模型是否正确结束工具调用。"
+                ));
+            }
+            messages.push(ChatMessage {
+                role: "assistant".into(),
+                content: result.content.clone(),
+                tool_calls: result.tool_calls.clone(),
+                tool_call_id: None,
+            });
+            for call in &result.tool_calls {
+                tool_calls += 1;
+                let content = self.execute_memory_tool_call(session_id, call);
+                if let Ok(value) = serde_json::from_str::<Value>(&content) {
+                    if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                        if call.function.name == memory::TOOL_TABLE_UPSERT {
+                            if let Some(rows) = value.get("rows").and_then(Value::as_array) {
+                                for row in rows {
+                                    if row.get("action").and_then(Value::as_str) == Some("updated") {
+                                        updated += 1;
+                                    } else {
+                                        inserted += 1;
+                                    }
+                                }
+                            }
+                        } else if call.function.name == memory::TOOL_TABLE_DELETE {
+                            deleted += value
+                                .get("deleted")
+                                .and_then(Value::as_array)
+                                .map(Vec::len)
+                                .unwrap_or(0);
+                        }
+                    }
+                }
+                messages.push(ChatMessage {
+                    role: "tool".into(),
+                    content,
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(call.id.clone()),
+                });
+            }
+        }
+    }
+
+    /// 执行记忆模型工具：只读工具 + 写工具（普通整理权限）；错误转成模型可读结果。
+    fn execute_memory_tool_call(&self, session_id: i64, call: &ToolCall) -> String {
+        let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
+            let conn = self.inner.conn.lock().unwrap();
+            ensure_session_exists(&conn, session_id)?;
+            if memory::is_memory_read_tool(&call.function.name) {
+                memory::execute_memory_read_tool(&conn, session_id, &call.function.name, &args)
+            } else if memory::is_memory_write_tool(&call.function.name) {
+                memory::execute_memory_write_tool(
+                    &conn,
+                    session_id,
+                    &call.function.name,
+                    &args,
+                    MemoryWriteMode::AiNormal,
+                )
+            } else {
+                Err(format!(
+                    "未知工具：{}；记忆模型可用工具：table_list、table_describe、table_read、table_upsert、table_delete",
+                    call.function.name
+                ))
+            }
+        });
+        match result {
+            Ok(value) => value.to_string(),
+            Err(err) => json!({ "ok": false, "error": err }).to_string(),
+        }
     }
 
     pub fn messages(&self, session_id: i64) -> Result<Value, String> {
@@ -3599,5 +3933,712 @@ mod tests {
                 def.id
             );
         }
+    }
+
+    fn tool_args_call(id: &str, name: &str, args: Value) -> ScriptToolCall {
+        tool_call(id, name, &args.to_string())
+    }
+
+    fn seed_memory_session(svc: &AiService) -> i64 {
+        let sid = seed_plain_session(svc);
+        svc.insert_message(sid, "user", "参考消息").unwrap();
+        sid
+    }
+
+    fn configure_memory_model(svc: &AiService) {
+        svc.set_memory_model("http://127.0.0.1:9/v1", "memory-model", "sk-memory")
+            .unwrap();
+    }
+
+    fn tool_results(request: &ChatRequest) -> Vec<Value> {
+        request
+            .messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .map(|message| serde_json::from_str(&message.content).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn memory_model_settings_save_copy_merge_persist_and_unconfigured_error() {
+        let env = TempEnv::new("memory-settings");
+        std::fs::write(
+            env.config(),
+            r#"{"port":9001,"api_key":"keep-key","ai":{"main_model":{"base_url":"https://main.example/v1","model":"main-model","api_key":"sk-main"},"extra":"keep-ai"}}"#,
+        )
+        .unwrap();
+        let svc = service(&env);
+        let state = svc.get_state().unwrap();
+        assert_eq!(
+            state["memory_model"],
+            json!({"base_url": "", "model": "", "api_key": ""})
+        );
+        assert_eq!(
+            state["main_model"],
+            json!({"base_url": "https://main.example/v1", "model": "main-model", "api_key": "sk-main"})
+        );
+
+        let state = svc
+            .set_memory_model(" https://mem.example/v1 ", " mem-model ", " sk-mem ")
+            .unwrap();
+        assert_eq!(
+            state["memory_model"],
+            json!({"base_url": "https://mem.example/v1", "model": "mem-model", "api_key": "sk-mem"})
+        );
+        assert_eq!(state["main_model"]["model"], "main-model");
+        let cfg = read_config(&env.config());
+        assert_eq!(cfg["port"], 9001);
+        assert_eq!(cfg["api_key"], "keep-key");
+        assert_eq!(cfg["ai"]["extra"], "keep-ai");
+        assert_eq!(cfg["ai"]["main_model"]["model"], "main-model");
+        assert_eq!(cfg["ai"]["memory_model"]["model"], "mem-model");
+
+        // API Key 可为空。
+        svc.set_memory_model("https://mem.example/v1", "mem-model", "  ")
+            .unwrap();
+        assert_eq!(
+            svc.get_state().unwrap()["memory_model"]["api_key"],
+            ""
+        );
+
+        // 一键复制主模型配置。
+        let state = svc.copy_main_model_to_memory().unwrap();
+        assert_eq!(
+            state["memory_model"],
+            json!({"base_url": "https://main.example/v1", "model": "main-model", "api_key": "sk-main"})
+        );
+        let reopened = service(&env);
+        assert_eq!(
+            reopened.get_state().unwrap()["memory_model"],
+            json!({"base_url": "https://main.example/v1", "model": "main-model", "api_key": "sk-main"})
+        );
+
+        // 未配置时给出明确提示并发出开始/失败事件，不请求模型。
+        let env2 = TempEnv::new("memory-unconfigured");
+        let (svc2, model2, sink2) = chat_service(&env2, vec![]);
+        let sid = seed_plain_session(&svc2);
+        svc2.insert_message(sid, "user", "你好").unwrap();
+        let err = svc2.update_memory_now(sid, "req-unconfigured").unwrap_err();
+        assert!(err.contains("记忆模型") && err.contains("Base URL"), "{err}");
+        assert!(model2.requests().is_empty());
+        let events = sink2.events();
+        assert!(matches!(
+            events.first(),
+            Some(AiEvent::MemoryUpdateStarted { session_id, request_id })
+                if *session_id == sid && request_id == "req-unconfigured"
+        ));
+        assert!(matches!(
+            events.last(),
+            Some(AiEvent::MemoryUpdateFailed { message, .. }) if message == &err
+        ));
+
+        // 缺少模型名称同样明确报错。
+        svc2.set_memory_model("https://mem.example/v1", " ", "").unwrap();
+        let err = svc2
+            .update_memory_now(sid, "req-unconfigured-model")
+            .unwrap_err();
+        assert!(err.contains("记忆模型") && err.contains("模型"), "{err}");
+    }
+
+    #[test]
+    fn memory_model_write_tools_cover_upsert_keys_validation_permissions_and_retry() {
+        let env = TempEnv::new("memory-model-write");
+        let mika_romance = set_field(valid_row_for("romance_targets"), "姓名", json!("Mika"));
+        let mika_romance = set_field(mika_romance, "外貌特征", json!("黑色短发，琥珀色眼眸"));
+        let second_diary = set_field(
+            valid_row_for("romance_diary"),
+            "日记内容",
+            json!("第二篇日记内容"),
+        );
+        let round1_calls = vec![
+            tool_args_call(
+                "c1",
+                "table_upsert",
+                json!({"table": "protagonist_info", "rows": [valid_row_for("protagonist_info")]}),
+            ),
+            tool_args_call(
+                "c2",
+                "table_upsert",
+                json!({"table": "protagonist_info", "rows": [{"row_id": 2, "近况": "非法"}]}),
+            ),
+            tool_args_call(
+                "c3",
+                "table_upsert",
+                json!({"table": "protagonist_info", "rows": [{"近况": "更新状态"}]}),
+            ),
+            tool_args_call(
+                "c4",
+                "table_upsert",
+                json!({"table": "romance_targets", "rows": [valid_row_for("romance_targets")]}),
+            ),
+            tool_args_call(
+                "c5",
+                "table_upsert",
+                json!({"table": "romance_targets", "rows": [mika_romance]}),
+            ),
+            tool_args_call(
+                "c6",
+                "table_upsert",
+                json!({"table": "romance_targets", "rows": [{"row_id": 2, "姓名": "Aria"}]}),
+            ),
+            tool_args_call(
+                "c7",
+                "table_upsert",
+                json!({"table": "romance_targets", "rows": [{"姓名": "Aria", "最近亲密互动": "一起散步"}]}),
+            ),
+            tool_args_call(
+                "c8",
+                "table_upsert",
+                json!({"table": "important_characters", "rows": [valid_row_for("important_characters")]}),
+            ),
+            tool_args_call(
+                "c9",
+                "table_upsert",
+                json!({"table": "present_characters", "rows": [valid_row_for("present_characters")]}),
+            ),
+            tool_args_call(
+                "c10",
+                "table_upsert",
+                json!({"table": "instant_physiology", "rows": [valid_row_for("instant_physiology")]}),
+            ),
+            tool_args_call(
+                "c11",
+                "table_upsert",
+                json!({"table": "nsfw_info", "rows": [valid_row_for("nsfw_info")]}),
+            ),
+            tool_args_call(
+                "c12",
+                "table_upsert",
+                json!({"table": "character_relations", "rows": [valid_row_for("character_relations")]}),
+            ),
+            tool_args_call(
+                "c13",
+                "table_upsert",
+                json!({"table": "character_relations", "rows": [{"人物A": "校长", "人物B": "Aria", "关系状态": "更新后的关系状态"}]}),
+            ),
+            tool_args_call(
+                "c14",
+                "table_upsert",
+                json!({"table": "chronicle", "rows": [valid_row_for("chronicle")]}),
+            ),
+            tool_args_call(
+                "c15",
+                "table_upsert",
+                json!({"table": "chronicle", "rows": [{"编码索引": "AM0001", "概览": "试图更新"}]}),
+            ),
+            tool_args_call(
+                "c16",
+                "table_upsert",
+                json!({"table": "romance_diary", "rows": [valid_row_for("romance_diary")]}),
+            ),
+            tool_args_call(
+                "c17",
+                "table_upsert",
+                json!({"table": "romance_diary", "rows": [{"row_id": 1, "日记内容": "试图更新日记"}]}),
+            ),
+            tool_args_call(
+                "c18",
+                "table_upsert",
+                json!({"table": "nsfw_info", "rows": [{"姓名": "Aria", "调教值": "3"}]}),
+            ),
+            tool_args_call(
+                "c19",
+                "table_upsert",
+                json!({"table": "nsfw_info", "rows": [{"姓名": "Aria", "调教值": 1001}]}),
+            ),
+            tool_args_call(
+                "c20",
+                "table_upsert",
+                json!({"table": "romance_targets", "rows": [{"姓名": "Aria", "未知列": "x"}]}),
+            ),
+            tool_args_call(
+                "c21",
+                "table_delete",
+                json!({"table": "romance_targets", "row_ids": [1]}),
+            ),
+            tool_args_call(
+                "c22",
+                "table_delete",
+                json!({"table": "present_characters", "row_ids": [1]}),
+            ),
+            tool_args_call(
+                "c23",
+                "table_delete",
+                json!({"table": "instant_physiology", "row_ids": [1]}),
+            ),
+        ];
+        let round2_calls = vec![
+            tool_args_call(
+                "c24",
+                "table_upsert",
+                json!({"table": "romance_diary", "rows": [second_diary]}),
+            ),
+            tool_args_call(
+                "c25",
+                "table_upsert",
+                json!({"table": "present_characters", "rows": [valid_row_for("present_characters")]}),
+            ),
+            tool_args_call(
+                "c26",
+                "table_read",
+                json!({"table": "present_characters"}),
+            ),
+        ];
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: round1_calls,
+            },
+            Script::ToolCalls {
+                content: vec![],
+                calls: round2_calls,
+            },
+            Script::Chunks(vec!["整理完成".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_memory_session(&svc);
+        configure_memory_model(&svc);
+
+        let summary = svc.update_memory_now(sid, "req-write-tools").unwrap();
+        assert_eq!(summary["ok"], true);
+        assert_eq!(summary["rounds"], 2);
+        assert_eq!(summary["tool_calls"], 26);
+        assert_eq!(summary["inserted"], 12);
+        assert_eq!(summary["updated"], 3);
+        assert_eq!(summary["deleted"], 2);
+        assert_eq!(summary["summary"], "整理完成");
+
+        let requests = model.requests();
+        assert_eq!(requests.len(), 3);
+        for request in &requests {
+            assert_eq!(request.base_url, "http://127.0.0.1:9/v1");
+            assert_eq!(request.model, "memory-model");
+            assert_eq!(request.api_key, "sk-memory");
+            let names: Vec<&str> = request
+                .tools
+                .iter()
+                .map(|tool| tool["function"]["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                names,
+                vec![
+                    "table_list",
+                    "table_describe",
+                    "table_read",
+                    "table_upsert",
+                    "table_delete"
+                ]
+            );
+        }
+        let results = tool_results(&requests[2]);
+        assert_eq!(results.len(), 26);
+        // 主角单行与部分合并。
+        assert_eq!(results[0]["ok"], true);
+        assert_eq!(results[0]["rows"][0]["row_id"], 1);
+        assert_eq!(results[0]["rows"][0]["action"], "inserted");
+        assert_eq!(results[1]["ok"], false);
+        let err = results[1]["error"].as_str().unwrap();
+        assert!(err.contains("row_id=1") && err.contains("单行"), "{err}");
+        assert_eq!(results[2]["ok"], true);
+        assert_eq!(results[2]["rows"][0]["action"], "updated");
+        assert_eq!(results[2]["rows"][0]["近况"], "更新状态");
+        assert_eq!(
+            results[2]["rows"][0]["外貌特征"],
+            "短黑发，灰色眼睛，黑色外套"
+        );
+        // 姓名唯一键、row_id 与唯一键指向不同行的冲突、部分合并。
+        assert_eq!(results[3]["rows"][0]["action"], "inserted");
+        assert_eq!(results[4]["rows"][0]["action"], "inserted");
+        assert_eq!(results[4]["rows"][0]["姓名"], "Mika");
+        assert_eq!(results[5]["ok"], false);
+        let err = results[5]["error"].as_str().unwrap();
+        assert!(err.contains("指向不同"), "{err}");
+        assert_eq!(results[6]["ok"], true);
+        assert_eq!(results[6]["rows"][0]["row_id"], 1);
+        assert_eq!(results[6]["rows"][0]["最近亲密互动"], "一起散步");
+        assert_eq!(
+            results[6]["rows"][0]["外貌特征"],
+            "冷白肤色，黑色长直发，灰蓝色眼眸，五官清冷"
+        );
+        // 其余唯一键表与人物关系无序对。
+        assert_eq!(results[7]["rows"][0]["action"], "inserted");
+        assert_eq!(results[8]["rows"][0]["row_id"], 1);
+        assert_eq!(results[9]["rows"][0]["row_id"], 1);
+        assert_eq!(results[10]["rows"][0]["row_id"], 1);
+        assert_eq!(results[11]["rows"][0]["row_id"], 1);
+        assert_eq!(results[12]["ok"], true);
+        assert_eq!(results[12]["rows"][0]["row_id"], 1);
+        assert_eq!(results[12]["rows"][0]["action"], "updated");
+        assert_eq!(results[12]["rows"][0]["关系状态"], "更新后的关系状态");
+        assert_eq!(results[13]["rows"][0]["编码索引"], "AM0001");
+        // 普通整理禁止更新纪要/日记已有行。
+        assert_eq!(results[14]["ok"], false);
+        let err = results[14]["error"].as_str().unwrap();
+        assert!(err.contains("禁止更新") && err.contains("编码索引"), "{err}");
+        assert_eq!(results[15]["rows"][0]["action"], "inserted");
+        assert_eq!(results[16]["ok"], false);
+        let err = results[16]["error"].as_str().unwrap();
+        assert!(err.contains("禁止更新"), "{err}");
+        // 类型/范围/未知列错误可读。
+        assert_eq!(results[17]["ok"], false);
+        let err = results[17]["error"].as_str().unwrap();
+        assert!(err.contains("调教值") && err.contains("类型错误"), "{err}");
+        assert_eq!(results[18]["ok"], false);
+        let err = results[18]["error"].as_str().unwrap();
+        assert!(err.contains("调教值") && err.contains("1000"), "{err}");
+        assert_eq!(results[19]["ok"], false);
+        let err = results[19]["error"].as_str().unwrap();
+        assert!(err.contains("未知列") && err.contains("可用列"), "{err}");
+        // 删除权限矩阵：仅在场/即时允许。
+        assert_eq!(results[20]["ok"], false);
+        let err = results[20]["error"].as_str().unwrap();
+        assert!(err.contains("禁止 AI 删除"), "{err}");
+        assert_eq!(results[21]["ok"], true);
+        assert_eq!(results[21]["deleted"], json!([1]));
+        assert_eq!(results[22]["ok"], true);
+        assert_eq!(results[22]["deleted"], json!([1]));
+        // 模型收到错误后在同一整理任务内修正重试。
+        assert_eq!(results[23]["ok"], true);
+        assert_eq!(results[23]["rows"][0]["row_id"], 2);
+        assert_eq!(results[23]["rows"][0]["日记内容"], "第二篇日记内容");
+        assert_eq!(results[24]["ok"], true);
+        assert_eq!(results[24]["rows"][0]["row_id"], 2);
+        assert_eq!(results[25]["ok"], true);
+        assert_eq!(results[25]["total_rows"], 1);
+
+        // 持久化结果与重开可见性。
+        let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["近况"], "更新状态");
+        let rows = svc.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(rows["total_rows"], 2);
+        let aria = rows["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["姓名"] == "Aria")
+            .unwrap();
+        assert_eq!(aria["最近亲密互动"], "一起散步");
+        assert_eq!(aria["外貌特征"], "冷白肤色，黑色长直发，灰蓝色眼眸，五官清冷");
+        assert_eq!(svc.memory_table_rows(sid, "important_characters").unwrap()["total_rows"], 1);
+        let present = svc.memory_table_rows(sid, "present_characters").unwrap();
+        assert_eq!(present["total_rows"], 1);
+        assert_eq!(present["rows"][0]["row_id"], 2);
+        assert_eq!(svc.memory_table_rows(sid, "instant_physiology").unwrap()["total_rows"], 0);
+        assert_eq!(svc.memory_table_rows(sid, "nsfw_info").unwrap()["total_rows"], 1);
+        let relations = svc.memory_table_rows(sid, "character_relations").unwrap();
+        assert_eq!(relations["total_rows"], 1);
+        assert_eq!(relations["rows"][0]["关系状态"], "更新后的关系状态");
+        let chronicle = svc.memory_table_rows(sid, "chronicle").unwrap();
+        assert_eq!(chronicle["total_rows"], 1);
+        assert_eq!(chronicle["rows"][0]["概览"], "Aria在教室");
+        let diaries = svc.memory_table_rows(sid, "romance_diary").unwrap();
+        assert_eq!(diaries["total_rows"], 2);
+        assert_eq!(diaries["rows"][1]["日记内容"], "第二篇日记内容");
+
+        let events = sink.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            AiEvent::MemoryUpdateStarted { session_id, request_id }
+                if *session_id == sid && request_id == "req-write-tools"
+        ));
+        assert!(matches!(
+            &events[1],
+            AiEvent::MemoryUpdateSucceeded {
+                rounds,
+                tool_calls,
+                inserted,
+                updated,
+                deleted,
+                ..
+            } if *rounds == 2 && *tool_calls == 26 && *inserted == 12 && *updated == 3 && *deleted == 2
+        ));
+
+        let reopened = service(&env);
+        assert_eq!(
+            reopened.memory_table_rows(sid, "romance_diary").unwrap()["total_rows"],
+            2
+        );
+        assert_eq!(
+            reopened.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
+            2
+        );
+    }
+
+    #[test]
+    fn memory_model_tool_loop_allows_twenty_rounds_then_fails() {
+        let env = TempEnv::new("memory-cap-ok");
+        let mut scripts: Vec<Script> = (0..20)
+            .map(|i| Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    &format!("m-{i}"),
+                    "table_list",
+                    "{}",
+                )],
+            })
+            .collect();
+        scripts.push(Script::Chunks(vec!["整理完成".into()]));
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_memory_session(&svc);
+        configure_memory_model(&svc);
+        let summary = svc.update_memory_now(sid, "req-mem-20").unwrap();
+        assert_eq!(summary["rounds"], 20);
+        assert_eq!(summary["tool_calls"], 20);
+        assert_eq!(model.requests().len(), 21);
+        assert!(matches!(
+            sink.events().last(),
+            Some(AiEvent::MemoryUpdateSucceeded { rounds: 20, .. })
+        ));
+
+        let env2 = TempEnv::new("memory-cap-fail");
+        let scripts: Vec<Script> = (0..21)
+            .map(|i| Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    &format!("m-{i}"),
+                    "table_list",
+                    "{}",
+                )],
+            })
+            .collect();
+        let (svc2, model2, sink2) = chat_service(&env2, scripts);
+        let sid2 = seed_memory_session(&svc2);
+        configure_memory_model(&svc2);
+        let err = svc2.update_memory_now(sid2, "req-mem-21").unwrap_err();
+        assert!(err.contains("20") && err.contains("记忆整理"), "{err}");
+        assert_eq!(model2.requests().len(), 21);
+        let events = sink2.events();
+        assert!(matches!(events.first(), Some(AiEvent::MemoryUpdateStarted { .. })));
+        assert!(matches!(
+            events.last(),
+            Some(AiEvent::MemoryUpdateFailed { message, .. }) if message == &err
+        ));
+    }
+
+    #[test]
+    fn manual_memory_update_prompt_uses_rules_snapshot_last_n_messages_and_persists() {
+        let env = TempEnv::new("memory-manual");
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_args_call(
+                        "m1",
+                        "table_upsert",
+                        json!({
+                            "table": "romance_targets",
+                            "rows": [set_field(
+                                valid_row_for("romance_targets"),
+                                "姓名",
+                                json!("Mika")
+                            )]
+                        }),
+                    ),
+                    tool_args_call(
+                        "m2",
+                        "table_delete",
+                        json!({"table": "present_characters", "row_ids": [1]}),
+                    ),
+                ],
+            },
+            Script::Chunks(vec!["整理完成".into()]),
+            Script::Chunks(vec!["没有新变化".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        configure_memory_model(&svc);
+        svc.memory_upsert_rows(
+            sid,
+            "romance_targets",
+            &[valid_row_for("romance_targets")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[valid_row_for("present_characters")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.insert_message(sid, "user", "消息1 OLD_MARKER").unwrap();
+        svc.insert_message(sid, "assistant", "消息2").unwrap();
+        svc.insert_message(sid, "user", "消息3").unwrap();
+        svc.insert_message(sid, "assistant", "消息4").unwrap();
+        svc.insert_message(sid, "user", "消息5").unwrap();
+        svc.insert_message(sid, "assistant", "消息6 Aria走过来").unwrap();
+
+        let summary = svc.update_memory_now(sid, "req-manual-1").unwrap();
+        assert_eq!(summary["ok"], true);
+        assert_eq!(summary["rounds"], 1);
+        assert_eq!(summary["inserted"], 1);
+        assert_eq!(summary["updated"], 0);
+        assert_eq!(summary["deleted"], 1);
+        assert_eq!(summary["summary"], "整理完成");
+
+        let requests = model.requests();
+        assert_eq!(requests.len(), 2);
+        let first = &requests[0];
+        assert_eq!(first.model, "memory-model");
+        assert_eq!(first.base_url, "http://127.0.0.1:9/v1");
+        assert_eq!(first.api_key, "sk-memory");
+        let names: Vec<&str> = first
+            .tools
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "table_list",
+                "table_describe",
+                "table_read",
+                "table_upsert",
+                "table_delete"
+            ]
+        );
+        let system = &first.messages[0].content;
+        assert!(system.contains("独立记忆整理模型"), "{system}");
+        assert!(!system.contains("TF-ROCK 控制规则"), "{system}");
+        for name in [
+            "主角信息表",
+            "恋爱对象表",
+            "重要角色表",
+            "人物关系表",
+            "在场角色表",
+            "即时生理反应表",
+            "NSFW信息表",
+            "恋爱日记表",
+            "纪要表",
+        ] {
+            assert!(system.contains(name), "missing rule for {name}");
+        }
+        assert!(system.contains("好像不讨厌待在一起"), "{system}");
+        assert!(system.contains("摄像头"), "{system}");
+        assert!(system.contains("当前记忆表快照"), "{system}");
+        assert!(system.contains("恋爱对象表（romance_targets）· 索引"), "{system}");
+        assert!(system.contains("Aria的秘密过往"), "{system}");
+        assert!(system.contains("关键词命中行"), "{system}");
+        assert!(system.contains("靠在窗边看书"), "{system}");
+        let user = &first.messages[1].content;
+        assert!(user.contains("用户：消息5"), "{user}");
+        assert!(user.contains("AI：消息6 Aria走过来"), "{user}");
+        assert!(user.contains("AI：消息4"), "{user}");
+        assert!(!user.contains("消息3"), "{user}");
+        assert!(!user.contains("消息2"), "{user}");
+        assert!(!user.contains("消息1"), "{user}");
+        assert!(!user.contains("OLD_MARKER"), "{user}");
+
+        let romance = svc.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(romance["total_rows"], 2);
+        assert!(romance["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["姓名"] == "Mika"));
+        assert_eq!(
+            svc.memory_table_rows(sid, "present_characters").unwrap()["total_rows"],
+            0
+        );
+        let events = sink.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            AiEvent::MemoryUpdateStarted { session_id, request_id }
+                if *session_id == sid && request_id == "req-manual-1"
+        ));
+        assert!(matches!(
+            &events[1],
+            AiEvent::MemoryUpdateSucceeded { inserted: 1, deleted: 1, .. }
+        ));
+
+        // 读取 ai.auto_ref_layers：手动整理只携带最近 N 条消息。
+        crate::settings::update_config(
+            &env.config(),
+            &json!({"ai": {"auto_ref_layers": 2}}),
+        )
+        .unwrap();
+        svc.insert_message(sid, "user", "消息7 最新一句").unwrap();
+        let summary2 = svc.update_memory_now(sid, "req-manual-2").unwrap();
+        assert_eq!(summary2["rounds"], 0);
+        assert_eq!(summary2["inserted"], 0);
+        assert_eq!(summary2["summary"], "没有新变化");
+        let requests = model.requests();
+        assert_eq!(requests.len(), 3);
+        let user2 = &requests[2].messages[1].content;
+        assert!(user2.contains("AI：消息6 Aria走过来"), "{user2}");
+        assert!(user2.contains("用户：消息7 最新一句"), "{user2}");
+        assert!(!user2.contains("消息5"), "{user2}");
+        assert!(!user2.contains("消息4"), "{user2}");
+
+        let reopened = service(&env);
+        assert_eq!(
+            reopened.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
+            2
+        );
+        assert_eq!(
+            reopened.memory_table_rows(sid, "present_characters").unwrap()["total_rows"],
+            0
+        );
+    }
+
+    #[test]
+    fn manual_memory_update_failure_emits_event_and_retry_succeeds() {
+        let env = TempEnv::new("memory-retry");
+        let scripts = vec![
+            Script::Fail {
+                before: vec![],
+                error: "memory server boom".into(),
+            },
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_args_call(
+                    "r1",
+                    "table_upsert",
+                    json!({"table": "romance_targets", "rows": [valid_row_for("romance_targets")]}),
+                )],
+            },
+            Script::Chunks(vec!["重试完成".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_memory_session(&svc);
+        configure_memory_model(&svc);
+
+        let err = svc.update_memory_now(sid, "req-retry-1").unwrap_err();
+        assert!(err.contains("memory server boom"), "{err}");
+        let events = sink.events();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            &events[0],
+            AiEvent::MemoryUpdateStarted { request_id, .. } if request_id == "req-retry-1"
+        ));
+        assert!(matches!(
+            &events[1],
+            AiEvent::MemoryUpdateFailed { request_id, message, .. }
+                if request_id == "req-retry-1" && message == &err
+        ));
+        assert_eq!(
+            svc.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
+            0
+        );
+
+        let summary = svc.update_memory_now(sid, "req-retry-2").unwrap();
+        assert_eq!(summary["inserted"], 1);
+        assert_eq!(summary["summary"], "重试完成");
+        let events = sink.events();
+        assert_eq!(events.len(), 4);
+        assert!(matches!(
+            events.last(),
+            Some(AiEvent::MemoryUpdateSucceeded { request_id, inserted: 1, .. })
+                if request_id == "req-retry-2"
+        ));
+        assert_eq!(model.requests().len(), 3);
+        let reopened = service(&env);
+        assert_eq!(
+            reopened.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
+            1
+        );
     }
 }
