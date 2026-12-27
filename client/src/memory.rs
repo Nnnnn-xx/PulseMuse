@@ -2138,9 +2138,74 @@ pub fn injection_text_for_session(
 pub const TOOL_TABLE_LIST: &str = "table_list";
 pub const TOOL_TABLE_DESCRIBE: &str = "table_describe";
 pub const TOOL_TABLE_READ: &str = "table_read";
+pub const TOOL_TABLE_UPSERT: &str = "table_upsert";
+pub const TOOL_TABLE_DELETE: &str = "table_delete";
 
 pub fn is_memory_read_tool(name: &str) -> bool {
     matches!(name, TOOL_TABLE_LIST | TOOL_TABLE_DESCRIBE | TOOL_TABLE_READ)
+}
+
+pub fn is_memory_write_tool(name: &str) -> bool {
+    matches!(name, TOOL_TABLE_UPSERT | TOOL_TABLE_DELETE)
+}
+
+/// 记忆模型写工具定义（table_upsert / table_delete）；主模型永远不携带这些工具。
+pub fn memory_write_tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "function": {
+                "name": TOOL_TABLE_UPSERT,
+                "description": "按 row_id 或唯一键批量原子更新/插入记忆表行。每行是 JSON 对象，可含 row_id 与任意业务中文列的子集；命中已有行时部分合并更新，未命中则插入并由存储层分配新 row_id（忽略调用方未知 row_id）。正常整理禁止更新恋爱日记表与纪要表已有行；未知列、类型/长度/格式/唯一键错误会返回可读错误，请修正后重试。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "table": {
+                            "type": "string",
+                            "description": "记忆表 ID，例如 romance_targets、present_characters。"
+                        },
+                        "rows": {
+                            "type": "array",
+                            "items": { "type": "object" },
+                            "description": "要写入的行对象数组（非空）；键必须是精确中文列名或 row_id。"
+                        }
+                    },
+                    "required": ["table", "rows"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+        json!({
+            "type": "function",
+            "function": {
+                "name": TOOL_TABLE_DELETE,
+                "description": "按 row_id 删除记忆表行。正常整理只允许删除在场角色表与即时生理反应表的行；其他表禁止 AI 删除。不存在的 row_id 会在结果 not_found 中列明。",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "table": {
+                            "type": "string",
+                            "description": "记忆表 ID。"
+                        },
+                        "row_ids": {
+                            "type": "array",
+                            "items": { "type": "integer" },
+                            "description": "要删除的正整数 row_id 数组（非空）。"
+                        }
+                    },
+                    "required": ["table", "row_ids"],
+                    "additionalProperties": false
+                }
+            }
+        }),
+    ]
+}
+
+/// 记忆模型完整工具集：只读工具 + 写工具。
+pub fn memory_all_tool_definitions() -> Vec<Value> {
+    let mut defs = memory_tool_definitions();
+    defs.extend(memory_write_tool_definitions());
+    defs
 }
 
 pub fn memory_tool_definitions() -> Vec<Value> {
@@ -2312,6 +2377,97 @@ pub fn execute_memory_read_tool(
         other => Err(format!("未知工具：{other}")),
     }
 }
+
+/// 执行记忆模型写工具；`mode` 由管线内部传入，不能由模型参数决定。
+pub fn execute_memory_write_tool(
+    conn: &Connection,
+    session_id: i64,
+    name: &str,
+    args: &Value,
+    mode: MemoryWriteMode,
+) -> Result<Value, String> {
+    let obj = args_object(args, name)?;
+    match name {
+        TOOL_TABLE_UPSERT => {
+            if let Some((key, _)) = obj
+                .iter()
+                .find(|(key, _)| !matches!(key.as_str(), "table" | "rows"))
+            {
+                return Err(format!("table_upsert 不支持参数“{key}”"));
+            }
+            let table = require_table_arg(obj)?;
+            let rows = match obj.get("rows") {
+                Some(Value::Array(items)) => items,
+                Some(Value::Null) | None => {
+                    return Err("缺少 rows 参数（需为行对象数组）".into())
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "rows 参数必须是数组，实际为 {}",
+                        type_name(other)
+                    ))
+                }
+            };
+            if rows.is_empty() {
+                return Err("rows 必须是非空数组".into());
+            }
+            upsert_rows(conn, session_id, table, rows, mode)
+        }
+        TOOL_TABLE_DELETE => {
+            if let Some((key, _)) = obj
+                .iter()
+                .find(|(key, _)| !matches!(key.as_str(), "table" | "row_ids"))
+            {
+                return Err(format!("table_delete 不支持参数“{key}”"));
+            }
+            let table = require_table_arg(obj)?;
+            let items = match obj.get("row_ids") {
+                Some(Value::Array(items)) => items,
+                Some(Value::Null) | None => {
+                    return Err("缺少 row_ids 参数（需为正整数数组）".into())
+                }
+                Some(other) => {
+                    return Err(format!(
+                        "row_ids 参数必须是整数数组，实际为 {}",
+                        type_name(other)
+                    ))
+                }
+            };
+            if items.is_empty() {
+                return Err("row_ids 必须是非空数组".into());
+            }
+            let mut row_ids = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(id) = item
+                    .as_number()
+                    .filter(|_| item.is_i64())
+                    .and_then(|_| item.as_i64())
+                else {
+                    return Err(format!("row_ids 只能包含整数，实际为 {item}"));
+                };
+                row_ids.push(id);
+            }
+            delete_rows(conn, session_id, table, &row_ids, mode)
+        }
+        other => Err(format!(
+            "未知记忆模型工具：{other}；可用工具：table_list、table_describe、table_read、table_upsert、table_delete"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 固定提示词
+// ---------------------------------------------------------------------------
+
+/// 记忆模型固定规则：不由用户 Skill 编辑，普通整理只允许按权限矩阵改写。
+pub const MEMORY_MODEL_FIXED_RULES: &str = "你是独立记忆整理模型，只负责按 9 张核心记忆表的规则增量整理本会话的记忆表。
+1. 只能通过 table_list、table_describe、table_read、table_upsert、table_delete 工具读写记忆表；不要向用户输出对话回复。
+2. 先依据【记忆表规则】与【当前记忆表快照】判断需要更新哪些表，再用 table_read 查询快照未包含的已有行。
+3. 使用 table_upsert 按 row_id 或唯一键匹配更新，不存在则插入；更新只需提供变化列（部分合并），插入由存储层分配 row_id（主角信息表固定 row_id=1）。
+4. 普通整理模式下，恋爱日记表与纪要表禁止更新已有行，只能插入新行（纪要表编码索引为 AMxxxx 且不得重复）。
+5. 普通整理模式下，table_delete 只允许删除在场角色表与即时生理反应表的行；其他表禁止 AI 删除。
+6. 遇到未知列、类型/长度/格式/唯一键/权限错误时，按错误文本修正参数后重试，不要放弃整个任务。
+7. 一次整理最多 20 轮工具调用；完成后用简短中文总结本次新增、更新、删除了哪些行。";
 
 // ---------------------------------------------------------------------------
 // 测试
