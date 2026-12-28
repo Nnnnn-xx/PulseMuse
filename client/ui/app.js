@@ -60,9 +60,12 @@
   const soundAlert = $("soundAlert");
   const soundError = $("soundError");
 
+  const globalSettingsBtn = $("globalSettingsBtn");
   const aiMemoryBtn = $("aiMemoryBtn");
   const aiSettingsBtn = $("aiSettingsBtn");
   const aiSessionSelect = $("aiSessionSelect");
+  const aiSessionSidebarList = $("aiSessionSidebarList");
+  const aiSessionTitle = $("aiSessionTitle");
   const aiSessionListBtn = $("aiSessionListBtn");
   const aiSessionListModal = $("aiSessionListModal");
   const aiSessionListClose = $("aiSessionListClose");
@@ -2529,6 +2532,7 @@
     const session = activeAiSession();
     if (!session) {
       aiSessionMeta.hidden = true;
+      aiSessionTitle.textContent = "未选择会话";
       aiPlaceholder.hidden = false;
       aiChat.hidden = true;
       aiComposer.hidden = true;
@@ -2541,6 +2545,7 @@
       updateChatControls();
       return;
     }
+    aiSessionTitle.textContent = session.name;
     aiSessionMeta.hidden = false;
     aiPlaceholder.hidden = true;
     aiChat.hidden = false;
@@ -2582,13 +2587,13 @@
     void refreshUsage();
   }
 
-  function renderAiSessionList() {
-    aiSessionList.replaceChildren();
+  function renderAiSessionItems(container, closeOnClick) {
+    container.replaceChildren();
     if (!aiState.sessions.length) {
       const empty = document.createElement("p");
       empty.className = "ai-manage-empty";
       empty.textContent = "还没有会话。";
-      aiSessionList.appendChild(empty);
+      container.appendChild(empty);
       return;
     }
     aiState.sessions.forEach((session) => {
@@ -2606,7 +2611,7 @@
       if (String(session.id) === String(activeAiSessionId)) {
         const current = document.createElement("span");
         current.className = "ai-session-list-current";
-        current.textContent = "当前会话";
+        current.textContent = "当前";
         top.appendChild(current);
       }
       const meta = document.createElement("span");
@@ -2618,10 +2623,15 @@
       item.append(top, meta);
       item.addEventListener("click", () => {
         switchAiSession(session.id);
-        closeModal(aiSessionListModal);
+        if (closeOnClick) closeModal(aiSessionListModal);
       });
-      aiSessionList.appendChild(item);
+      container.appendChild(item);
     });
+  }
+
+  function renderAiSessionList() {
+    renderAiSessionItems(aiSessionList, true);
+    renderAiSessionItems(aiSessionSidebarList, false);
   }
 
   function renderAiManageList(container, items, emptyText, onEdit, onDelete) {
@@ -2845,6 +2855,7 @@
       if (status) setAiMemoryStatus(session.id, status);
     });
     renderAiSessionMeta();
+    renderAiSessionList();
     renderProviderList();
     renderModelList();
     renderRoleSelects();
@@ -3284,6 +3295,7 @@
     openModal(aiSettingsModal, aiProviderAdd);
   }
 
+  globalSettingsBtn.addEventListener("click", () => openAiSettingsModal("appearance"));
   aiSettingsBtn.addEventListener("click", () => openAiSettingsModal("providers"));
 
   aiSessionListBtn.addEventListener("click", () => {

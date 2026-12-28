@@ -20,9 +20,23 @@
           <p class="brand-sub">TF-ROCK 设备控制 · AI 角色扮演</p>
         </div>
       </div>
-      <div class="status-pill" id="statusPill" data-tone="connecting" role="status" aria-live="polite">
-        <span class="status-dot" aria-hidden="true"></span>
-        <span class="status-text" id="statusText">正在连接…</span>
+      <div class="tabs" role="tablist" aria-label="主功能">
+        <button type="button" class="tab" id="tab-control" role="tab" aria-selected="true" aria-controls="panel-control" tabindex="0">控制</button>
+        <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口服务</button>
+        <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
+      </div>
+      <div class="topbar-actions">
+        <div class="status-pill" id="statusPill" data-tone="connecting" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="status-text" id="statusText">正在连接…</span>
+        </div>
+        <button type="button" class="btn btn-ghost topbar-settings" id="globalSettingsBtn" aria-label="打开设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.08a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.08A1.7 1.7 0 0 0 4.64 8.9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.08A1.7 1.7 0 0 0 15.1 4.64a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.62.83 1.03 1.5 1.03H21a2 2 0 1 1 0 4h-.08a1.7 1.7 0 0 0-1.52.97z"/>
+          </svg>
+          设置
+        </button>
       </div>
     </header>
 
@@ -33,12 +47,6 @@
       </svg>
       <span class="alert-text" id="connError"></span>
       <button type="button" class="btn btn-small" id="retryBtn">重新连接</button>
-    </div>
-
-    <div class="tabs" role="tablist" aria-label="主功能">
-      <button type="button" class="tab" id="tab-control" role="tab" aria-selected="true" aria-controls="panel-control" tabindex="0">控制</button>
-      <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口服务</button>
-      <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
     </div>
 
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
@@ -130,7 +138,7 @@
 
           <section class="card" aria-labelledby="soundTitle">
             <div class="card-head">
-              <h2 id="soundTitle">音量映射</h2>
+              <h2 id="soundTitle">声音共鸣</h2>
               <label class="switch">
                 <input type="checkbox" id="soundToggle" aria-label="开启声音共鸣">
                 <span class="switch-track" aria-hidden="true"></span>
@@ -248,31 +256,44 @@
     </section>
 
     <section class="panel panel-ai" id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
-      <section class="card" aria-labelledby="aiTitle">
-        <div class="card-head">
+      <section class="card ai-card" aria-labelledby="aiTitle">
+        <div class="card-head ai-card-head">
           <h2 id="aiTitle">角色扮演</h2>
-          <div class="card-head-actions">
-            <button type="button" class="btn btn-ghost ai-settings-btn" id="aiMemoryBtn" disabled>记忆表</button>
-            <button type="button" class="btn btn-ghost ai-settings-btn" id="aiSettingsBtn" disabled>设置</button>
-          </div>
         </div>
-        <div class="ai-top-row">
-          <label class="sr-only" for="aiSessionSelect">当前会话</label>
-          <select id="aiSessionSelect" class="select" disabled>
-            <option value="">暂无会话</option>
-          </select>
-          <button type="button" class="btn btn-ghost" id="aiSessionListBtn" disabled>会话列表</button>
-          <button type="button" class="btn btn-primary" id="aiNewSessionBtn" disabled>新建会话</button>
-        </div>
-        <div class="ai-session-meta" id="aiSessionMeta" hidden>
-          <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiPersonaChip"></button>
-          <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiUserCardChip"></button>
-          <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiWorldbookChip"></button>
-          <span class="ai-session-actions">
-            <button type="button" class="link-btn" id="aiRenameSessionBtn">重命名</button>
-            <button type="button" class="link-btn danger" id="aiDeleteSessionBtn">删除</button>
-          </span>
-        </div>
+        <div class="ai-workspace">
+          <aside class="ai-session-sidebar" aria-label="会话列表">
+            <div class="ai-sidebar-head">
+              <span class="ai-sidebar-title">会话</span>
+              <button type="button" class="btn btn-primary btn-block" id="aiNewSessionBtn" disabled>新建会话</button>
+            </div>
+            <label class="sr-only" for="aiSessionSelect">当前会话</label>
+            <select id="aiSessionSelect" class="sr-only" disabled>
+              <option value="">暂无会话</option>
+            </select>
+            <div class="ai-session-sidebar-list" id="aiSessionSidebarList"></div>
+          </aside>
+          <div class="ai-chat-main">
+            <div class="ai-chat-head">
+              <div class="ai-chat-heading">
+                <div class="ai-chat-title-row">
+                  <h3 id="aiSessionTitle">未选择会话</h3>
+                  <span class="ai-session-actions">
+                    <button type="button" class="link-btn" id="aiRenameSessionBtn">重命名</button>
+                    <button type="button" class="link-btn danger" id="aiDeleteSessionBtn">删除</button>
+                  </span>
+                </div>
+                <div class="ai-session-meta" id="aiSessionMeta" hidden>
+                  <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiPersonaChip"></button>
+                  <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiUserCardChip"></button>
+                  <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiWorldbookChip"></button>
+                </div>
+              </div>
+              <div class="ai-chat-actions">
+                <button type="button" class="btn btn-ghost" id="aiSessionListBtn" disabled>会话列表</button>
+                <button type="button" class="btn btn-ghost" id="aiMemoryBtn" disabled>记忆表</button>
+                <button type="button" class="btn btn-ghost" id="aiSettingsBtn" disabled>AI 配置</button>
+              </div>
+            </div>
         <div class="ai-usage" id="aiUsage" hidden>
           <button type="button" class="ai-usage-toggle" id="aiUsageToggle" aria-expanded="false" aria-controls="aiUsageDetail">
             <span class="ai-usage-title">上下文用量</span>
@@ -350,20 +371,21 @@
         <div class="ai-composer" id="aiComposer" hidden>
           <label class="sr-only" for="aiInput">输入消息</label>
           <textarea id="aiInput" class="textarea ai-input" rows="2" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
-          <div class="ai-composer-options">
-            <label for="aiReasoningEffort">思考等级</label>
-            <select id="aiReasoningEffort" class="select select-compact" disabled>
-              <option value="low">低（默认）</option>
-              <option value="medium">中</option>
-              <option value="high">高</option>
-              <option value="none">不发送</option>
-            </select>
-            <span class="form-hint">默认取自主对话角色设置</span>
-          </div>
-          <div class="ai-composer-actions">
-            <button type="button" class="btn" id="aiRegenerateBtn" disabled hidden>重新生成</button>
-            <button type="button" class="btn btn-danger" id="aiStopBtn" hidden>停止生成</button>
-            <button type="button" class="btn btn-primary" id="aiSendBtn" disabled>发送</button>
+          <div class="ai-composer-toolbar">
+            <div class="ai-composer-options">
+              <label for="aiReasoningEffort">思考等级</label>
+              <select id="aiReasoningEffort" class="select select-compact" disabled>
+                <option value="low">低（默认）</option>
+                <option value="medium">中</option>
+                <option value="high">高</option>
+                <option value="none">不发送</option>
+              </select>
+            </div>
+            <div class="ai-composer-actions">
+              <button type="button" class="btn" id="aiRegenerateBtn" disabled hidden>重新生成</button>
+              <button type="button" class="btn btn-danger" id="aiStopBtn" hidden>停止生成</button>
+              <button type="button" class="btn btn-primary" id="aiSendBtn" disabled>发送</button>
+            </div>
           </div>
         </div>
         <div class="alert alert-inline" id="aiAlert" role="alert" hidden>
@@ -372,6 +394,8 @@
             <path d="M12 8v5M12 16.5v.01"/>
           </svg>
           <span class="alert-text" id="aiError"></span>
+        </div>
+          </div>
         </div>
       </section>
     </section>
@@ -383,15 +407,19 @@
     <div class="modal modal-settings" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
       <div class="modal-head">
         <div>
-          <h2 id="aiSettingsTitle">AI 设置</h2>
-          <p class="modal-subtitle">模型、角色、内容与对话行为分开配置</p>
+          <h2 id="aiSettingsTitle">设置</h2>
+          <p class="modal-subtitle">通用、模型与角色、对话与记忆、内容分开配置</p>
         </div>
         <button type="button" class="icon-btn" id="aiSettingsClose" aria-label="关闭设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
       <div class="ai-settings-layout">
-        <nav class="ai-settings-nav" aria-label="AI 设置分类">
+        <nav class="ai-settings-nav" aria-label="设置分类">
+          <div class="ai-settings-group">
+            <span class="ai-settings-group-label">通用</span>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="appearance" aria-pressed="false">外观</button>
+          </div>
           <div class="ai-settings-group">
             <span class="ai-settings-group-label">模型与角色</span>
             <button type="button" class="ai-nav-item" data-ai-settings-tab="providers" aria-pressed="true">供应商</button>
@@ -410,10 +438,6 @@
             <button type="button" class="ai-nav-item" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
             <button type="button" class="ai-nav-item" data-ai-settings-tab="worldbooks" aria-pressed="false">世界书</button>
             <button type="button" class="ai-nav-item" data-ai-settings-tab="assist" aria-pressed="false">AI 写卡</button>
-          </div>
-          <div class="ai-settings-group">
-            <span class="ai-settings-group-label">外观</span>
-            <button type="button" class="ai-nav-item" data-ai-settings-tab="appearance" aria-pressed="false">主题</button>
           </div>
         </nav>
         <div class="modal-body ai-settings-body">

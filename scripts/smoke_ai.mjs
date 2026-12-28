@@ -1098,7 +1098,7 @@ async function runPhase1(ctx) {
   );
   eq(
     setTabs.join("/"),
-    "供应商/模型列表/角色分配/上下文与记忆/系统提示词/控制规则/主角卡/人设/世界书/AI 写卡/主题",
+    "外观/供应商/模型列表/角色分配/上下文与记忆/系统提示词/控制规则/主角卡/人设/世界书/AI 写卡",
     "11 AI settings tabs"
   );
   for (const [tab, panel] of [
@@ -1129,7 +1129,7 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.documentElement.dataset.theme === 'light'`, 4000, "light theme applied");
   await setSelect(main, "aiThemeSelect", "system");
   await waitExpr(main, `document.documentElement.dataset.theme === (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`, 4000, "system theme applied");
-  step("AI settings 11 grouped tabs and theme switching");
+  step("Settings 11 grouped tabs and theme switching");
 
   // Providers, models, roles, budget, and schedule.
   await addProviderModel(main, {
