@@ -140,10 +140,8 @@ impl Toy {
             .max_by_key(|item| item.rssi.unwrap_or(i16::MIN))
             .map(|item| item.peripheral)
             .ok_or_else(|| match address {
-                Some(addr) => format!("未找到地址为 {addr} 的设备；确认玩具已开机并靠近电脑"),
-                None => format!(
-                    "未找到名为 {name:?} 的设备；确认玩具已开机，或关闭手机上的春风元力 App 后重试"
-                ),
+                Some(addr) => format!("未找到设备（{addr}）；请确认设备已开机并靠近电脑后重试"),
+                None => "未找到设备；请确认设备已开机并断开手机蓝牙连接后重试".to_string(),
             })?;
 
         peripheral

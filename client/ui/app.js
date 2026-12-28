@@ -2538,7 +2538,7 @@
       aiComposer.hidden = true;
       renderUsage(null);
       aiPlaceholderTitle.textContent = "还没有会话";
-      aiPlaceholderDesc.textContent = "先在设置中配置主模型并添加人设，然后新建会话。";
+      aiPlaceholderDesc.textContent = "先在设置中配置模型与角色并添加人设，然后新建会话。";
       aiRenameSessionBtn.disabled = true;
       aiDeleteSessionBtn.disabled = true;
       aiMemoryBtn.disabled = true;
@@ -4014,7 +4014,7 @@
 
   function applyState(s) {
     state = s;
-    const selectedDevice = s.selected_device || { name: "TF-ROCK", kind: "tfrock", address: null };
+    const selectedDevice = s.selected_device || { name: "未选择设备", kind: "tfrock", address: null };
     deviceSelectedSummary.textContent = selectedDevice.address
       ? `${selectedDevice.name} · ${selectedDevice.address}`
       : selectedDevice.name;

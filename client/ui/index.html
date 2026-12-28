@@ -17,7 +17,7 @@
         </span>
         <div class="brand-text">
           <h1>PulseMuse</h1>
-          <p class="brand-sub">TF-ROCK 设备控制 · AI 角色扮演</p>
+          <p class="brand-sub">设备控制 · AI 角色扮演</p>
         </div>
       </div>
       <div class="tabs" role="tablist" aria-label="主功能">
@@ -55,7 +55,7 @@
           <section class="card" aria-labelledby="deviceTitle">
             <div class="card-head">
               <h2 id="deviceTitle">设备连接</h2>
-              <span class="hint" id="deviceSelectedSummary">TF-ROCK</span>
+              <span class="hint" id="deviceSelectedSummary">未选择设备</span>
             </div>
             <p class="card-desc">选择要连接的蓝牙设备与类型；扫描后点击设备再连接。</p>
             <div class="device-form">
@@ -257,9 +257,7 @@
 
     <section class="panel panel-ai" id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
       <section class="card ai-card" aria-labelledby="aiTitle">
-        <div class="card-head ai-card-head">
-          <h2 id="aiTitle">角色扮演</h2>
-        </div>
+        <h2 id="aiTitle" class="sr-only">角色扮演</h2>
         <div class="ai-workspace">
           <aside class="ai-session-sidebar" aria-label="会话列表">
             <div class="ai-sidebar-head">
@@ -314,16 +312,10 @@
         </div>
         <div class="ai-placeholder" id="aiPlaceholder">
           <p class="ai-placeholder-title" id="aiPlaceholderTitle">还没有会话</p>
-          <p class="card-desc" id="aiPlaceholderDesc">先在设置中配置主模型并添加人设，然后新建会话。</p>
+          <p class="card-desc" id="aiPlaceholderDesc">先在设置中配置模型与角色并添加人设，然后新建会话。</p>
         </div>
         <div class="ai-chat" id="aiChat" hidden>
           <div class="ai-messages" id="aiMessages" role="log" aria-live="polite" aria-label="会话消息"></div>
-        </div>
-        <div class="ai-memory-bar" id="aiMemoryBar" hidden>
-          <button type="button" class="btn" id="aiMemoryUpdateBtn" disabled>立即更新记忆表</button>
-          <span class="ai-memory-status" id="aiMemoryUpdateStatus" role="status" aria-live="polite"></span>
-          <button type="button" class="btn btn-ghost" id="aiMemoryRetryBtn" hidden>重试</button>
-          <button type="button" class="btn" id="aiMemorySkipBtn" hidden>跳过并继续发送</button>
         </div>
         <div class="ai-hud" id="aiHud" hidden>
           <button type="button" class="ai-hud-bar" id="aiControlStatus" aria-expanded="false" aria-controls="aiHudPanel">
@@ -380,6 +372,12 @@
                 <option value="high">高</option>
                 <option value="none">不发送</option>
               </select>
+            </div>
+            <div class="ai-memory-bar" id="aiMemoryBar" hidden>
+              <button type="button" class="btn btn-ghost" id="aiMemoryUpdateBtn" disabled>更新记忆表</button>
+              <span class="ai-memory-status" id="aiMemoryUpdateStatus" role="status" aria-live="polite"></span>
+              <button type="button" class="btn btn-ghost" id="aiMemoryRetryBtn" hidden>重试</button>
+              <button type="button" class="btn" id="aiMemorySkipBtn" hidden>跳过并继续发送</button>
             </div>
             <div class="ai-composer-actions">
               <button type="button" class="btn" id="aiRegenerateBtn" disabled hidden>重新生成</button>
@@ -732,7 +730,7 @@
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="skill" hidden>
-          <p class="form-hint">控制规则（Skill）指导 AI 何时以及如何控制玩具，每次主模型请求都会注入；保存后对下一次请求立即生效。</p>
+          <p class="form-hint">控制规则（Skill）指导 AI 何时以及如何控制设备，每次主对话请求都会注入；保存后对下一次请求立即生效。</p>
           <div class="form-field">
             <label class="field-label" for="aiSkill">控制规则（Skill）</label>
             <textarea id="aiSkill" class="textarea ai-skill-textarea" rows="14" spellcheck="false"></textarea>
