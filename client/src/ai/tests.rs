@@ -1920,8 +1920,7 @@
                 "当前详细地点": "星海商圈-陶艺店",
                 "上轮场景时间": "2026-02-03 09:00 周二",
                 "经过的时间": "3小时20分",
-                "当前时间": "2026-02-03 12:20 周二",
-                "是否色色": "否"
+                "当前时间": "2026-02-03 12:20 周二"
             }),
             other => panic!("unknown table {other}"),
         }
@@ -2601,7 +2600,6 @@
                     memory::Format::DiaryContent => "<b>不允许</b>",
                     memory::Format::SceneTime => "2026-02-03 09:00 星期八",
                     memory::Format::ElapsedTime => "3光年",
-                    memory::Format::YesNo => "也许",
                 };
                 let bad = set_field(valid.clone(), col.0.name, json!(invalid));
                 let err = memory::parse_row_input(def, &bad).unwrap_err();

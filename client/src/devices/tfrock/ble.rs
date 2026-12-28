@@ -194,8 +194,8 @@ impl Toy {
         ))
     }
 
-    pub async fn is_connected(&self) -> bool {
-        self.peripheral.is_connected().await.unwrap_or(false)
+    pub async fn is_connected(&self) -> Result<bool, String> {
+        self.peripheral.is_connected().await.map_err(err)
     }
 
     pub async fn disconnect(&self) {
@@ -251,7 +251,12 @@ impl Toy {
 
     pub async fn stop(&mut self) -> Result<(), String> {
         let frame = self.next_frame(protocol::CMD_STATE, 0);
-        self.write(frame, false).await
+        let fast = self.write(frame, true).await;
+        let slow = self.write(frame, false).await;
+        match (fast, slow) {
+            (Ok(()), _) | (_, Ok(())) => Ok(()),
+            (Err(fast_err), Err(slow_err)) => Err(format!("{fast_err}; {slow_err}")),
+        }
     }
 
     pub async fn heat(&mut self, on: bool) -> Result<(), String> {

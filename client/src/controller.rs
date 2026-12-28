@@ -666,6 +666,7 @@ async fn worker_loop(ctrl: Controller, mut rx: UnboundedReceiver<Command>) {
         prev_sound: false,
         wave: WaveSequencer::default(),
         retry_after: Instant::now(),
+        disconnect_strikes: 0,
     };
     let ok = worker.connect().await;
     worker.retry_after = if ok {
@@ -698,6 +699,7 @@ struct Worker {
     prev_sound: bool,
     wave: WaveSequencer,
     retry_after: Instant,
+    disconnect_strikes: u32,
 }
 
 impl Worker {
@@ -722,6 +724,7 @@ impl Worker {
                 self.toy = Some(toy);
                 self.connected = true;
                 self.last_sent = None;
+                self.disconnect_strikes = 0;
                 if let Some(status) = status {
                     self.ctrl.apply_status(&status);
                 }
@@ -751,6 +754,7 @@ impl Worker {
         self.toy = None;
         self.connected = false;
         self.last_sent = None;
+        self.disconnect_strikes = 0;
         self.retry_after = Instant::now() + RECONNECT_DELAY;
         self.ctrl.update_state(|st| {
             st.phase = "disconnected".into();
@@ -820,11 +824,19 @@ impl Worker {
         }
 
         let still_connected = match self.toy.as_ref() {
-            Some(toy) => toy.is_connected().await,
+            Some(toy) => match toy.is_connected().await {
+                Ok(connected) => connected,
+                Err(_) => true,
+            },
             None => false,
         };
         if self.connected && !still_connected {
-            self.drop_connection("连接断开（设备已断开）".into()).await;
+            self.disconnect_strikes += 1;
+            if self.disconnect_strikes >= 10 {
+                self.drop_connection("连接断开（设备已断开）".into()).await;
+            }
+        } else {
+            self.disconnect_strikes = 0;
         }
 
         if !self.connected {

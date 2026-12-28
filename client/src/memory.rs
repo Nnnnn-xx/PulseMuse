@@ -88,7 +88,6 @@ pub enum Format {
     DiaryContent,
     SceneTime,
     ElapsedTime,
-    YesNo,
 }
 
 impl Format {
@@ -104,7 +103,6 @@ impl Format {
             Format::DiaryContent => "正文≤400字，纯文本，不含 HTML 标签或 Markdown 标记；原始长度≤1000字",
             Format::SceneTime => "格式 YYYY-MM-DD HH:MM 周几（周一至周日）",
             Format::ElapsedTime => "格式 {数值}{单位}，多单位用空格连接；单位：纪元、千年、百年、年、月、周、天、小时、分",
-            Format::YesNo => "枚举：是、否",
         }
     }
 }
@@ -609,7 +607,6 @@ const GLOBAL_DATA_RULES: &str = r#"记录当前主角所在地点及时间相关
 - 列2: 上轮场景时间（初始化时为 NULL）
 - 列3: 经过的时间
 - 列4: 当前时间
-- 列5: 是否色色（判断当前是否为 NSFW 场景，取值必须为“是”或“否”）
 
 【时间格式】
 上轮场景时间 / 当前时间：YYYY-MM-DD HH:MM 周几
@@ -630,7 +627,6 @@ const GLOBAL_DATA_RULES: &str = r#"记录当前主角所在地点及时间相关
 【更新】
 每轮推进时更新上轮场景时间、经过的时间和当前时间，以及地点变动。
 所有字段均不可写 NULL 或空串（上轮场景时间初始化时除外）。
-根据当前剧情判定当前是否即将进入色情/性爱内容，是否色色取值限定“是”或“否”。
 
 【新增/删除】
 禁止新增或删除，只允许更新唯一的一行。"#;
@@ -645,10 +641,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
                 with_format(str_col("上轮场景时间", 30, false), Format::SceneTime),
                 with_format(str_col("经过的时间", 40, true), Format::ElapsedTime),
                 with_format(str_col("当前时间", 30, true), Format::SceneTime),
-                with_default(
-                    with_format(str_col("是否色色", 2, true), Format::YesNo),
-                    ColumnDefault::Text("否"),
-                ),
             ],
             unique_key: UniqueKey::Singleton,
             single_row: true,
@@ -1142,11 +1134,6 @@ pub fn validate_format(format: Format, column: &str, text: &str) -> Result<(), S
                 return Err(format!(
                     "{column} 格式错误：必须为 {{数值}}{{单位}}，多单位用空格连接；单位：纪元、千年、百年、年、月、周、天、小时、分（实际“{text}”）"
                 ));
-            }
-        }
-        Format::YesNo => {
-            if !text.is_empty() && text != "是" && text != "否" {
-                return Err(format!("{column} 必须是“是”或“否”（实际“{text}”）"));
             }
         }
     }
