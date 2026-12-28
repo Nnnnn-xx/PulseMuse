@@ -1,6 +1,6 @@
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -12,19 +12,10 @@ use crate::mcp;
 use crate::tools::DeviceControl;
 use crate::wave;
 
-/// 接口服务当前启用的接口类型；两个开关都关闭时不会创建监听线程。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ServiceConfig {
-    pub http_enabled: bool,
-    pub mcp_enabled: bool,
-}
-
 #[derive(Default)]
 pub struct ServiceRuntime {
     pub stop: Option<Arc<AtomicBool>>,
     pub thread: Option<JoinHandle<()>>,
-    /// 当前监听线程共享的开关配置；端口不变时可直接原地更新开关而不重启监听。
-    pub config: Option<Arc<RwLock<ServiceConfig>>>,
     pub port: Option<u16>,
 }
 
@@ -81,18 +72,10 @@ impl ServiceBackend for Controller {
     }
 }
 
-pub fn run(
-    server: Server,
-    backend: Arc<dyn ServiceBackend>,
-    config: Arc<RwLock<ServiceConfig>>,
-    stop: Arc<AtomicBool>,
-) {
+pub fn run(server: Server, backend: Arc<dyn ServiceBackend>, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::SeqCst) {
         match server.recv_timeout(Duration::from_millis(200)) {
-            Ok(Some(request)) => {
-                let current = *config.read().unwrap();
-                handle(request, backend.as_ref(), &current);
-            }
+            Ok(Some(request)) => handle(request, backend.as_ref()),
             Ok(None) => {}
             Err(_) => break,
         }
@@ -192,24 +175,19 @@ enum Route {
     Mcp,
 }
 
-/// 先按「接口是否启用」与路径/方法匹配路由：禁用接口与未知路径一律 404，鉴权只作用于已启用路径。
-fn route(method: &Method, path: &str, config: &ServiceConfig) -> Option<Route> {
+/// 按路径/方法匹配路由；未知路径一律 404，鉴权只作用于已匹配路径。
+fn route(method: &Method, path: &str) -> Option<Route> {
     if *method == Method::Get {
-        if path == "/status" && config.http_enabled {
-            return Some(Route::Status);
-        }
-        return None;
+        return (path == "/status").then_some(Route::Status);
     }
     if *method == Method::Post {
         if path == "/mcp" {
-            return config.mcp_enabled.then_some(Route::Mcp);
+            return Some(Route::Mcp);
         }
-        if config.http_enabled
-            && matches!(
-                path,
-                "/vibrate" | "/mode" | "/wave" | "/stop" | "/heat"
-            )
-        {
+        if matches!(
+            path,
+            "/vibrate" | "/mode" | "/wave" | "/stop" | "/heat"
+        ) {
             return Some(Route::OrdinaryPost);
         }
     }
@@ -334,12 +312,12 @@ fn handle_mcp(mut request: Request, backend: &dyn ServiceBackend) {
     }
 }
 
-fn handle(request: Request, backend: &dyn ServiceBackend, config: &ServiceConfig) {
+fn handle(request: Request, backend: &dyn ServiceBackend) {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
 
-    let Some(route) = route(&method, &path, config) else {
+    let Some(route) = route(&method, &path) else {
         respond(request, 404, json!({"ok": false, "error": "未知接口"}));
         return;
     };
@@ -528,7 +506,7 @@ mod tests {
     }
 
     impl TestServer {
-        fn start(http_enabled: bool, mcp_enabled: bool, key: &str) -> Self {
+        fn start(key: &str) -> Self {
             let server = Server::http(("127.0.0.1", 0)).expect("bind ephemeral port");
             let port = server
                 .server_addr()
@@ -539,13 +517,9 @@ mod tests {
             let backend_dyn: Arc<dyn ServiceBackend> = backend.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let stop_flag = stop.clone();
-            let config = Arc::new(RwLock::new(ServiceConfig {
-                http_enabled,
-                mcp_enabled,
-            }));
             let thread = std::thread::Builder::new()
                 .name("tfrock-test-http".into())
-                .spawn(move || run(server, backend_dyn, config, stop_flag))
+                .spawn(move || run(server, backend_dyn, stop_flag))
                 .expect("spawn server thread");
             TestServer {
                 port,
@@ -674,29 +648,26 @@ mod tests {
     }
 
     #[test]
-    fn disabled_interfaces_and_unknown_paths_return_404_before_auth() {
-        let server = TestServer::start(false, false, "secret-key-123");
+    fn unknown_paths_return_404_before_auth() {
+        let server = TestServer::start("secret-key-123");
         for (method, path) in [
-            ("GET", "/status"),
-            ("POST", "/vibrate"),
-            ("POST", "/mode"),
-            ("POST", "/wave"),
-            ("POST", "/stop"),
-            ("POST", "/heat"),
-            ("POST", "/mcp"),
-            ("GET", "/mcp"),
             ("GET", "/unknown"),
+            ("GET", "/vibrate"),
+            ("POST", "/status"),
+            ("PUT", "/status"),
+            ("GET", "/mcp"),
+            ("POST", "/unknown"),
         ] {
             let (status, _) = http_raw(server.port, method, path, &[], Some("{}"));
-            assert_eq!(status, 404, "{method} {path} should be hidden while disabled");
+            assert_eq!(status, 404, "{method} {path}");
         }
         assert!(server.backend.calls().is_empty());
     }
 
     #[test]
-    fn http_only_switch_serves_ordinary_endpoints_and_hides_mcp() {
+    fn single_service_serves_ordinary_and_mcp_on_same_port() {
         let key = "secret-key-123";
-        let server = TestServer::start(true, false, key);
+        let server = TestServer::start(key);
 
         let (status, body) = http_raw(server.port, "GET", "/status", &[], None);
         assert_eq!(status, 401);
@@ -718,7 +689,6 @@ mod tests {
         );
         assert_eq!(status, 401);
 
-        // X-API-Key 与 Bearer 均可通过鉴权，查询参数不影响路径匹配。
         let (status, body) = http_raw(
             server.port,
             "GET",
@@ -740,43 +710,6 @@ mod tests {
             None,
         );
         assert_eq!(status, 200);
-
-        // MCP 开关关闭时 /mcp 无论是否带密钥都 404。
-        let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
-        let (status, _) = http_raw(server.port, "POST", "/mcp", &[("X-API-Key", key)], Some(init));
-        assert_eq!(status, 404);
-        let (status, _) = http_raw(server.port, "POST", "/mcp", &[], Some(init));
-        assert_eq!(status, 404);
-
-        // 已启用普通接口但方法/路径不匹配时为 404，而不是 401 或 405。
-        for (method, path) in [
-            ("GET", "/vibrate"),
-            ("POST", "/status"),
-            ("PUT", "/status"),
-            ("GET", "/mcp"),
-            ("POST", "/unknown"),
-        ] {
-            let (status, _) = http_raw(server.port, method, path, &[], Some("{}"));
-            assert_eq!(status, 404, "{method} {path}");
-        }
-    }
-
-    #[test]
-    fn mcp_only_switch_serves_mcp_and_hides_ordinary_endpoints() {
-        let key = "secret-key-123";
-        let server = TestServer::start(false, true, key);
-
-        for (method, path) in [
-            ("GET", "/status"),
-            ("POST", "/vibrate"),
-            ("POST", "/mode"),
-            ("POST", "/wave"),
-            ("POST", "/stop"),
-            ("POST", "/heat"),
-        ] {
-            let (status, _) = http_raw(server.port, method, path, &[("X-API-Key", key)], Some("{}"));
-            assert_eq!(status, 404, "{method} {path} should be hidden when MCP-only");
-        }
 
         let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#;
         let (status, _) = http_raw(server.port, "POST", "/mcp", &[], Some(init));
@@ -819,7 +752,6 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["vibrate", "wave", "stop", "get_status"]);
 
-        // 非 POST 的 /mcp 一律 404。
         for method in ["GET", "PUT", "DELETE"] {
             let (status, _) = http_raw(server.port, method, "/mcp", &[("X-API-Key", key)], None);
             assert_eq!(status, 404, "{method} /mcp");
@@ -829,7 +761,7 @@ mod tests {
     #[test]
     fn ordinary_endpoints_keep_existing_validation_and_response_shapes() {
         let key = "secret-key-123";
-        let server = TestServer::start(true, false, key);
+        let server = TestServer::start(key);
         let auth = [("X-API-Key", key)];
         let post = |path: &str, body: &str| {
             http_raw(server.port, "POST", path, &auth, Some(body))
@@ -952,7 +884,7 @@ mod tests {
     #[test]
     fn mcp_initialize_tools_list_notifications_and_protocol_errors() {
         let key = "secret-key-123";
-        let server = TestServer::start(false, true, key);
+        let server = TestServer::start(key);
         let auth = [("X-API-Key", key)];
         let post = |body: &str| http_raw(server.port, "POST", "/mcp", &auth, Some(body));
 
@@ -1025,7 +957,7 @@ mod tests {
     #[test]
     fn mcp_tool_calls_reach_shared_device_layer_and_return_mcp_results() {
         let key = "secret-key-123";
-        let server = TestServer::start(false, true, key);
+        let server = TestServer::start(key);
         let auth = [("Authorization", "Bearer secret-key-123")];
         let call = |payload: Value| {
             let body = serde_json::to_string(&payload).unwrap();

@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GenerationDone {
+    Completed,
+    Cancelled,
+}
+
 impl AiService {
     /// 估算指定会话下一次主模型请求的上下文用量：返回 used / budget / percent / 分段明细。
     pub fn context_usage(
@@ -138,14 +144,14 @@ impl AiService {
         session_id: i64,
         request_id: &str,
         content: String,
-        cancelled: bool,
+        outcome: GenerationDone,
         message_id: Option<i64>,
     ) {
         self.inner.events.emit(AiEvent::Done {
             session_id,
             request_id: request_id.to_string(),
             content,
-            cancelled,
+            cancelled: outcome == GenerationDone::Cancelled,
             message_id,
         });
     }
@@ -529,7 +535,7 @@ impl AiService {
                     session_id,
                     &request_id,
                     partial,
-                    true,
+                    GenerationDone::Cancelled,
                     assistant_id,
                 );
                 self.messages(session_id)
@@ -548,7 +554,7 @@ impl AiService {
                     session_id,
                     &request_id,
                     result.content,
-                    false,
+                    GenerationDone::Completed,
                     Some(assistant_id),
                 );
                 self.messages(session_id)
@@ -623,7 +629,7 @@ impl AiService {
                         session_id,
                         &request_id,
                         old_message.content.clone(),
-                        true,
+                        GenerationDone::Cancelled,
                         Some(old_message.id),
                     );
                     return self.messages(session_id);
@@ -637,7 +643,7 @@ impl AiService {
                     session_id,
                     &request_id,
                     partial,
-                    true,
+                    GenerationDone::Cancelled,
                     Some(old_message.id),
                 );
                 self.messages(session_id)
@@ -654,7 +660,7 @@ impl AiService {
                     session_id,
                     &request_id,
                     result.content,
-                    false,
+                    GenerationDone::Completed,
                     Some(old_message.id),
                 );
                 self.messages(session_id)

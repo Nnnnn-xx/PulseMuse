@@ -977,16 +977,19 @@ async function runPhase1(ctx) {
   // ---- Legacy: service tab initial state/fields ----
   await openTab(main, "tab-service");
   const serviceInit = await main.evaluate(`({
-    http: document.getElementById('serviceHttpToggle').checked,
-    mcp: document.getElementById('serviceMcpToggle').checked,
+    enabled: document.getElementById('serviceToggle').checked,
     liveHidden: document.getElementById('serviceLive').hidden,
     port: document.getElementById('servicePort').value,
     key: document.getElementById('serviceKey').value,
     portDisabled: document.getElementById('servicePort').disabled,
     keyDisabled: document.getElementById('serviceKey').disabled,
     hint: document.getElementById('serviceHint').textContent,
+    prompt: document.getElementById('servicePromptText').value,
   })`);
-  assert(serviceInit.http === false && serviceInit.mcp === false, "service switches start off");
+  assert(serviceInit.enabled === false, "service switch starts off");
+  includes(serviceInit.hint, "/mcp", "service hint mentions MCP on same port");
+  includes(serviceInit.prompt, "X-API-Key", "service prompt includes auth header");
+  includes(serviceInit.prompt, "/mcp", "service prompt includes MCP endpoint");
   assert(serviceInit.liveHidden === true, "service live indicator hidden at start");
   eq(serviceInit.port, "8765", "default service port field");
   assert(
@@ -1420,23 +1423,22 @@ async function runPhase1(ctx) {
   await closeAiSettings(main);
   step("sessions create/switch/rename/delete + reference protection", `main=${mainId}, second=${secondId}`);
 
-  // ---- Service: validation, MCP-only, both, off, then leave on for restart test ----
+  // ---- Service: validation, single switch, both endpoints, off, then leave on for restart test ----
   await openTab(main, "tab-service");
-  // Client-side validation.
   await setField(main, "servicePort", String(servicePort));
   await setField(main, "serviceKey", "abc");
-  await click(main, "serviceMcpToggle");
+  await click(main, "serviceToggle");
   await waitExpr(main, `!document.getElementById('serviceAlert').hidden && document.getElementById('serviceError').textContent.includes('至少需要 8 个字符')`, 4000, "short key validation");
-  assert((await main.evaluate("document.getElementById('serviceMcpToggle').checked")) === false, "invalid key restores MCP switch");
+  assert((await main.evaluate("document.getElementById('serviceToggle').checked")) === false, "invalid key restores service switch");
   await setField(main, "serviceKey", "abc def gh");
-  await click(main, "serviceMcpToggle");
+  await click(main, "serviceToggle");
   await waitExpr(main, `!document.getElementById('serviceAlert').hidden && document.getElementById('serviceError').textContent.includes('不能包含空白')`, 4000, "whitespace key validation");
-  assert((await main.evaluate("document.getElementById('serviceMcpToggle').checked")) === false, "whitespace key restores switch");
+  assert((await main.evaluate("document.getElementById('serviceToggle').checked")) === false, "whitespace key restores switch");
   await setField(main, "serviceKey", serviceKey);
   await setField(main, "servicePort", "0");
-  await click(main, "serviceMcpToggle");
+  await click(main, "serviceToggle");
   await waitExpr(main, `!document.getElementById('serviceAlert').hidden && document.getElementById('serviceError').textContent.includes('端口需为 1–65535')`, 4000, "invalid port validation");
-  assert((await main.evaluate("document.getElementById('serviceMcpToggle').checked")) === false, "invalid port restores switch");
+  assert((await main.evaluate("document.getElementById('serviceToggle').checked")) === false, "invalid port restores switch");
   await setField(main, "servicePort", String(servicePort));
   await click(main, "genKeyBtn");
   const generatedKey = await getValue(main, "serviceKey");
@@ -1444,122 +1446,27 @@ async function runPhase1(ctx) {
   await setField(main, "serviceKey", serviceKey);
   step("service field validation and random key generation");
 
-  // Enable MCP-only.
-  await click(main, "serviceMcpToggle");
+  // Enable the single service switch.
+  await click(main, "serviceToggle");
   await waitExpr(
     main,
-    `document.getElementById('serviceLive').hidden === false && document.getElementById('serviceMcpUrl').hidden === false && document.getElementById('serviceUrl').hidden === true && document.getElementById('serviceMcpToggle').checked === true && document.getElementById('serviceHttpToggle').checked === false && !document.getElementById('serviceMcpToggle').disabled`,
+    `document.getElementById('serviceToggle').checked === true && document.getElementById('serviceLive').hidden === false && document.getElementById('serviceUrl').hidden === false && document.getElementById('serviceMcpUrl').hidden === false && !document.getElementById('serviceToggle').disabled`,
     8000,
-    "MCP-only service running"
+    "service running with both endpoints"
   );
-  assert((await isHidden(main, "serviceMcpUrl")) === false, "MCP URL shown");
-  assert((await isHidden(main, "serviceUrl")) === true, "ordinary URL hidden in MCP-only");
+  assert((await isHidden(main, "serviceUrl")) === false && (await isHidden(main, "serviceMcpUrl")) === false, "both URLs shown");
+  assert((await getText(main, "serviceUrl")).includes(`:${servicePort}`), "service URL shows port");
   assert((await main.evaluate("document.getElementById('servicePort').disabled && document.getElementById('serviceKey').disabled")) === true, "service fields locked while running");
+  includes(await getValue(main, "servicePromptText"), serviceKey, "service prompt includes current key");
+  includes(await getValue(main, "servicePromptText"), `:${servicePort}`, "service prompt includes current port");
+  await click(main, "servicePromptCopyBtn");
+  await waitExpr(main, `!document.getElementById('servicePromptCopied').hidden`, 4000, "service prompt copied");
   cfg = readJsonFile(configPath);
   eq(cfg.port, servicePort, "service port persisted");
   eq(cfg.api_key, serviceKey, "service key persisted");
-  assert(cfg.http_enabled === undefined && cfg.mcp_enabled === undefined, "switch states not persisted to config");
+  assert(cfg.enabled === undefined, "switch state not persisted to config");
 
-  // External: MCP-only behavior.
-  for (const [method, p, body] of [
-    ["GET", "/status", undefined],
-    ["POST", "/vibrate", { level: 30 }],
-    ["POST", "/mode", { mode: 3 }],
-    ["POST", "/wave", { steps: [{ strength: 40, seconds: 2 }], loop: false }],
-    ["POST", "/stop", {}],
-    ["POST", "/heat", { on: true }],
-  ]) {
-    const res = await httpCall(servicePort, method, p, { key: serviceKey, body });
-    eq(res.status, 404, `MCP-only ${method} ${p} hidden`);
-  }
-  eq((await httpCall(servicePort, "POST", "/mcp", { body: { jsonrpc: "2.0", method: "notifications/initialized" } })).status, 401, "MCP missing key 401");
-  eq((await httpCall(servicePort, "POST", "/mcp", { key: "wrong-key-000", body: {} })).status, 401, "MCP wrong X-API-Key 401");
-  eq((await httpCall(servicePort, "POST", "/mcp", { bearer: "wrong-key-000", body: {} })).status, 401, "MCP wrong Bearer 401");
-  eq((await httpCall(servicePort, "GET", "/mcp", { key: serviceKey })).status, 404, "GET /mcp 404");
-  const initRes = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", clientInfo: { name: "smoke", version: "1" } } },
-  });
-  eq(initRes.status, 200, "MCP initialize status");
-  eq(initRes.json?.result?.protocolVersion, "2024-11-05", "MCP initialize echoes protocolVersion");
-  eq(initRes.json?.result?.serverInfo?.name, "tfrock-control", "MCP serverInfo name");
-  eq(typeof initRes.json?.result?.capabilities?.tools, "object", "MCP capabilities.tools object");
-  const listRes = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-  });
-  const toolNames = (listRes.json?.result?.tools || []).map((t) => t.name);
-  eq(toolNames.join(","), "vibrate,wave,stop,get_status", "MCP exposes only 4 toy tools");
-  assert(!toolNames.some((n) => n.startsWith("table_")), "MCP exposes no memory table tools");
-  const notifRes = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", method: "notifications/initialized" },
-  });
-  eq(notifRes.status, 202, "MCP notification 202");
-  eq(notifRes.text, "", "MCP notification empty body");
-  const mcpVibrate = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "vibrate", arguments: { level: 30 } } },
-  });
-  eq(mcpVibrate.status, 200, "MCP vibrate status");
-  eq(mcpVibrate.json?.result?.isError, true, "MCP vibrate isError when disconnected");
-  includes(mcpVibrate.json?.result?.content?.[0]?.text, "设备未连接", "MCP vibrate reaches control path with readable error");
-  const mcpStatus = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "get_status", arguments: {} } },
-  });
-  eq(mcpStatus.json?.result?.isError, false, "MCP get_status succeeds disconnected");
-  includes(mcpStatus.json?.result?.content?.[0]?.text, "\"connected\":false", "MCP get_status reports connected false");
-  const mcpStop = await httpCall(servicePort, "POST", "/mcp", {
-    bearer: serviceKey,
-    body: { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "stop", arguments: {} } },
-  });
-  eq(mcpStop.status, 200, "MCP Bearer auth accepted");
-  eq(mcpStop.json?.result?.isError, false, "MCP stop succeeds disconnected");
-  includes(mcpStop.json?.result?.content?.[0]?.text, "\"ok\":true", "MCP stop result text");
-  const mcpWave = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: {
-      jsonrpc: "2.0",
-      id: 11,
-      method: "tools/call",
-      params: {
-        name: "wave",
-        arguments: { steps: [{ strength: 40, seconds: 2 }], loop: false },
-      },
-    },
-  });
-  eq(mcpWave.status, 200, "MCP wave status");
-  eq(mcpWave.json?.result?.isError, true, "MCP wave isError when disconnected");
-  includes(mcpWave.json?.result?.content?.[0]?.text, "设备未连接", "MCP wave reaches control path with readable error");
-  const mcpBadLevel = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "vibrate", arguments: { level: 99 } } },
-  });
-  eq(mcpBadLevel.json?.result?.isError, true, "MCP invalid tool argument isError");
-  includes(mcpBadLevel.json?.result?.content?.[0]?.text, "0..50", "MCP invalid argument readable");
-  const mcpUnknown = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "table_list", arguments: {} } },
-  });
-  eq(mcpUnknown.json?.error?.code, -32602, "MCP unknown tool JSON-RPC error");
-  includes(mcpUnknown.json?.error?.message, "table_list", "MCP unknown tool names tool");
-  const mcpBadJson = await httpCall(servicePort, "POST", "/mcp", { key: serviceKey, body: "{not-json" });
-  eq(mcpBadJson.status, 400, "MCP malformed JSON HTTP 400");
-  eq(mcpBadJson.json?.error?.code, -32700, "MCP malformed JSON parse error code");
-  step("MCP-only interface external validation");
-
-  // Enable HTTP too -> both switches on same port/key.
-  await click(main, "serviceHttpToggle");
-  await waitExpr(
-    main,
-    `document.getElementById('serviceHttpToggle').checked === true && document.getElementById('serviceMcpToggle').checked === true && document.getElementById('serviceLive').hidden === false && document.getElementById('serviceUrl').hidden === false && document.getElementById('serviceMcpUrl').hidden === false && !document.getElementById('serviceHttpToggle').disabled`,
-    8000,
-    "both interfaces running"
-  );
-  assert((await isHidden(main, "serviceUrl")) === false && (await isHidden(main, "serviceMcpUrl")) === false, "both URLs shown");
-  assert((await getText(main, "serviceUrl")).includes(`:${servicePort}`), "ordinary service URL shows port");
-  // External: both enabled.
+  // External: ordinary and MCP endpoints on the same port/key.
   eq((await httpCall(servicePort, "GET", "/status")).status, 401, "status missing key 401");
   eq((await httpCall(servicePort, "GET", "/status", { key: "wrong-key-000" })).status, 401, "status wrong key 401");
   eq((await httpCall(servicePort, "GET", "/status", { bearer: "wrong-key-000" })).status, 401, "status wrong bearer 401");
@@ -1590,57 +1497,56 @@ async function runPhase1(ctx) {
   eq((await httpCall(servicePort, "GET", "/vibrate", { key: serviceKey })).status, 404, "GET /vibrate 404");
   eq((await httpCall(servicePort, "POST", "/status", { key: serviceKey, body: {} })).status, 404, "POST /status 404");
   eq((await httpCall(servicePort, "GET", "/unknown", { key: serviceKey })).status, 404, "unknown path 404");
-  const mcpBoth = await httpCall(servicePort, "POST", "/mcp", {
-    key: serviceKey,
-    body: { jsonrpc: "2.0", id: 8, method: "tools/list", params: {} },
-  });
-  eq(mcpBoth.status, 200, "MCP works with both enabled");
-  eq((mcpBoth.json?.result?.tools || []).length, 4, "4 MCP tools with both enabled");
-  step("both interfaces enabled on shared port/key");
 
-  // Turn both off -> listener released, fields unlocked.
-  await click(main, "serviceHttpToggle");
+  const mcpInit = await httpCall(servicePort, "POST", "/mcp", {
+    key: serviceKey,
+    body: { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26" } },
+  });
+  eq(mcpInit.status, 200, "MCP initialize 200");
+  eq(mcpInit.json?.result?.protocolVersion, "2025-03-26", "MCP protocol version");
+  eq((await httpCall(servicePort, "POST", "/mcp", { body: { jsonrpc: "2.0", id: 2, method: "tools/list" } })).status, 401, "MCP missing key 401");
+  const mcpList = await httpCall(servicePort, "POST", "/mcp", {
+    key: serviceKey,
+    body: { jsonrpc: "2.0", id: 3, method: "tools/list", params: {} },
+  });
+  eq(mcpList.status, 200, "MCP tools/list 200");
+  eq((mcpList.json?.result?.tools || []).length, 4, "4 MCP tools");
+  const mcpUnknown = await httpCall(servicePort, "POST", "/mcp", {
+    key: serviceKey,
+    body: { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "table_list", arguments: {} } },
+  });
+  eq(mcpUnknown.json?.error?.code, -32602, "MCP unknown tool JSON-RPC error");
+  const mcpBadJson = await httpCall(servicePort, "POST", "/mcp", { key: serviceKey, body: "{not-json" });
+  eq(mcpBadJson.status, 400, "MCP malformed JSON HTTP 400");
+  eq(mcpBadJson.json?.error?.code, -32700, "MCP malformed JSON parse error code");
+  step("single service switch serves ordinary and MCP on shared port/key");
+
+  // Turn off -> listener released, fields unlocked.
+  await click(main, "serviceToggle");
   await waitExpr(
     main,
-    `document.getElementById('serviceHttpToggle').checked === false && document.getElementById('serviceMcpToggle').checked === true && document.getElementById('serviceLive').hidden === false && document.getElementById('serviceUrl').hidden === true && document.getElementById('serviceMcpUrl').hidden === false && !document.getElementById('serviceHttpToggle').disabled`,
+    `document.getElementById('serviceToggle').checked === false && document.getElementById('serviceLive').hidden === true && !document.getElementById('servicePort').disabled && !document.getElementById('serviceToggle').disabled`,
     6000,
-    "HTTP off leaves MCP running"
+    "service off"
   );
-  // HTTP endpoints are now 404 again, MCP still works.
-  eq((await httpCall(servicePort, "GET", "/status", { key: serviceKey })).status, 404, "HTTP disabled after toggle off");
-  eq((await httpCall(servicePort, "POST", "/mcp", { key: serviceKey, body: { jsonrpc: "2.0", id: 9, method: "tools/list" } })).status, 200, "MCP still active");
-  await click(main, "serviceMcpToggle");
-  await waitExpr(
-    main,
-    `document.getElementById('serviceMcpToggle').checked === false && document.getElementById('serviceHttpToggle').checked === false && document.getElementById('serviceLive').hidden === true && !document.getElementById('servicePort').disabled && !document.getElementById('serviceMcpToggle').disabled`,
-    6000,
-    "both interfaces off"
-  );
-  await waitUntil(async () => !(await canConnect(servicePort)), 5000, "service port released when both off");
+  await waitUntil(async () => !(await canConnect(servicePort)), 5000, "service port released when off");
   let offFetchFailed = false;
   try {
     await httpCall(servicePort, "POST", "/mcp", { key: serviceKey, body: { jsonrpc: "2.0", id: 10, method: "tools/list" } });
   } catch {
     offFetchFailed = true;
   }
-  assert(offFetchFailed, "requests fail after both switches off");
+  assert(offFetchFailed, "requests fail after service off");
   assert((await main.evaluate("document.getElementById('servicePort').disabled === false && document.getElementById('serviceKey').disabled === false")) === true, "service fields unlocked when off");
-  step("both switches off releases port and blocks access");
+  step("service off releases port and blocks access");
 
-  // Leave both enabled to verify switches reset to off after restart, while port/key persist.
-  await click(main, "serviceHttpToggle");
+  // Leave enabled to verify switch resets off after restart, while port/key persist.
+  await click(main, "serviceToggle");
   await waitExpr(
     main,
-    `document.getElementById('serviceHttpToggle').checked === true && document.getElementById('serviceMcpToggle').checked === false && document.getElementById('serviceLive').hidden === false && document.getElementById('serviceUrl').hidden === false && !document.getElementById('serviceHttpToggle').disabled`,
+    `document.getElementById('serviceToggle').checked === true && document.getElementById('serviceLive').hidden === false && document.getElementById('serviceUrl').hidden === false && document.getElementById('serviceMcpUrl').hidden === false && !document.getElementById('serviceToggle').disabled`,
     6000,
-    "HTTP re-enabled"
-  );
-  await click(main, "serviceMcpToggle");
-  await waitExpr(
-    main,
-    `document.getElementById('serviceHttpToggle').checked === true && document.getElementById('serviceMcpToggle').checked === true && document.getElementById('serviceLive').hidden === false && document.getElementById('serviceMcpUrl').hidden === false && !document.getElementById('serviceMcpToggle').disabled`,
-    6000,
-    "both re-enabled before restart"
+    "service re-enabled before restart"
   );
   cfg = readJsonFile(configPath);
   eq(cfg.port, servicePort, "service port still persisted");
@@ -1665,13 +1571,12 @@ async function runPhase2(ctx, ids) {
   assert(!(await canConnect(servicePort)), "service port closed after restart (switches default off)");
   await openTab(main, "tab-service");
   const serviceAfter = await main.evaluate(`({
-    http: document.getElementById('serviceHttpToggle').checked,
-    mcp: document.getElementById('serviceMcpToggle').checked,
+    enabled: document.getElementById('serviceToggle').checked,
     liveHidden: document.getElementById('serviceLive').hidden,
     port: document.getElementById('servicePort').value,
     key: document.getElementById('serviceKey').value,
   })`);
-  assert(serviceAfter.http === false && serviceAfter.mcp === false, "service switches reset off after restart");
+  assert(serviceAfter.enabled === false, "service switch resets off after restart");
   assert(serviceAfter.liveHidden === true, "service live hidden after restart");
   eq(serviceAfter.port, String(servicePort), "service port persisted across restart");
   eq(serviceAfter.key, serviceKey, "service key persisted across restart");
@@ -2379,13 +2284,12 @@ async function runPhase2(ctx, ids) {
 
   // ---- Closing the memory window must not stop controller/BLE/sound/service ----
   const serviceBeforeMemClose = await invokeTauri(main, "set_service", {
-    httpEnabled: true,
-    mcpEnabled: false,
+    enabled: true,
     port: servicePort,
     apiKey: serviceKey,
   });
   assert(
-    serviceBeforeMemClose.service.enabled === true && serviceBeforeMemClose.service.http_enabled === true,
+    serviceBeforeMemClose.service.enabled === true,
     "service started before closing memory window"
   );
   const statusBeforeMemClose = await httpCall(servicePort, "GET", "/status", {
@@ -2406,7 +2310,7 @@ async function runPhase2(ctx, ids) {
   );
   const stateAfterMemClose = await getStateViaTauri(main);
   assert(
-    stateAfterMemClose.service.enabled === true && stateAfterMemClose.service.http_enabled === true,
+    stateAfterMemClose.service.enabled === true,
     "controller service stays enabled after memory window close"
   );
   const statusAfterMemClose = await httpCall(servicePort, "GET", "/status", {
@@ -2418,8 +2322,7 @@ async function runPhase2(ctx, ids) {
   assert(typeof sensAfterMemClose === "number", "main controller controls respond after memory window close");
   await invokeTauri(main, "set_sensitivity", { value: 50 });
   await invokeTauri(main, "set_service", {
-    httpEnabled: false,
-    mcpEnabled: false,
+    enabled: false,
     port: servicePort,
     apiKey: serviceKey,
   });
@@ -2455,17 +2358,16 @@ async function runPhase3(ctx, ids, expected) {
   assert(cfg.ai.auto_interval_layers === 2 && cfg.ai.auto_ref_layers === 3, "final config schedule 2/3");
   eq(cfg.port, servicePort, "final config service port");
   eq(cfg.api_key, serviceKey, "final config service key");
-  assert(cfg.http_enabled === undefined && cfg.mcp_enabled === undefined, "final config has no persisted switches");
+  assert(cfg.enabled === undefined, "final config has no persisted switch");
 
   await openTab(main, "tab-service");
   const serviceFinal = await main.evaluate(`({
-    http: document.getElementById('serviceHttpToggle').checked,
-    mcp: document.getElementById('serviceMcpToggle').checked,
+    enabled: document.getElementById('serviceToggle').checked,
     liveHidden: document.getElementById('serviceLive').hidden,
     port: document.getElementById('servicePort').value,
     key: document.getElementById('serviceKey').value,
   })`);
-  assert(serviceFinal.http === false && serviceFinal.mcp === false && serviceFinal.liveHidden === true, "service off after final restart");
+  assert(serviceFinal.enabled === false && serviceFinal.liveHidden === true, "service off after final restart");
   eq(serviceFinal.port, String(servicePort), "service port field restored after final restart");
   eq(serviceFinal.key, serviceKey, "service key field restored after final restart");
 

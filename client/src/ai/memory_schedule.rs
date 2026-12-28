@@ -1,7 +1,5 @@
 use super::*;
 
-use crate::util::summary_count;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ScheduleState {
     Idle,
@@ -667,30 +665,22 @@ impl AiService {
             if inner.deleted {
                 return Err("会话不存在".into());
             }
+            if inner.snapshot.state == ScheduleState::Running
+                || (matches!(mode, SyncMemoryMode::Manual)
+                    && inner.snapshot.state == ScheduleState::Pending)
+            {
+                return Err("该会话正在整理记忆，请稍候再试".into());
+            }
             let keep_failed_on_error = match mode {
                 SyncMemoryMode::Retry => {
-                    match inner.snapshot.state {
-                        ScheduleState::Failed | ScheduleState::Pending => {}
-                        ScheduleState::Running => {
-                            return Err("该会话正在整理记忆，请稍候再试".into());
-                        }
-                        ScheduleState::Idle => {
-                            return Err("当前没有待重试的记忆整理".into());
-                        }
+                    if inner.snapshot.state == ScheduleState::Idle {
+                        return Err("当前没有待重试的记忆整理".into());
                     }
                     inner.snapshot.retry_count += 1;
                     inner.snapshot.last_error = None;
                     true
                 }
-                SyncMemoryMode::Manual => {
-                    if matches!(
-                        inner.snapshot.state,
-                        ScheduleState::Pending | ScheduleState::Running
-                    ) {
-                        return Err("该会话正在整理记忆，请稍候再试".into());
-                    }
-                    inner.snapshot.state == ScheduleState::Failed
-                }
+                SyncMemoryMode::Manual => inner.snapshot.state == ScheduleState::Failed,
             };
             let cancel = Arc::new(AtomicBool::new(false));
             inner.snapshot.state = ScheduleState::Running;
@@ -973,17 +963,53 @@ pub(super) fn init_schedule_row_for_session(conn: &Connection, session_id: i64) 
     Ok(())
 }
 
-fn snapshot_from_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<ScheduleSnapshot> {
-    let summary_text: Option<String> = row.get(offset + 4)?;
+struct SnapshotColumns {
+    state: usize,
+    processed_layers: usize,
+    last_error: usize,
+    last_request_id: usize,
+    last_summary: usize,
+    last_updated_at: usize,
+    retry_count: usize,
+    skipped_count: usize,
+}
+
+const SNAPSHOT_COLUMNS: SnapshotColumns = SnapshotColumns {
+    state: 0,
+    processed_layers: 1,
+    last_error: 2,
+    last_request_id: 3,
+    last_summary: 4,
+    last_updated_at: 5,
+    retry_count: 6,
+    skipped_count: 7,
+};
+
+const SNAPSHOT_COLUMNS_WITH_SESSION: SnapshotColumns = SnapshotColumns {
+    state: 1,
+    processed_layers: 2,
+    last_error: 3,
+    last_request_id: 4,
+    last_summary: 5,
+    last_updated_at: 6,
+    retry_count: 7,
+    skipped_count: 8,
+};
+
+fn snapshot_from_row(
+    row: &rusqlite::Row<'_>,
+    cols: SnapshotColumns,
+) -> rusqlite::Result<ScheduleSnapshot> {
+    let summary_text: Option<String> = row.get(cols.last_summary)?;
     Ok(ScheduleSnapshot {
-        state: ScheduleState::parse(&row.get::<_, String>(offset)?),
-        processed_layers: row.get::<_, i64>(offset + 1)?.max(0) as usize,
-        last_error: row.get(offset + 2)?,
-        last_request_id: row.get(offset + 3)?,
+        state: ScheduleState::parse(&row.get::<_, String>(cols.state)?),
+        processed_layers: row.get::<_, i64>(cols.processed_layers)?.max(0) as usize,
+        last_error: row.get(cols.last_error)?,
+        last_request_id: row.get(cols.last_request_id)?,
         last_summary: summary_text.and_then(|text| serde_json::from_str(&text).ok()),
-        last_updated_at: row.get(offset + 5)?,
-        retry_count: row.get::<_, i64>(offset + 6)?.max(0) as u64,
-        skipped_count: row.get::<_, i64>(offset + 7)?.max(0) as u64,
+        last_updated_at: row.get(cols.last_updated_at)?,
+        retry_count: row.get::<_, i64>(cols.retry_count)?.max(0) as u64,
+        skipped_count: row.get::<_, i64>(cols.skipped_count)?.max(0) as u64,
     })
 }
 
@@ -993,7 +1019,7 @@ pub(super) fn load_schedule_snapshot(conn: &Connection, session_id: i64) -> Resu
                 last_updated_at, retry_count, skipped_count
          FROM memory_schedule_state WHERE session_id = ?1",
         [session_id],
-        |row| snapshot_from_row(row, 0),
+        |row| snapshot_from_row(row, SNAPSHOT_COLUMNS),
     )
     .optional()
     .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?
@@ -1062,7 +1088,7 @@ pub(super) fn load_schedule_runtimes(
     let rows = stmt
         .query_map([], |row| {
             let session_id: i64 = row.get(0)?;
-            Ok((session_id, snapshot_from_row(row, 1)?))
+            Ok((session_id, snapshot_from_row(row, SNAPSHOT_COLUMNS_WITH_SESSION)?))
         })
         .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?;
     let mut map = HashMap::new();

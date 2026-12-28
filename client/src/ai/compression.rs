@@ -1,7 +1,6 @@
 use super::*;
 
 use super::memory_schedule::ScheduleState;
-use crate::util::summary_count;
 
 #[derive(Default)]
 pub(super) struct CompressionChunkResult {

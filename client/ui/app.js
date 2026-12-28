@@ -22,8 +22,7 @@
   const waveError = $("waveError");
   const tabControl = $("tab-control");
   const tabService = $("tab-service");
-  const serviceHttpToggle = $("serviceHttpToggle");
-  const serviceMcpToggle = $("serviceMcpToggle");
+  const serviceToggle = $("serviceToggle");
   const servicePort = $("servicePort");
   const serviceKey = $("serviceKey");
   const genKeyBtn = $("genKeyBtn");
@@ -32,6 +31,9 @@
   const serviceMcpUrl = $("serviceMcpUrl");
   const serviceAlert = $("serviceAlert");
   const serviceError = $("serviceError");
+  const servicePromptText = $("servicePromptText");
+  const servicePromptCopyBtn = $("servicePromptCopyBtn");
+  const servicePromptCopied = $("servicePromptCopied");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((tab) =>
     document.getElementById(tab.getAttribute("aria-controls"))
@@ -201,8 +203,6 @@
   };
   const EMPTY_SERVICE = {
     enabled: false,
-    http_enabled: false,
-    mcp_enabled: false,
     port: 8765,
     key: "",
     error: null,
@@ -569,28 +569,15 @@
     serviceLocalError = "";
     applyState(state);
   });
-  function serviceCheckboxesFromState() {
-    const service = state.service || EMPTY_SERVICE;
-    const httpEnabled =
-      service.http_enabled !== undefined
-        ? Boolean(service.http_enabled)
-        : Boolean(service.enabled);
-    return { http: httpEnabled, mcp: Boolean(service.mcp_enabled) };
-  }
-
   async function applyServiceSwitches() {
     if (!api || serviceBusy) return;
-    const wantHttp = serviceHttpToggle.checked;
-    const wantMcp = serviceMcpToggle.checked;
-    const want = wantHttp || wantMcp;
+    const want = serviceToggle.checked;
     const portRaw = servicePort.value.trim();
     const port = /^\d+$/.test(portRaw) ? Number(portRaw) : NaN;
     const key = serviceKey.value;
     serviceLocalError = "";
     const restore = () => {
-      const current = serviceCheckboxesFromState();
-      serviceHttpToggle.checked = current.http;
-      serviceMcpToggle.checked = current.mcp;
+      serviceToggle.checked = Boolean((state.service || EMPTY_SERVICE).enabled);
     };
     if (want) {
       if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -613,11 +600,10 @@
       }
     }
     serviceBusy = true;
-    serviceHttpToggle.disabled = true;
-    serviceMcpToggle.disabled = true;
+    serviceToggle.disabled = true;
     try {
       const portArg = Number.isInteger(port) ? port : null;
-      const next = await api.set_service(wantHttp, wantMcp, portArg, key);
+      const next = await api.set_service(want, portArg, key);
       if (next) applyState(next);
     } catch (err) {
       serviceLocalError = errText(err);
@@ -626,8 +612,47 @@
       applyState(state);
     }
   }
-  serviceHttpToggle.addEventListener("change", applyServiceSwitches);
-  serviceMcpToggle.addEventListener("change", applyServiceSwitches);
+  serviceToggle.addEventListener("change", applyServiceSwitches);
+
+  function buildServicePrompt() {
+    const service = state.service || EMPTY_SERVICE;
+    const port = Number(servicePort.value) || service.port || 8765;
+    const key = serviceKey.value || service.key || "<鉴权密钥>";
+    const url =
+      service.urls && service.urls.length
+        ? service.urls[0]
+        : `http://127.0.0.1:${port}`;
+    const base = url.replace(/\/$/, "");
+    return [
+      "你正在配置 PulseMuse 的本地接口服务。",
+      "",
+      `基础地址：${base}`,
+      `鉴权：所有请求携带请求头 X-API-Key: ${key}（兼容 Authorization: Bearer ${key}）`,
+      "",
+      "普通接口（与 MCP 共用同一端口）：",
+      "- GET /status",
+      '- POST /vibrate  {"level":0-50,"seconds":可选>=10}',
+      '- POST /mode  {"mode":0-10}',
+      '- POST /wave  {"steps":[{"strength":0-100,"seconds":>0}],"loop":false}',
+      "- POST /stop",
+      '- POST /heat  {"on":true}',
+      "",
+      "MCP 接口（同一端口）：",
+      "- POST /mcp（Streamable HTTP，JSON-RPC 2.0）",
+      "- 工具：vibrate(level, seconds?)、wave(steps, loop?)、stop()、get_status()",
+      "",
+      "请根据以上信息配置你的 HTTP/MCP 客户端。控制震动时单次持续至少 10 秒，避免用户还没读完回复就结束。",
+    ].join("\n");
+  }
+
+  servicePromptCopyBtn.addEventListener("click", async () => {
+    const ok = await copyText(servicePromptText.value, servicePromptCopyBtn);
+    servicePromptCopied.textContent = ok ? "已复制" : "复制失败";
+    servicePromptCopied.hidden = false;
+    window.setTimeout(() => {
+      servicePromptCopied.hidden = true;
+    }, 1800);
+  });
 
   function normalizeAiState(raw) {
     const mm = (raw && raw.main_model) || {};
@@ -3290,18 +3315,11 @@
       serviceKey.value = service.key;
       serviceFormInit = true;
     }
-    const httpEnabled =
-      service.http_enabled !== undefined
-        ? Boolean(service.http_enabled)
-        : Boolean(service.enabled);
-    const mcpEnabled = Boolean(service.mcp_enabled);
-    const serviceEnabled = Boolean(service.enabled) || httpEnabled || mcpEnabled;
+    const serviceEnabled = Boolean(service.enabled);
     tabService.classList.toggle("is-running", serviceEnabled);
     if (!serviceBusy) {
-      serviceHttpToggle.checked = httpEnabled;
-      serviceMcpToggle.checked = mcpEnabled;
-      serviceHttpToggle.disabled = false;
-      serviceMcpToggle.disabled = false;
+      serviceToggle.checked = serviceEnabled;
+      serviceToggle.disabled = false;
     }
     servicePort.disabled = serviceEnabled;
     serviceKey.disabled = serviceEnabled;
@@ -3314,10 +3332,11 @@
           : `http://127.0.0.1:${service.port}`;
       const base = url.replace(/\/$/, "");
       serviceUrl.textContent = base;
-      serviceUrl.hidden = !httpEnabled;
+      serviceUrl.hidden = false;
       serviceMcpUrl.textContent = `${base}/mcp`;
-      serviceMcpUrl.hidden = !mcpEnabled;
+      serviceMcpUrl.hidden = false;
     }
+    servicePromptText.value = buildServicePrompt();
     const serviceMessage = serviceLocalError || service.error || "";
     serviceAlert.hidden = !serviceMessage;
     serviceError.textContent = serviceMessage;
@@ -3384,8 +3403,8 @@
       set_sensitivity: (value) => invoke("set_sensitivity", { value }),
       start_wave: (steps, loop) => invoke("start_wave", { steps, loopFlag: loop }),
       stop_wave: () => invoke("stop_wave"),
-      set_service: (httpEnabled, mcpEnabled, port, apiKey) =>
-        invoke("set_service", { httpEnabled, mcpEnabled, port, apiKey }),
+      set_service: (enabled, port, apiKey) =>
+        invoke("set_service", { enabled, port, apiKey }),
       ai_get_state: () => invoke("ai_get_state"),
       ai_set_main_model: (baseUrl, model, apiKey) =>
         invoke("ai_set_main_model", { baseUrl, model, apiKey }),
