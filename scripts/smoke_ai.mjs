@@ -2645,6 +2645,12 @@ async function main() {
   fs.mkdirSync(dataDir, { recursive: true });
   const configPath = path.join(dataDir, "config.json");
   const dbPath = path.join(dataDir, "ai.db");
+  fs.writeFileSync(
+    configPath,
+    JSON.stringify({
+      device: { address: "00:00:00:00:00:00", name: "TF-ROCK", kind: "tfrock" },
+    })
+  );
   const servicePort = await freePort();
   const serviceKey = "smoke-service-key-123456";
   const customSkill = "CUSTOM-SKILL-MARKER：仅在 SMOKE 测试剧情需要时使用控制工具。";

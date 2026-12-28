@@ -33,7 +33,7 @@ struct ScannedPeripheral {
     rssi: Option<i16>,
 }
 
-async fn first_adapter() -> Result<Adapter, String> {
+async fn open_adapter() -> Result<(Manager, Adapter), String> {
     let manager = Manager::new()
         .await
         .map_err(|e| format!("蓝牙初始化失败：{e}"))?;
@@ -41,20 +41,21 @@ async fn first_adapter() -> Result<Adapter, String> {
         .adapters()
         .await
         .map_err(|e| format!("获取蓝牙适配器失败：{e}"))?;
-    adapters
+    let adapter = adapters
         .into_iter()
         .next()
-        .ok_or_else(|| "未找到蓝牙适配器；请确认 Windows 蓝牙已打开".to_string())
+        .ok_or_else(|| "未找到蓝牙适配器；请确认 Windows 蓝牙已打开".to_string())?;
+    Ok((manager, adapter))
 }
 
 async fn scan_peripherals<F>(
     timeout_secs: u64,
     mut stop_when: F,
-) -> Result<Vec<ScannedPeripheral>, String>
+) -> Result<(Manager, Adapter, Vec<ScannedPeripheral>), String>
 where
     F: FnMut(&HashMap<String, ScannedPeripheral>) -> bool,
 {
-    let adapter = first_adapter().await?;
+    let (manager, adapter) = open_adapter().await?;
     adapter
         .start_scan(ScanFilter::default())
         .await
@@ -91,12 +92,12 @@ where
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let _ = adapter.stop_scan().await;
-    Ok(found.into_values().collect())
+    Ok((manager, adapter, found.into_values().collect()))
 }
 
 /// 扫描附近有名称的 BLE 设备，按信号强度从强到弱返回。
 pub async fn scan_devices(timeout_secs: u64) -> Result<Vec<DiscoveredDevice>, String> {
-    let scanned = scan_peripherals(timeout_secs, |_| false).await?;
+    let (_manager, _adapter, scanned) = scan_peripherals(timeout_secs, |_| false).await?;
     let mut devices: Vec<DiscoveredDevice> = scanned
         .into_iter()
         .filter_map(|item| {
@@ -130,7 +131,7 @@ impl Toy {
                 .map(|candidate| candidate.eq_ignore_ascii_case(name))
                 .unwrap_or(false),
         };
-        let scanned = scan_peripherals(timeout_secs, |found| {
+        let (_manager, _adapter, scanned) = scan_peripherals(timeout_secs, |found| {
             found.values().any(&matches)
         })
         .await?;
