@@ -18,11 +18,12 @@ mod wave;
 
 use std::sync::Arc;
 
-use serde_json::Value;
-use tauri::{Manager, State};
+use serde_json::{json, Value};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use ai::{AiService, TauriEventSink};
 use controller::Controller;
+use memory::MemoryWriteMode;
 use model_client::HttpModelClient;
 use settings::{default_ai_db_path, default_config_path};
 
@@ -262,6 +263,116 @@ fn ai_stop(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
     ai.stop_generation(session_id)
 }
 
+
+fn require_session(ai: &AiService, session_id: i64) -> Result<(), String> {
+    let state = ai.get_state()?;
+    let exists = state["sessions"]
+        .as_array()
+        .map(|sessions| {
+            sessions
+                .iter()
+                .any(|session| session["id"].as_i64() == Some(session_id))
+        })
+        .unwrap_or(false);
+    if exists {
+        Ok(())
+    } else {
+        Err("会话不存在".into())
+    }
+}
+
+#[tauri::command]
+async fn memory_open_window(
+    app: tauri::AppHandle,
+    ai: State<'_, AiService>,
+    session_id: i64,
+) -> Result<Value, String> {
+    require_session(&ai, session_id)?;
+    if let Some(window) = app.get_webview_window("memory") {
+        window
+            .emit("memory_session_changed", json!({ "session_id": session_id }))
+            .map_err(|e| format!("通知记忆表窗口失败：{e}"))?;
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(json!({ "ok": true, "session_id": session_id, "reused": true }));
+    }
+    let url = format!("memory.html?session_id={session_id}");
+    let script = format!("window.__TFROCK_MEMORY_SESSION_ID__ = {session_id};");
+    WebviewWindowBuilder::new(&app, "memory", WebviewUrl::App(url.into()))
+        .title("记忆表")
+        .inner_size(960.0, 640.0)
+        .min_inner_size(720.0, 480.0)
+        .resizable(true)
+        .center()
+        .initialization_script(&script)
+        .build()
+        .map_err(|e| format!("打开记忆表窗口失败：{e}"))?;
+    Ok(json!({ "ok": true, "session_id": session_id, "reused": false }))
+}
+
+#[tauri::command]
+fn memory_list_tables(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
+    ai.memory_list_tables(session_id)
+}
+
+#[tauri::command]
+fn memory_describe_table(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+) -> Result<Value, String> {
+    ai.memory_describe_table(session_id, &table_id)
+}
+
+#[tauri::command]
+fn memory_table_rows(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+) -> Result<Value, String> {
+    ai.memory_table_rows(session_id, &table_id)
+}
+
+#[tauri::command]
+fn memory_upsert_rows(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+    rows: Vec<Value>,
+) -> Result<Value, String> {
+    ai.memory_upsert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)
+}
+
+#[tauri::command]
+fn memory_delete_rows(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+    row_ids: Vec<i64>,
+) -> Result<Value, String> {
+    ai.memory_delete_rows(session_id, &table_id, &row_ids, MemoryWriteMode::User)
+}
+
+#[tauri::command]
+fn memory_set_injection_mode(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+    mode: String,
+) -> Result<Value, String> {
+    ai.memory_set_injection_mode(session_id, &table_id, &mode)
+}
+
+#[tauri::command]
+fn memory_injection_mode(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+) -> Result<Value, String> {
+    ai.memory_injection_mode(session_id, &table_id)
+}
+
 #[tauri::command]
 async fn ai_update_memory(
     ai: State<'_, AiService>,
@@ -341,6 +452,14 @@ fn main() {
             ai_send,
             ai_stop,
             ai_regenerate,
+            memory_open_window,
+            memory_list_tables,
+            memory_describe_table,
+            memory_table_rows,
+            memory_upsert_rows,
+            memory_delete_rows,
+            memory_set_injection_mode,
+            memory_injection_mode,
             ai_update_memory
         ])
         .on_window_event(|window, event| {

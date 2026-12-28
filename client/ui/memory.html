@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>记忆表</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="memory.css">
+</head>
+<body>
+  <div class="memory-app">
+    <header class="memory-header">
+      <div class="memory-title-wrap">
+        <h1 class="memory-title">记忆表</h1>
+        <span class="memory-session" id="memorySession">会话 #—</span>
+      </div>
+      <div class="memory-header-actions">
+        <span class="memory-status" id="memoryStatus" role="status" aria-live="polite" hidden></span>
+        <button type="button" class="btn btn-ghost" id="memoryRefreshBtn">刷新</button>
+      </div>
+    </header>
+
+    <div class="alert alert-inline memory-alert" id="memoryAlert" role="alert" hidden>
+      <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="9"/>
+        <path d="M12 8v5M12 16.5v.01"/>
+      </svg>
+      <span class="alert-text" id="memoryError"></span>
+    </div>
+
+    <div class="memory-layout">
+      <aside class="memory-sidebar" aria-label="记忆表列表">
+        <div class="memory-sidebar-head">核心记忆表</div>
+        <ul class="memory-table-list" id="memoryTableList"></ul>
+      </aside>
+
+      <main class="memory-main">
+        <div class="memory-main-empty" id="memoryEmpty">请选择左侧的记忆表。</div>
+        <section class="memory-detail" id="memoryDetail" hidden>
+          <div class="memory-detail-head">
+            <div class="memory-table-heading">
+              <h2 id="memoryTableName">—</h2>
+              <span class="memory-table-id" id="memoryTableId"></span>
+              <span class="memory-row-count" id="memoryRowCount">0 行</span>
+            </div>
+            <div class="memory-controls">
+              <label class="memory-mode-label" for="memoryInjectionMode">注入方式</label>
+              <select id="memoryInjectionMode" class="select memory-select">
+                <option value="full">整表</option>
+                <option value="index_keyword">索引+关键词</option>
+                <option value="tool_only">仅工具读取</option>
+              </select>
+              <button type="button" class="btn btn-ghost" id="memoryRulesBtn">规则说明</button>
+              <button type="button" class="btn btn-primary" id="memoryAddRowBtn">新增行</button>
+            </div>
+          </div>
+          <div class="memory-table-wrap" id="memoryGridWrap">
+            <table class="memory-grid" id="memoryGrid">
+              <thead id="memoryGridHead"></thead>
+              <tbody id="memoryGridBody"></tbody>
+            </table>
+            <p class="memory-empty-rows" id="memoryRowsEmpty" hidden>这张表还没有数据行。</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="rulesModal" hidden>
+    <div class="modal modal-memory-rules" role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+      <div class="modal-head">
+        <h2 id="rulesTitle">规则说明</h2>
+        <button type="button" class="icon-btn" id="rulesClose" aria-label="关闭规则说明">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body memory-rules-body">
+        <div class="memory-rules-summary" id="rulesSummary"></div>
+        <h3 class="memory-rules-heading">列说明与约束</h3>
+        <div class="memory-columns-wrap">
+          <table class="memory-columns" id="rulesColumns">
+            <thead>
+              <tr>
+                <th>列名</th>
+                <th>类型</th>
+                <th>必填</th>
+                <th>最大长度</th>
+                <th>默认值</th>
+                <th>格式 / 枚举</th>
+                <th>范围</th>
+              </tr>
+            </thead>
+            <tbody id="rulesColumnsBody"></tbody>
+          </table>
+        </div>
+        <h3 class="memory-rules-heading">完整规则</h3>
+        <pre class="memory-rules-text" id="rulesText"></pre>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-head">
+        <h2 id="confirmTitle">确认删除</h2>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-text" id="confirmText"></p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="confirmCancel">取消</button>
+          <button type="button" class="btn btn-danger" id="confirmOk">删除</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="memory.js"></script>
+</body>
+</html>

@@ -1,0 +1,744 @@
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+
+  const memorySession = $("memorySession");
+  const memoryStatus = $("memoryStatus");
+  const memoryAlert = $("memoryAlert");
+  const memoryError = $("memoryError");
+  const memoryRefreshBtn = $("memoryRefreshBtn");
+  const memoryTableList = $("memoryTableList");
+  const memoryEmpty = $("memoryEmpty");
+  const memoryDetail = $("memoryDetail");
+  const memoryTableName = $("memoryTableName");
+  const memoryTableId = $("memoryTableId");
+  const memoryRowCount = $("memoryRowCount");
+  const memoryInjectionMode = $("memoryInjectionMode");
+  const memoryRulesBtn = $("memoryRulesBtn");
+  const memoryAddRowBtn = $("memoryAddRowBtn");
+  const memoryGridWrap = $("memoryGridWrap");
+  const memoryGridHead = $("memoryGridHead");
+  const memoryGridBody = $("memoryGridBody");
+  const memoryRowsEmpty = $("memoryRowsEmpty");
+  const rulesModal = $("rulesModal");
+  const rulesTitle = $("rulesTitle");
+  const rulesClose = $("rulesClose");
+  const rulesSummary = $("rulesSummary");
+  const rulesColumnsBody = $("rulesColumnsBody");
+  const rulesText = $("rulesText");
+  const confirmModal = $("confirmModal");
+  const confirmTitle = $("confirmTitle");
+  const confirmText = $("confirmText");
+  const confirmCancel = $("confirmCancel");
+  const confirmOk = $("confirmOk");
+
+  let api = null;
+  let started = false;
+  let sessionId = null;
+  let sessionName = "";
+  let tables = [];
+  let selectedTableId = null;
+  let tableDef = null;
+  let rows = [];
+  let draft = null;
+  let confirmAction = null;
+  let selectSeq = 0;
+  let mutationChain = Promise.resolve();
+  let statusTimer = null;
+
+  function parseSessionId() {
+    try {
+      const raw = new URLSearchParams(window.location.search).get("session_id");
+      if (raw && /^\d+$/.test(raw.trim())) {
+        const value = Number(raw.trim());
+        if (Number.isSafeInteger(value) && value > 0) return value;
+      }
+    } catch (err) {
+      // ignore malformed URL
+    }
+    const injected = Number(window.__TFROCK_MEMORY_SESSION_ID__);
+    if (Number.isSafeInteger(injected) && injected > 0) return injected;
+    return null;
+  }
+
+  function tauriApi() {
+    if (!window.__TAURI__ || !window.__TAURI__.core) return null;
+    const invoke = window.__TAURI__.core.invoke;
+    return {
+      ai_get_state: () => invoke("ai_get_state"),
+      memory_list_tables: (sessionIdArg) =>
+        invoke("memory_list_tables", { sessionId: sessionIdArg }),
+      memory_describe_table: (sessionIdArg, tableId) =>
+        invoke("memory_describe_table", { sessionId: sessionIdArg, tableId }),
+      memory_table_rows: (sessionIdArg, tableId) =>
+        invoke("memory_table_rows", { sessionId: sessionIdArg, tableId }),
+      memory_upsert_rows: (sessionIdArg, tableId, rowsArg) =>
+        invoke("memory_upsert_rows", { sessionId: sessionIdArg, tableId, rows: rowsArg }),
+      memory_delete_rows: (sessionIdArg, tableId, rowIds) =>
+        invoke("memory_delete_rows", { sessionId: sessionIdArg, tableId, rowIds }),
+      memory_set_injection_mode: (sessionIdArg, tableId, mode) =>
+        invoke("memory_set_injection_mode", { sessionId: sessionIdArg, tableId, mode }),
+      memory_injection_mode: (sessionIdArg, tableId) =>
+        invoke("memory_injection_mode", { sessionId: sessionIdArg, tableId }),
+    };
+  }
+
+  function errText(err) {
+    if (err == null) return "未知错误";
+    if (typeof err === "string") return err;
+    if (typeof err === "object") {
+      if ("message" in err) return String(err.message);
+      try {
+        return JSON.stringify(err);
+      } catch (e) {
+        return String(err);
+      }
+    }
+    return String(err);
+  }
+
+  function showStatus(text, kind) {
+    if (statusTimer) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+    }
+    if (!text) {
+      memoryStatus.hidden = true;
+      memoryStatus.textContent = "";
+      memoryStatus.title = "";
+      memoryStatus.className = "memory-status";
+      return;
+    }
+    memoryStatus.hidden = false;
+    memoryStatus.textContent = text;
+    memoryStatus.title = text;
+    memoryStatus.className = `memory-status is-${kind === "err" ? "err" : "ok"}`;
+    if (kind !== "err") {
+      statusTimer = setTimeout(() => {
+        showStatus("");
+      }, 4000);
+    }
+  }
+
+  function reportError(message) {
+    const text = String(message || "未知错误");
+    memoryAlert.hidden = false;
+    memoryError.textContent = text;
+    showStatus(text, "err");
+  }
+
+  function hideError() {
+    memoryAlert.hidden = true;
+    memoryError.textContent = "";
+  }
+
+  function succeed(message) {
+    hideError();
+    showStatus(message, "ok");
+  }
+
+  function queueMutation(task) {
+    const run = mutationChain.then(task, task);
+    mutationChain = run.catch(() => {});
+    return run;
+  }
+
+  function cellText(value) {
+    if (value == null) return "";
+    if (typeof value === "object") return JSON.stringify(value);
+    return String(value);
+  }
+
+  function typedValue(raw, col) {
+    if (col.type === "int") {
+      const trimmed = raw.trim();
+      if (/^-?\d+$/.test(trimmed)) {
+        const value = Number(trimmed);
+        if (Number.isSafeInteger(value)) return value;
+      }
+      return trimmed;
+    }
+    return raw;
+  }
+
+  function typeLabel(type) {
+    if (type === "int") return "整数";
+    if (type === "text") return "长文本";
+    return "短文本";
+  }
+
+  function columnHint(col) {
+    let hint = `${col.name}：${typeLabel(col.type)}`;
+    if (col.max_len != null) hint += `，最多 ${col.max_len} 字`;
+    if (col.required) hint += "，必填";
+    if (col.format) hint += `，格式：${col.format}`;
+    if (Array.isArray(col.enum) && col.enum.length) hint += `，可选：${col.enum.join("、")}`;
+    if (col.min != null || col.max != null) {
+      hint += `，范围：${col.min != null ? col.min : "—"} ~ ${col.max != null ? col.max : "—"}`;
+    }
+    return hint;
+  }
+
+  function formatLabel(col) {
+    const parts = [];
+    if (col.format) parts.push(col.format);
+    if (Array.isArray(col.enum) && col.enum.length) parts.push(`可选：${col.enum.join("、")}`);
+    return parts.length ? parts.join("；") : "—";
+  }
+
+  function rangeLabel(col) {
+    if (col.min == null && col.max == null) return "—";
+    return `${col.min != null ? col.min : "—"} ~ ${col.max != null ? col.max : "—"}`;
+  }
+
+  function renderTableList() {
+    memoryTableList.replaceChildren();
+    tables.forEach((table) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "memory-table-item" + (table.id === selectedTableId ? " is-selected" : "");
+      btn.dataset.tableId = table.id;
+      if (table.id === selectedTableId) btn.setAttribute("aria-current", "true");
+
+      const top = document.createElement("span");
+      top.className = "memory-table-item-top";
+      const name = document.createElement("span");
+      name.className = "memory-table-item-name";
+      name.textContent = table.name;
+      const count = document.createElement("span");
+      count.className = "memory-table-item-count";
+      count.dataset.rowCount = String(table.row_count == null ? 0 : table.row_count);
+      count.textContent = `${table.row_count == null ? 0 : table.row_count} 行`;
+      top.append(name, count);
+
+      const meta = document.createElement("span");
+      meta.className = "memory-table-item-meta";
+      const idText = document.createElement("span");
+      idText.className = "memory-table-item-id";
+      idText.textContent = table.id;
+      const mode = document.createElement("span");
+      mode.className = "memory-table-item-mode";
+      mode.dataset.mode = table.injection_mode || "";
+      mode.textContent = table.injection_mode_label || table.injection_mode || "";
+      meta.append(idText, mode);
+
+      btn.append(top, meta);
+      btn.addEventListener("click", () => {
+        if (selectedTableId === table.id && tableDef && !draft) return;
+        selectedTableId = table.id;
+        draft = null;
+        renderTableList();
+        void loadSelectedTable();
+      });
+      li.appendChild(btn);
+      memoryTableList.appendChild(li);
+    });
+  }
+
+  function createCellInput(col, value, { isDraft = false } = {}) {
+    const isText = col.type === "text";
+    const el = document.createElement(isText ? "textarea" : "input");
+    el.className = "memory-cell-input";
+    if (isText) {
+      el.rows = 2;
+    } else {
+      el.type = "text";
+      if (col.type === "int") el.inputMode = "numeric";
+    }
+    el.value = cellText(value);
+    el.setAttribute("aria-label", col.name);
+    el.title = columnHint(col);
+    if (isDraft) el.dataset.draft = "true";
+    return el;
+  }
+
+  function createDataRow(row, def) {
+    const tr = document.createElement("tr");
+    tr.dataset.rowId = String(row.row_id);
+
+    const idTd = document.createElement("td");
+    idTd.className = "memory-row-id";
+    idTd.textContent = String(row.row_id);
+    idTd.title = "系统行号（只读）";
+    tr.appendChild(idTd);
+
+    def.columns.forEach((col) => {
+      const td = document.createElement("td");
+      const el = createCellInput(col, row[col.name]);
+      const original = cellText(row[col.name]);
+      el.dataset.original = original;
+      el.addEventListener("blur", () => {
+        void commitCell(el, row.row_id, col, original);
+      });
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
+        event.preventDefault();
+        el.blur();
+      });
+      td.appendChild(el);
+      tr.appendChild(td);
+    });
+
+    const actionTd = document.createElement("td");
+    actionTd.className = "memory-row-actions";
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "link-btn danger";
+    delBtn.textContent = "删除";
+    delBtn.setAttribute("aria-label", `删除第 ${row.row_id} 行`);
+    delBtn.addEventListener("click", () => confirmDeleteRow(row.row_id));
+    actionTd.appendChild(delBtn);
+    tr.appendChild(actionTd);
+    return tr;
+  }
+
+  function renderGrid() {
+    const def = tableDef;
+    if (!def) return;
+    memoryGridHead.replaceChildren();
+    const headRow = document.createElement("tr");
+    const idTh = document.createElement("th");
+    idTh.className = "col-row-id";
+    idTh.textContent = "row_id";
+    idTh.title = "系统行号（只读，自动分配，不复用）";
+    headRow.appendChild(idTh);
+    def.columns.forEach((col) => {
+      const th = document.createElement("th");
+      th.textContent = col.name;
+      th.title = columnHint(col);
+      headRow.appendChild(th);
+    });
+    const actionTh = document.createElement("th");
+    actionTh.className = "col-actions";
+    actionTh.textContent = "操作";
+    headRow.appendChild(actionTh);
+    memoryGridHead.appendChild(headRow);
+
+    memoryGridBody.replaceChildren();
+    rows.forEach((row) => {
+      memoryGridBody.appendChild(createDataRow(row, def));
+    });
+    memoryRowsEmpty.hidden = rows.length > 0;
+  }
+
+  function renderDetail() {
+    if (!tableDef) {
+      memoryDetail.hidden = true;
+      memoryEmpty.hidden = false;
+      return;
+    }
+    memoryEmpty.hidden = true;
+    memoryDetail.hidden = false;
+    memoryTableName.textContent = tableDef.name;
+    memoryTableId.textContent = tableDef.id;
+    memoryRowCount.textContent = `${rows.length} 行`;
+    memoryInjectionMode.value = tableDef.injection_mode || "full";
+    const singleRowFull = Boolean(tableDef.single_row) && rows.length > 0;
+    memoryAddRowBtn.disabled = singleRowFull || Boolean(draft);
+    memoryAddRowBtn.title = singleRowFull ? "该表为单行表，请直接编辑现有行" : "";
+    renderGrid();
+  }
+
+  async function loadSelectedTable() {
+    const tableId = selectedTableId;
+    if (!tableId) {
+      tableDef = null;
+      rows = [];
+      renderDetail();
+      return;
+    }
+    const seq = ++selectSeq;
+    try {
+      const [desc, rowData] = await Promise.all([
+        api.memory_describe_table(sessionId, tableId),
+        api.memory_table_rows(sessionId, tableId),
+      ]);
+      if (seq !== selectSeq) return;
+      tableDef = desc;
+      rows = Array.isArray(rowData.rows) ? rowData.rows : [];
+      draft = null;
+      const summary = tables.find((table) => table.id === tableId);
+      if (summary) {
+        summary.row_count = desc.row_count;
+        summary.injection_mode = desc.injection_mode;
+        summary.injection_mode_label = desc.injection_mode_label;
+      }
+      renderDetail();
+      renderTableList();
+    } catch (err) {
+      if (seq !== selectSeq) return;
+      reportError(errText(err));
+    }
+  }
+
+  async function reloadData() {
+    const list = await api.memory_list_tables(sessionId);
+    tables = Array.isArray(list.tables) ? list.tables : [];
+    if (!selectedTableId || !tables.some((table) => table.id === selectedTableId)) {
+      selectedTableId = tables.length ? tables[0].id : null;
+      tableDef = null;
+      rows = [];
+    }
+    renderTableList();
+    if (!selectedTableId) {
+      tableDef = null;
+      rows = [];
+      renderDetail();
+      return;
+    }
+    await loadSelectedTable();
+  }
+
+  async function loadSession() {
+    hideError();
+    try {
+      const state = await api.ai_get_state();
+      const sessions = (state && state.sessions) || [];
+      const session = sessions.find((item) => Number(item.id) === Number(sessionId));
+      if (!session) throw new Error("会话不存在或已被删除");
+      sessionName = session.name || "";
+      memorySession.textContent = `会话：${sessionName}`;
+      memorySession.title = `#${sessionId} · ${sessionName}`;
+    } catch (err) {
+      memorySession.textContent = `会话 #${sessionId == null ? "—" : sessionId}`;
+      reportError(errText(err));
+      return;
+    }
+    try {
+      await reloadData();
+    } catch (err) {
+      reportError(errText(err));
+    }
+  }
+
+  async function setupSessionListener() {
+    if (!window.__TAURI__ || !window.__TAURI__.event || !window.__TAURI__.event.listen) return;
+    try {
+      await window.__TAURI__.event.listen("memory_session_changed", (event) => {
+        const payload = event && event.payload;
+        const next = payload ? Number(payload.session_id) : NaN;
+        if (!Number.isInteger(next) || next <= 0 || next === sessionId) return;
+        sessionId = next;
+        selectedTableId = null;
+        tableDef = null;
+        rows = [];
+        draft = null;
+        selectSeq += 1;
+        try {
+          history.replaceState(null, "", `memory.html?session_id=${sessionId}`);
+        } catch (err) {
+          // ignore history failures
+        }
+        void loadSession();
+      });
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  function commitCell(el, rowId, col, original) {
+    const tableId = selectedTableId;
+    if (!tableId || !tableDef || sessionId == null) return;
+    const rawText = el.value;
+    if (rawText === original) {
+      el.classList.remove("is-invalid");
+      return;
+    }
+    const tableName = tableDef.name;
+    return queueMutation(async () => {
+      try {
+        const value = typedValue(rawText, col);
+        await api.memory_upsert_rows(sessionId, tableId, [
+          { row_id: rowId, [col.name]: value },
+        ]);
+        el.classList.remove("is-invalid");
+        await reloadData();
+        succeed(`已保存：${tableName} · ${col.name}`);
+      } catch (err) {
+        el.classList.add("is-invalid");
+        if (el.isConnected) el.value = original;
+        reportError(`保存失败（${tableName} · ${col.name}）：${errText(err)}`);
+      }
+    });
+  }
+
+  function startDraftRow() {
+    if (!tableDef || draft || sessionId == null) return;
+    if (tableDef.single_row && rows.length > 0) {
+      reportError("该表为单行表，已存在一行；请直接编辑现有行。");
+      return;
+    }
+    const tableId = selectedTableId;
+    const tr = document.createElement("tr");
+    tr.className = "is-draft";
+    const idTd = document.createElement("td");
+    idTd.className = "memory-row-id";
+    idTd.textContent = "新行";
+    tr.appendChild(idTd);
+
+    const inputs = [];
+    tableDef.columns.forEach((col) => {
+      const td = document.createElement("td");
+      const el = createCellInput(col, col.default, { isDraft: true });
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
+        event.preventDefault();
+        void saveDraftRow();
+      });
+      inputs.push({ col, el });
+      td.appendChild(el);
+      tr.appendChild(td);
+    });
+
+    const actionTd = document.createElement("td");
+    actionTd.className = "memory-row-actions memory-draft-actions";
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "btn btn-primary";
+    saveBtn.textContent = "保存";
+    saveBtn.addEventListener("click", () => void saveDraftRow());
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-ghost";
+    cancelBtn.textContent = "取消";
+    cancelBtn.addEventListener("click", () => cancelDraftRow());
+    actionTd.append(saveBtn, cancelBtn);
+    tr.appendChild(actionTd);
+
+    memoryGridBody.appendChild(tr);
+    memoryRowsEmpty.hidden = true;
+    memoryAddRowBtn.disabled = true;
+    draft = { tableId, tr, inputs, saving: false };
+    const first = inputs.length ? inputs[0].el : null;
+    if (first) setTimeout(() => first.focus(), 0);
+  }
+
+  function cancelDraftRow() {
+    if (!draft) return;
+    if (draft.tr && draft.tr.isConnected) draft.tr.remove();
+    draft = null;
+    const singleRowFull = Boolean(tableDef && tableDef.single_row) && rows.length > 0;
+    memoryAddRowBtn.disabled = singleRowFull;
+    memoryRowsEmpty.hidden = rows.length > 0;
+  }
+
+  function saveDraftRow() {
+    const current = draft;
+    if (!current || current.saving || !api) return;
+    current.saving = true;
+    const tableId = current.tableId;
+    const tableName = tableDef ? tableDef.name : tableId;
+    return queueMutation(async () => {
+      if (draft !== current) return;
+      try {
+        const row = {};
+        current.inputs.forEach(({ col, el }) => {
+          row[col.name] = typedValue(el.value, col);
+        });
+        await api.memory_upsert_rows(sessionId, tableId, [row]);
+        draft = null;
+        await reloadData();
+        succeed(`已新增行：${tableName}`);
+      } catch (err) {
+        current.saving = false;
+        reportError(`新增行失败（${tableName}）：${errText(err)}`);
+      }
+    });
+  }
+
+  function confirmDeleteRow(rowId) {
+    if (!tableDef || sessionId == null) return;
+    const tableId = selectedTableId;
+    const tableName = tableDef.name;
+    askConfirm(
+      "删除行",
+      `确定删除「${tableName}」中的第 ${rowId} 行吗？删除后无法恢复。`,
+      () =>
+        queueMutation(async () => {
+          try {
+            const res = await api.memory_delete_rows(sessionId, tableId, [rowId]);
+            if (Array.isArray(res && res.not_found) && res.not_found.length) {
+              throw new Error("未找到该行，可能已被删除");
+            }
+            await reloadData();
+            succeed(`已删除第 ${rowId} 行`);
+          } catch (err) {
+            reportError(`删除行失败（${tableName}）：${errText(err)}`);
+          }
+        })
+    );
+  }
+
+  function askConfirm(title, text, action) {
+    confirmTitle.textContent = title;
+    confirmText.textContent = text;
+    confirmAction = action;
+    confirmModal.hidden = false;
+    confirmCancel.focus();
+  }
+
+  function closeConfirm() {
+    confirmAction = null;
+    confirmModal.hidden = true;
+  }
+
+  function openRulesModal() {
+    if (!tableDef) return;
+    rulesTitle.textContent = `${tableDef.name} · 规则说明`;
+    renderRules(tableDef);
+    rulesModal.hidden = false;
+    rulesClose.focus();
+  }
+
+  function renderRules(def) {
+    rulesSummary.replaceChildren();
+    const chips = [
+      ["表 ID", def.id],
+      ["唯一键", def.unique_key],
+      ["默认注入", def.default_injection_label || def.default_injection],
+      ["当前注入", def.injection_mode_label || def.injection_mode],
+      ["单行表", def.single_row ? "是" : "否"],
+      [
+        "索引列",
+        Array.isArray(def.index_columns) && def.index_columns.length
+          ? def.index_columns.join("、")
+          : "无",
+      ],
+      [
+        "关键词列",
+        Array.isArray(def.keyword_columns) && def.keyword_columns.length
+          ? def.keyword_columns.join("、")
+          : "无",
+      ],
+      ["AI 普通删除", def.ai_normal_delete ? "允许（按规则）" : "禁止（仅用户确认删除）"],
+    ];
+    chips.forEach(([label, value]) => {
+      const chip = document.createElement("span");
+      chip.className = "memory-rule-chip";
+      chip.textContent = `${label}：${value == null ? "—" : value}`;
+      rulesSummary.appendChild(chip);
+    });
+
+    rulesColumnsBody.replaceChildren();
+    (def.columns || []).forEach((col) => {
+      const tr = document.createElement("tr");
+      const cells = [
+        col.name,
+        typeLabel(col.type),
+        col.required ? "是" : "否",
+        col.max_len != null ? `${col.max_len} 字` : "—",
+        col.default === "" || col.default == null ? "（空）" : String(col.default),
+        formatLabel(col),
+        rangeLabel(col),
+      ];
+      cells.forEach((text) => {
+        const td = document.createElement("td");
+        td.textContent = text;
+        tr.appendChild(td);
+      });
+      rulesColumnsBody.appendChild(tr);
+    });
+    rulesText.textContent = def.rules || "";
+  }
+
+  memoryInjectionMode.addEventListener("change", () => {
+    if (!tableDef || !api || sessionId == null) return;
+    const tableId = selectedTableId;
+    const mode = memoryInjectionMode.value;
+    const previous = tableDef.injection_mode || "full";
+    if (mode === previous) return;
+    queueMutation(async () => {
+      try {
+        const res = await api.memory_set_injection_mode(sessionId, tableId, mode);
+        await reloadData();
+        succeed(`注入方式已保存：${res.injection_mode_label || mode}`);
+      } catch (err) {
+        if (selectedTableId === tableId && tableDef) {
+          memoryInjectionMode.value = previous;
+        }
+        reportError(`保存注入方式失败：${errText(err)}`);
+      }
+    });
+  });
+
+  memoryRulesBtn.addEventListener("click", openRulesModal);
+  memoryAddRowBtn.addEventListener("click", startDraftRow);
+  memoryRefreshBtn.addEventListener("click", () => {
+    if (!api || sessionId == null) return;
+    queueMutation(async () => {
+      await loadSession();
+      if (!memoryAlert.hidden) return;
+      succeed("已刷新");
+    });
+  });
+
+  rulesClose.addEventListener("click", () => {
+    rulesModal.hidden = true;
+  });
+  rulesModal.addEventListener("click", (event) => {
+    if (event.target === rulesModal) rulesModal.hidden = true;
+  });
+  confirmCancel.addEventListener("click", closeConfirm);
+  confirmModal.addEventListener("click", (event) => {
+    if (event.target === confirmModal) closeConfirm();
+  });
+  confirmOk.addEventListener("click", async () => {
+    const action = confirmAction;
+    confirmAction = null;
+    confirmModal.hidden = true;
+    if (action) await action();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!rulesModal.hidden) {
+      rulesModal.hidden = true;
+      return;
+    }
+    if (!confirmModal.hidden) closeConfirm();
+  });
+
+  async function start() {
+    sessionId = parseSessionId();
+    if (sessionId == null) {
+      try {
+        const state = await api.ai_get_state();
+        const sessions = (state && state.sessions) || [];
+        if (sessions.length) sessionId = Number(sessions[sessions.length - 1].id);
+      } catch (err) {
+        reportError(errText(err));
+        return;
+      }
+    }
+    if (sessionId == null || !Number.isInteger(sessionId) || sessionId <= 0) {
+      memorySession.textContent = "会话 #—";
+      reportError("未指定会话，无法打开记忆表。");
+      return;
+    }
+    await setupSessionListener();
+    await loadSession();
+  }
+
+  function boot() {
+    if (started) return;
+    const bridge = tauriApi();
+    if (!bridge) return;
+    started = true;
+    api = bridge;
+    void start();
+  }
+
+  boot();
+  if (!started) {
+    const wait = setInterval(() => {
+      if (started) {
+        clearInterval(wait);
+      } else {
+        boot();
+      }
+    }, 50);
+  }
+})();
