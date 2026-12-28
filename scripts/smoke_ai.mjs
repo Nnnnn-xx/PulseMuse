@@ -394,6 +394,19 @@ async function openMainTarget(cdpPort) {
   throw new Error("main WebView2 CDP target not found");
 }
 
+async function closePageTarget(cdpPort, target, targetId) {
+  assert(targetId, "page target id for close");
+  try {
+    const res = await fetch(
+      `http://127.0.0.1:${cdpPort}/json/close/${encodeURIComponent(targetId)}`
+    );
+    if (res.ok) return;
+  } catch {
+    // fall through to in-page close
+  }
+  await target.evaluate("window.close(); true").catch(() => {});
+}
+
 async function openMemoryTarget(cdpPort, timeoutMs = 20000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -1677,6 +1690,12 @@ async function runPhase2(ctx, ids) {
     const bubble = assistantRow.querySelector('.ai-bubble');
     const link = bubble.querySelector('a');
     return {
+      links: Array.from(bubble.querySelectorAll('a')).map((a) => ({
+        href: a.getAttribute('href'),
+        text: a.textContent,
+        target: a.getAttribute('target'),
+        rel: a.getAttribute('rel'),
+      })),
       assistantClass: assistantRow.classList.contains('assistant'),
       userClass: userRow.classList.contains('user'),
       bubbleCount: rows.length,
@@ -1701,6 +1720,17 @@ async function runPhase2(ctx, ids) {
   eq(renderInfo.ul, 2, "unordered list items");
   eq(renderInfo.ol, 2, "ordered list items");
   assert(renderInfo.link && renderInfo.link.href === "https://example.com" && renderInfo.link.rel.includes("noopener"), "sanitized link rendered");
+  const linksDump = JSON.stringify(renderInfo.links);
+  eq(renderInfo.links.length, 3, `three markdown links rendered after adding edge-case links: ${linksDump}`);
+  eq(renderInfo.links[1].href, "https://example.com/a_b_c", `URL underscores preserved in href: ${linksDump}`);
+  eq(renderInfo.links[1].text, "标签_一", `label underscores preserved: ${linksDump}`);
+  eq(renderInfo.links[2].href, "https://example.com/x_y_z?q=1_2", `URL underscores/query preserved in second link: ${linksDump}`);
+  eq(renderInfo.links[2].text, "星号*二*", `label asterisks preserved: ${linksDump}`);
+  for (const link of renderInfo.links) {
+    eq(link.target, "_blank", `link target unchanged for ${link.href}`);
+    includes(link.rel, "noopener", "link rel noopener");
+    includes(link.rel, "noreferrer", "link rel noreferrer");
+  }
   eq(renderInfo.scriptCount, 0, "no script elements injected");
   eq(renderInfo.imgCount, 0, "no img elements injected");
   eq(renderInfo.xss, undefined, "raw HTML XSS did not execute");
@@ -2238,6 +2268,55 @@ async function runPhase2(ctx, ids) {
   eq(finalSchedule.state, "idle", "main session schedule idle at end of phase2");
   eq(finalSchedule.processed_layers, 18, "main session processed layers 18");
   step("final main auto memory flush", "idle, processed 18");
+
+  // ---- Closing the memory window must not stop controller/BLE/sound/service ----
+  const serviceBeforeMemClose = await invokeTauri(main, "set_service", {
+    httpEnabled: true,
+    mcpEnabled: false,
+    port: servicePort,
+    apiKey: serviceKey,
+  });
+  assert(
+    serviceBeforeMemClose.service.enabled === true && serviceBeforeMemClose.service.http_enabled === true,
+    "service started before closing memory window"
+  );
+  const statusBeforeMemClose = await httpCall(servicePort, "GET", "/status", {
+    key: serviceKey,
+  });
+  eq(statusBeforeMemClose.status, 503, "service alive (readable BLE 503) before closing memory window");
+  includes(statusBeforeMemClose.json?.error, "设备未连接", "service status error readable before memory close");
+  const memTarget = (await listTargets(app.cdpPort)).find(
+    (t) => String(t.url || "").includes("memory") || String(t.title || "").includes("记忆表")
+  );
+  assert(memTarget?.id, "memory target found before close");
+  await closePageTarget(app.cdpPort, mem, memTarget.id);
+  mem.close();
+  await waitUntil(
+    async () => (await listTargets(app.cdpPort)).filter((t) => t.type === "page").length === 1,
+    6000,
+    "memory window closed"
+  );
+  const stateAfterMemClose = await getStateViaTauri(main);
+  assert(
+    stateAfterMemClose.service.enabled === true && stateAfterMemClose.service.http_enabled === true,
+    "controller service stays enabled after memory window close"
+  );
+  const statusAfterMemClose = await httpCall(servicePort, "GET", "/status", {
+    key: serviceKey,
+  });
+  eq(statusAfterMemClose.status, 503, "service still responds after memory window close");
+  includes(statusAfterMemClose.json?.error, "设备未连接", "service status error readable after memory close");
+  const sensAfterMemClose = await invokeTauri(main, "set_sensitivity", { value: 45 });
+  assert(typeof sensAfterMemClose === "number", "main controller controls respond after memory window close");
+  await invokeTauri(main, "set_sensitivity", { value: 50 });
+  await invokeTauri(main, "set_service", {
+    httpEnabled: false,
+    mcpEnabled: false,
+    port: servicePort,
+    apiKey: serviceKey,
+  });
+  await waitUntil(async () => !(await canConnect(servicePort)), 5000, "service stopped after memory close regression");
+  step("closing memory window keeps controller/service alive", "service /status reachable after memory close");
 
   assert(main.errors.length === 0, `phase2 main console/page errors: ${JSON.stringify(main.errors)}`);
   assert(mem.errors.length === 0, `phase2 memory console/page errors: ${JSON.stringify(mem.errors)}`);

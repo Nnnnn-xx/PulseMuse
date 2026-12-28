@@ -678,19 +678,24 @@
 
   function renderInline(escaped) {
     const codes = [];
+    const links = [];
     let text = String(escaped).replace(/`([^`\n]+)`/g, (_, code) => {
       codes.push(code);
       return `\u0001${codes.length - 1}\u0001`;
     });
+    // 链接先生成占位符，避免后续粗体/斜体替换改写 href、属性或标签文本中的下划线/星号。
     text = text.replace(
       /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
-      (_, label, url) =>
-        `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      (_, label, url) => {
+        links.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);
+        return `\u0002${links.length - 1}\u0002`;
+      }
     );
     text = text.replace(/\*\*([^\n*]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
     text = text.replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_/g, "$1<em>$2</em>");
     text = text.replace(/\u0001(\d+)\u0001/g, (_, index) => `<code>${codes[Number(index)]}</code>`);
+    text = text.replace(/\u0002(\d+)\u0002/g, (_, index) => links[Number(index)]);
     return text;
   }
 
@@ -702,7 +707,7 @@
     let paragraph = [];
     const flushParagraph = () => {
       if (!paragraph.length) return;
-      html += `<p>${paragraph.map(renderInline).join("<br>")}</p>`;
+      html += `<p>${paragraph.join("<br>")}</p>`;
       paragraph = [];
     };
     const closeList = () => {

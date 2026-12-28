@@ -14,6 +14,7 @@ export const NORMAL_MARKDOWN_CHUNKS = [
   "1. 有序一\n2. 有序二\n\n",
   "```js\nconst x = 1 < 2;\n```\n\n",
   "链接：[示例](https://example.com)\n\n",
+  "多链接：[标签_一](https://example.com/a_b_c) 和 [星号*二*](https://example.com/x_y_z?q=1_2)\n\n",
   '原始 HTML：<img src=x onerror="window.__xss=1"> <script>window.__xss=2</script> 结束',
 ];
 

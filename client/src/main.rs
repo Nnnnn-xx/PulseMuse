@@ -4,8 +4,6 @@ mod ai;
 mod ble;
 mod context;
 mod controller;
-// 记忆表的校验/写入 API 与客户端窗口、记忆模型共用，后续票接入命令层。
-#[allow(dead_code)]
 mod memory;
 mod mcp;
 mod model_client;
@@ -411,6 +409,11 @@ async fn ai_update_memory(
     .map_err(|e| format!("更新记忆表失败：{e}"))?
 }
 
+/// 仅关闭主窗口才停止控制器（BLE 工作线程、声音与接口服务）；记忆表窗口关闭不影响主窗口与服务。
+fn should_shutdown_on_window_close(label: &str) -> bool {
+    label == "main"
+}
+
 fn parse_args() -> (Option<String>, Option<String>) {
     let mut address = None;
     let mut name = None;
@@ -490,11 +493,25 @@ fn main() {
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
-                if let Some(ctrl) = window.try_state::<Controller>() {
-                    ctrl.shutdown();
+                if should_shutdown_on_window_close(window.label()) {
+                    if let Some(ctrl) = window.try_state::<Controller>() {
+                        ctrl.shutdown();
+                    }
                 }
             }
         })
         .run(tauri::generate_context!())
         .expect("启动 TF-ROCK 控制端失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_shutdown_on_window_close;
+
+    #[test]
+    fn only_main_window_close_shuts_down_controller() {
+        assert!(should_shutdown_on_window_close("main"));
+        assert!(!should_shutdown_on_window_close("memory"));
+        assert!(!should_shutdown_on_window_close("other"));
+    }
 }
