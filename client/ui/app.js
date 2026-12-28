@@ -1691,6 +1691,7 @@
     const session = activeAiSession();
     if (!session) {
       aiHud.hidden = true;
+      aiHudStopBtn.disabled = true;
       renderAiHudContext();
       return;
     }
@@ -1717,6 +1718,8 @@
     aiHudLoop.textContent = view.loopText;
     aiHudCountdown.textContent = view.countdown;
     aiHudCountdown.hidden = view.countdown === "--";
+    const vibration = hudVibrationState(deviceState, control, wave);
+    aiHudStopBtn.disabled = !vibration.active;
     drawAiHudWave(deviceState, control, wave);
   }
 
