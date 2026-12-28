@@ -260,6 +260,10 @@ fn tool_wave(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> 
         "ok": true,
         "action": TOOL_WAVE,
         "steps": steps.len(),
+        "step_list": steps.iter().map(|step| json!({
+            "strength": step.strength,
+            "seconds": step.seconds
+        })).collect::<Vec<_>>(),
         "loop": loop_flag
     }))
 }

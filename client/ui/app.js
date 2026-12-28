@@ -113,6 +113,19 @@
   const aiCompressionStatus = $("aiCompressionStatus");
   const aiControlStatus = $("aiControlStatus");
   const aiControlText = $("aiControlText");
+  const aiHud = $("aiHud");
+  const aiHudPanel = $("aiHudPanel");
+  const aiHudTitle = $("aiHudTitle");
+  const aiHudOpenMemory = $("aiHudOpenMemory");
+  const aiHudCanvas = $("aiHudCanvas");
+  const aiHudCountdown = $("aiHudCountdown");
+  const aiHudLevel = $("aiHudLevel");
+  const aiHudRemaining = $("aiHudRemaining");
+  const aiHudMode = $("aiHudMode");
+  const aiHudLoop = $("aiHudLoop");
+  const aiHudMemoryMeta = $("aiHudMemoryMeta");
+  const aiHudTables = $("aiHudTables");
+  const aiHudRows = $("aiHudRows");
   const aiContextBudget = $("aiContextBudget");
   const aiContextBudgetSaveBtn = $("aiContextBudgetSaveBtn");
   const aiContextBudgetSaved = $("aiContextBudgetSaved");
@@ -264,6 +277,9 @@
   let aiUsageExpanded = false;
   let aiUsageInputTimer = null;
   let aiControlState = null;
+  let aiHudExpanded = false;
+  let aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
+  let aiHudMemoryLoading = false;
   const aiMemoryStatusBySession = new Map();
   const aiCompressionStatusBySession = new Map();
 
@@ -984,55 +1000,312 @@
     }
   }
 
+  function formatHudTime(seconds) {
+    const total = Math.max(0, Math.ceil(Number(seconds) || 0));
+    const minutes = Math.floor(total / 60);
+    const rest = total % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+  }
+
+  function drawAiHudWave(deviceState, control, wave) {
+    if (!aiHudCanvas || aiHudPanel.hidden) return;
+    const rect = aiHudCanvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(rect.width * dpr));
+    const height = Math.max(1, Math.floor(rect.height * dpr));
+    if (aiHudCanvas.width !== width || aiHudCanvas.height !== height) {
+      aiHudCanvas.width = width;
+      aiHudCanvas.height = height;
+    }
+    const ctx = aiHudCanvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = "rgba(255, 95, 162, 0.10)";
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 8; i += 1) {
+      const x = (w * i) / 8;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let i = 1; i < 4; i += 1) {
+      const y = (h * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    const steps = control && control.action === "wave" && Array.isArray(control.steps) && control.steps.length
+      ? control.steps
+      : null;
+    const active = Boolean(wave && wave.active);
+    const timedVibrate = control && control.action === "vibrate" && Number.isFinite(Number(control.seconds)) && Number(control.seconds) > 0;
+    const continuousVibrate = control && control.action === "vibrate" && !timedVibrate;
+    const vibrateLevel = control && control.action === "vibrate" ? Math.max(0, Math.min(1, Number(control.level) / 50)) : 0;
+
+    let sampleStrength = () => 0;
+    let playhead = null;
+    if (steps) {
+      const total = steps.reduce((sum, step) => sum + Math.max(0.01, Number(step.seconds) || 0), 0);
+      const cycles = control.loop ? 2 : 1;
+      const displayTotal = total * cycles;
+      sampleStrength = (x) => {
+        const t = (x / w) * displayTotal;
+        let cursor = 0;
+        let strength = 0;
+        for (const step of steps) {
+          const duration = Math.max(0.01, Number(step.seconds) || 0);
+          if (t <= cursor + duration) {
+            strength = Math.max(0, Math.min(1, Number(step.strength) / 100));
+            break;
+          }
+          cursor += duration;
+        }
+        const oscillation = Math.sin(t * 16 + x * 0.06) * 0.035 * strength;
+        return Math.max(0, Math.min(1, strength + oscillation));
+      };
+      if (active) {
+        let elapsed = 0;
+        const currentIndex = Math.max(0, Number(wave.index) - 1);
+        for (let i = 0; i < currentIndex && i < steps.length; i += 1) {
+          elapsed += Math.max(0.01, Number(steps[i].seconds) || 0);
+        }
+        const currentDuration = Math.max(0.01, Number(steps[currentIndex] && steps[currentIndex].seconds) || 0);
+        elapsed += Math.max(0, currentDuration - (Number(wave.remaining) || 0));
+        elapsed %= total;
+        playhead = (elapsed / displayTotal) * w;
+      }
+    } else if (timedVibrate && active) {
+      sampleStrength = (x) => Math.max(0, Math.min(1, vibrateLevel + Math.sin(x * 0.18) * 0.04 * vibrateLevel));
+    } else if (continuousVibrate) {
+      sampleStrength = (x) => Math.max(0, Math.min(1, vibrateLevel + Math.sin(x * 0.18) * 0.04 * vibrateLevel));
+    }
+
+    const points = [];
+    for (let x = 0; x <= w; x += 2) {
+      const strength = sampleStrength(x);
+      points.push([x, h - 8 - strength * (h - 24)]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (const [x, y] of points) ctx.lineTo(x, y);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(255, 95, 162, 0.12)";
+    ctx.fill();
+
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = active || continuousVibrate ? "#ff5fa2" : "rgba(255, 143, 192, 0.45)";
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+
+    if (playhead != null) {
+      ctx.strokeStyle = "rgba(255, 209, 230, 0.75)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(playhead, 8);
+      ctx.lineTo(playhead, h - 8);
+      ctx.stroke();
+      ctx.fillStyle = "#ffd1e6";
+      ctx.beginPath();
+      ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   function renderAiControlStatus(deviceState) {
-    if (!aiControlState) {
+    const session = activeAiSession();
+    if (!session) {
+      aiHud.hidden = true;
       aiControlStatus.hidden = true;
-      aiControlText.textContent = "";
       aiControlStatus.dataset.tone = "";
+      aiControlText.textContent = "";
       return;
     }
+    aiHud.hidden = false;
     aiControlStatus.hidden = false;
     const control = aiControlState;
-    if (control.error) {
-      aiControlStatus.dataset.tone = "error";
-      aiControlText.textContent = `控制失败：${control.error}`;
-      return;
-    }
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
-    if (control.action === "stop") {
-      aiControlStatus.dataset.tone = "ok";
-      aiControlText.textContent = "已停止";
-      return;
-    }
-    if (control.action === "vibrate") {
+    let tone = "idle";
+    let summary = "待机";
+    let title = "设备待机";
+    let mode = "待机";
+    let levelText = "--";
+    let remainingText = "--";
+    let loopText = "关";
+    let countdown = "--";
+
+    if (control && control.error) {
+      tone = "error";
+      summary = `控制失败：${control.error}`;
+      title = "控制失败";
+      mode = "错误";
+    } else if (control && control.action === "stop") {
+      tone = "ok";
+      summary = "已停止";
+      title = "已停止";
+      mode = "停止";
+    } else if (control && control.action === "vibrate") {
       const level = Number(control.level);
       const seconds = Number(control.seconds);
-      if (Number.isFinite(seconds) && seconds > 0) {
-        if (wave.active) {
-          aiControlStatus.dataset.tone = "ok";
-          aiControlText.textContent = `震动中 · 强度 ${level} / 50 · 剩余 ${Math.max(0, Math.ceil(Number(wave.remaining) || 0))} 秒`;
-        } else {
-          aiControlStatus.dataset.tone = "ok";
-          aiControlText.textContent = `震动已结束 · 强度 ${level} / 50`;
-        }
+      const timed = Number.isFinite(seconds) && seconds > 0;
+      if (timed && wave.active) {
+        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
+        tone = "ok";
+        summary = `震动中 · 强度 ${level} / 50 · 剩余 ${remaining} 秒`;
+        title = "震动中";
+        mode = "手动";
+        levelText = `${level} / 50`;
+        remainingText = `${remaining} 秒`;
+        countdown = formatHudTime(remaining);
+      } else if (timed) {
+        tone = "ok";
+        summary = `震动已结束 · 强度 ${level} / 50`;
+        title = "震动已结束";
+        mode = "手动";
+        levelText = `${level} / 50`;
+        remainingText = "0 秒";
+        countdown = "00:00";
       } else {
-        aiControlStatus.dataset.tone = "ok";
-        aiControlText.textContent = `震动中 · 强度 ${level} / 50`;
+        tone = "ok";
+        summary = `震动中 · 强度 ${level} / 50`;
+        title = "震动中";
+        mode = "手动 · 持续";
+        levelText = `${level} / 50`;
+        remainingText = "持续";
+        countdown = "∞";
       }
-      return;
-    }
-    if (control.action === "wave") {
+    } else if (control && control.action === "wave") {
+      loopText = control.loop ? "开" : "关";
       if (wave.active) {
-        aiControlStatus.dataset.tone = "ok";
-        const loopText = wave.loop ? " · 循环" : "";
-        aiControlText.textContent = `波形播放中 · 第 ${wave.index}/${wave.total} 步 · 强度 ${Math.round(Number(wave.strength) || 0)}% · 剩余 ${Math.max(0, Math.ceil(Number(wave.remaining) || 0))} 秒${loopText}`;
+        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
+        const loopSuffix = wave.loop ? " · 循环" : "";
+        tone = "ok";
+        summary = `波形播放中 · 第 ${wave.index}/${wave.total} 步 · 强度 ${Math.round(Number(wave.strength) || 0)}% · 剩余 ${remaining} 秒${loopSuffix}`;
+        title = "波形播放中";
+        mode = "波形";
+        levelText = `${Math.round(Number(wave.strength) || 0)}%`;
+        remainingText = `${remaining} 秒`;
+        countdown = formatHudTime(remaining);
       } else {
-        aiControlStatus.dataset.tone = "ok";
-        aiControlText.textContent = "波形已结束";
+        tone = "ok";
+        summary = "波形已结束";
+        title = "波形已结束";
+        mode = "波形";
+        remainingText = "0 秒";
+        countdown = "00:00";
       }
+    }
+
+    aiControlStatus.dataset.tone = tone;
+    aiControlText.textContent = summary;
+    aiHudTitle.textContent = title;
+    aiHudMode.textContent = mode;
+    aiHudLevel.textContent = levelText;
+    aiHudRemaining.textContent = remainingText;
+    aiHudLoop.textContent = loopText;
+    aiHudCountdown.textContent = countdown;
+    drawAiHudWave(deviceState, control, wave);
+  }
+
+  async function loadAiHudRows(tableId) {
+    if (!api || activeAiSessionId == null) return;
+    const sid = Number(activeAiSessionId);
+    try {
+      const data = await api.memory_table_rows(sid, tableId);
+      if (Number(activeAiSessionId) !== sid || aiHudMemory.selectedId !== tableId) return;
+      aiHudMemory.rows = Array.isArray(data.rows) ? data.rows : [];
+      renderAiHudMemory();
+    } catch (err) {
+      if (Number(activeAiSessionId) !== sid) return;
+      aiHudMemory.rows = [];
+      renderAiHudMemory();
+    }
+  }
+
+  function renderAiHudMemory() {
+    const tables = aiHudMemory.tables || [];
+    aiHudMemoryMeta.textContent = tables.length ? `${tables.length} 张表` : "";
+    aiHudTables.replaceChildren();
+    aiHudRows.replaceChildren();
+    if (!tables.length) {
+      const empty = document.createElement("span");
+      empty.className = "ai-hud-empty";
+      empty.textContent = "当前会话暂无记忆表";
+      aiHudTables.appendChild(empty);
       return;
     }
-    aiControlStatus.hidden = true;
+    for (const table of tables) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `ai-hud-table${table.id === aiHudMemory.selectedId ? " is-active" : ""}`;
+      button.innerHTML = `${escapeHtml(table.name)} <b>${Number(table.row_count) || 0}</b>`;
+      button.addEventListener("click", () => {
+        aiHudMemory.selectedId = table.id;
+        aiHudMemory.rows = [];
+        renderAiHudMemory();
+        void loadAiHudRows(table.id);
+      });
+      aiHudTables.appendChild(button);
+    }
+    if (!aiHudMemory.selectedId) return;
+    if (!aiHudMemory.rows.length) {
+      const empty = document.createElement("div");
+      empty.className = "ai-hud-empty";
+      empty.textContent = "这张表还没有数据";
+      aiHudRows.appendChild(empty);
+      return;
+    }
+    for (const row of aiHudMemory.rows.slice(0, 4)) {
+      const div = document.createElement("div");
+      div.className = "ai-hud-row";
+      const entries = Object.entries(row)
+        .filter(([key, value]) => key !== "row_id" && value != null && String(value).trim() !== "")
+        .slice(0, 4);
+      div.innerHTML = entries
+        .map(([key, value]) => `<b>${escapeHtml(key)}</b>：${escapeHtml(String(value))}`)
+        .join(" · ");
+      aiHudRows.appendChild(div);
+    }
+  }
+
+  async function loadAiHudMemory(force = false) {
+    if (!api || activeAiSessionId == null) return;
+    const sid = Number(activeAiSessionId);
+    if (!force && aiHudMemory.sessionId === sid && aiHudMemory.tables.length) {
+      renderAiHudMemory();
+      return;
+    }
+    if (aiHudMemoryLoading) return;
+    aiHudMemoryLoading = true;
+    try {
+      const list = await api.memory_list_tables(sid);
+      if (Number(activeAiSessionId) !== sid) return;
+      const tables = Array.isArray(list.tables) ? list.tables : [];
+      let selectedId = aiHudMemory.sessionId === sid ? aiHudMemory.selectedId : null;
+      if (!selectedId || !tables.some((table) => table.id === selectedId)) {
+        selectedId = tables.length ? tables[0].id : null;
+      }
+      aiHudMemory = { sessionId: sid, tables, selectedId, rows: [] };
+      renderAiHudMemory();
+      if (selectedId) await loadAiHudRows(selectedId);
+    } catch (err) {
+      aiHudMemoryMeta.textContent = "读取失败";
+    } finally {
+      aiHudMemoryLoading = false;
+    }
   }
 
   function handleControlApplied(payload) {
@@ -1047,6 +1320,8 @@
         action: payload.action,
         level: result.level,
         seconds: result.seconds,
+        steps: Array.isArray(result.step_list) ? result.step_list : null,
+        loop: Boolean(result.loop),
       };
     }
     renderAiControlStatus(state);
@@ -1359,6 +1634,7 @@
             String(sessionId) === String(activeAiSessionId)
           ) {
             void refreshUsage();
+            if (aiHudExpanded) void loadAiHudMemory(true);
           }
         }),
       ]).catch((err) => {
@@ -1919,6 +2195,10 @@
         }
       }
       updateChatControls();
+      aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
+      renderAiHudMemory();
+      renderAiControlStatus(state);
+      if (aiHudExpanded) void loadAiHudMemory(true);
       if (aiReady) loadAiMessages();
     } else {
       updateChatControls();
@@ -2105,6 +2385,26 @@
   }
 
   aiMemoryBtn.addEventListener("click", async () => {
+    if (!api || activeAiSessionId == null) return;
+    try {
+      hideAiError();
+      await api.memory_open_window(Number(activeAiSessionId));
+    } catch (err) {
+      showAiError(errText(err));
+    }
+  });
+
+  aiControlStatus.addEventListener("click", () => {
+    aiHudExpanded = !aiHudExpanded;
+    aiHudPanel.hidden = !aiHudExpanded;
+    aiControlStatus.setAttribute("aria-expanded", String(aiHudExpanded));
+    if (aiHudExpanded) {
+      renderAiControlStatus(state);
+      void loadAiHudMemory();
+    }
+  });
+
+  aiHudOpenMemory.addEventListener("click", async () => {
     if (!api || activeAiSessionId == null) return;
     try {
       hideAiError();
@@ -3012,6 +3312,9 @@
       ai_apply_pending_controls: (sessionId, requestId) =>
         invoke("ai_apply_pending_controls", { sessionId, requestId }),
       memory_open_window: (sessionId) => invoke("memory_open_window", { sessionId }),
+      memory_list_tables: (sessionId) => invoke("memory_list_tables", { sessionId }),
+      memory_table_rows: (sessionId, tableId) =>
+        invoke("memory_table_rows", { sessionId, tableId }),
       ai_update_memory: (sessionId, requestId) =>
         invoke("ai_update_memory", { sessionId, requestId }),
     };

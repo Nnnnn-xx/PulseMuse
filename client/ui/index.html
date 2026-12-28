@@ -219,7 +219,7 @@
       </div>
     </section>
 
-    <section class="panel" id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
+    <section class="panel panel-ai" id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
       <section class="card" aria-labelledby="aiTitle">
         <div class="card-head">
           <h2 id="aiTitle">角色扮演</h2>
@@ -262,11 +262,6 @@
         <div class="ai-compression-bar" id="aiCompressionBar" hidden>
           <span class="ai-compression-status" id="aiCompressionStatus" role="status" aria-live="polite"></span>
         </div>
-        <div class="ai-control-status" id="aiControlStatus" hidden role="status" aria-live="polite">
-          <span class="ai-control-dot" aria-hidden="true"></span>
-          <span class="ai-control-label">AI 控制</span>
-          <span class="ai-control-text" id="aiControlText"></span>
-        </div>
         <div class="ai-placeholder" id="aiPlaceholder">
           <p class="ai-placeholder-title" id="aiPlaceholderTitle">还没有会话</p>
           <p class="card-desc" id="aiPlaceholderDesc">先在设置中配置主模型并添加人设，然后新建会话。</p>
@@ -279,6 +274,41 @@
           <span class="ai-memory-status" id="aiMemoryUpdateStatus" role="status" aria-live="polite"></span>
           <button type="button" class="btn btn-ghost" id="aiMemoryRetryBtn" hidden>重试</button>
           <button type="button" class="btn" id="aiMemorySkipBtn" hidden>跳过并继续发送</button>
+        </div>
+        <div class="ai-hud" id="aiHud" hidden>
+          <button type="button" class="ai-hud-bar" id="aiControlStatus" aria-expanded="false" aria-controls="aiHudPanel">
+            <span class="ai-hud-pulse" aria-hidden="true"></span>
+            <span class="ai-hud-label">震动</span>
+            <span class="ai-hud-summary" id="aiControlText">待机</span>
+            <span class="ai-hud-chevron" aria-hidden="true">⌄</span>
+          </button>
+          <div class="ai-hud-panel" id="aiHudPanel" hidden>
+            <div class="ai-hud-head">
+              <div class="ai-hud-heading">
+                <span class="ai-hud-kicker">LIVE CONTROL</span>
+                <span class="ai-hud-title" id="aiHudTitle">设备待机</span>
+              </div>
+              <button type="button" class="ai-hud-open" id="aiHudOpenMemory">打开记忆表</button>
+            </div>
+            <div class="ai-hud-wave-wrap">
+              <canvas id="aiHudCanvas" aria-label="震动波形"></canvas>
+              <div class="ai-hud-countdown" id="aiHudCountdown">--</div>
+            </div>
+            <div class="ai-hud-stats">
+              <div class="ai-hud-stat"><span>强度</span><strong id="aiHudLevel">--</strong></div>
+              <div class="ai-hud-stat"><span>剩余</span><strong id="aiHudRemaining">--</strong></div>
+              <div class="ai-hud-stat"><span>模式</span><strong id="aiHudMode">待机</strong></div>
+              <div class="ai-hud-stat"><span>循环</span><strong id="aiHudLoop">关</strong></div>
+            </div>
+            <div class="ai-hud-memory">
+              <div class="ai-hud-memory-head">
+                <span>记忆表</span>
+                <span class="ai-hud-memory-meta" id="aiHudMemoryMeta"></span>
+              </div>
+              <div class="ai-hud-tables" id="aiHudTables"></div>
+              <div class="ai-hud-rows" id="aiHudRows"></div>
+            </div>
+          </div>
         </div>
         <div class="ai-composer" id="aiComposer" hidden>
           <label class="sr-only" for="aiInput">输入消息</label>
