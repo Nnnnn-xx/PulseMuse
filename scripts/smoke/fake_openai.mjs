@@ -172,7 +172,7 @@ export async function startFakeOpenAI(options = {}) {
     if (
       entry.system.includes("人设卡写作助手") ||
       entry.system.includes("世界书写作助手") ||
-      entry.system.includes("用户卡（主角卡）写作助手")
+      entry.system.includes("主角卡写作助手")
     ) {
       const payload = entry.system.includes("人设卡写作助手")
         ? { name: "AI 辅助人设", content: "你是 AI 辅助生成的人设内容。" }

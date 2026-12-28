@@ -1990,6 +1990,8 @@ async function runPhase2(ctx, ids) {
   const mem = memOpen.target;
   ctx.memory = mem;
   await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 15000, "memory window 9 tables loaded");
+  const memTheme = await mem.evaluate("document.documentElement.dataset.theme");
+  assert(memTheme === "light" || memTheme === "dark", "memory window applies theme");
   const pageTargets = (await listTargets(app.cdpPort)).filter((t) => t.type === "page");
   eq(pageTargets.length, 2, "memory window is a second page target");
   includes(await getText(mem, "memorySession"), "主线剧情", "memory window shows active session name");

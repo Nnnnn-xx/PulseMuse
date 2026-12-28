@@ -1738,7 +1738,7 @@ pub fn upsert_rows(
     rows: &[Value],
     mode: MemoryWriteMode,
 ) -> Result<Value, String> {
-    upsert_rows_inner(conn, session_id, table_id, rows, mode, false)
+    upsert_rows_inner(conn, session_id, table_id, rows, mode, WriteIntent::Upsert)
 }
 
 /// 仅插入新行；唯一键已存在或单行表已有行时返回错误，不更新已有行。
@@ -1749,7 +1749,12 @@ pub fn insert_rows(
     rows: &[Value],
     mode: MemoryWriteMode,
 ) -> Result<Value, String> {
-    upsert_rows_inner(conn, session_id, table_id, rows, mode, true)
+    upsert_rows_inner(conn, session_id, table_id, rows, mode, WriteIntent::InsertOnly)
+}
+
+enum WriteIntent {
+    Upsert,
+    InsertOnly,
 }
 
 fn upsert_rows_inner(
@@ -1758,7 +1763,7 @@ fn upsert_rows_inner(
     table_id: &str,
     rows: &[Value],
     mode: MemoryWriteMode,
-    insert_only: bool,
+    intent: WriteIntent,
 ) -> Result<Value, String> {
     let def = table_def(table_id)?;
     if rows.is_empty() {
@@ -1812,7 +1817,7 @@ fn upsert_rows_inner(
                     row_id_hit.or(key_hit)
                 }
             };
-            if insert_only {
+            if matches!(intent, WriteIntent::InsertOnly) {
                 if let Some(existing_id) = target {
                     if def.single_row {
                         return Err(format!(

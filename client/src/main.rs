@@ -145,8 +145,19 @@ fn ai_reset_system_prompt(ai: State<'_, AiService>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn ai_set_theme(ai: State<'_, AiService>, theme: String) -> Result<Value, String> {
-    ai.set_theme(&theme)
+fn ai_set_theme(
+    app: tauri::AppHandle,
+    ai: State<'_, AiService>,
+    theme: String,
+) -> Result<Value, String> {
+    let state = ai.set_theme(&theme)?;
+    let _ = app.emit("theme_changed", &theme);
+    Ok(state)
+}
+
+#[tauri::command]
+fn ai_get_theme(ai: State<'_, AiService>) -> String {
+    ai.get_theme()
 }
 
 #[tauri::command]
@@ -569,6 +580,7 @@ fn main() {
             ai_set_system_prompt,
             ai_reset_system_prompt,
             ai_set_theme,
+            ai_get_theme,
             ai_set_reasoning_effort,
             user_card_create,
             user_card_update,

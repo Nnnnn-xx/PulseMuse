@@ -58,14 +58,14 @@
 }
 
 .memory-status.is-ok {
-  border: 1px solid #bbf7d0;
-  background: #f0fdf4;
+  border: 1px solid var(--ok-border);
+  background: var(--ok-soft);
   color: var(--ok);
 }
 
 .memory-status.is-err {
-  border: 1px solid #fecaca;
-  background: #fef2f2;
+  border: 1px solid var(--err-border);
+  background: var(--err-soft);
   color: var(--err);
 }
 
@@ -130,12 +130,12 @@
 }
 
 .memory-table-item:hover {
-  background: #f8fafc;
+  background: var(--surface-2);
 }
 
 .memory-table-item.is-selected {
-  border-color: #bfdbfe;
-  background: #eff6ff;
+  border-color: var(--accent-soft-border);
+  background: var(--accent-soft);
 }
 
 .memory-table-item:focus-visible {
@@ -162,15 +162,15 @@
   flex: none;
   padding: 1px 6px;
   border-radius: 999px;
-  background: #eef2f7;
-  color: #334155;
+  background: var(--surface-3);
+  color: var(--fg);
   font-size: 11px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
 .memory-table-item.is-selected .memory-table-item-count {
-  background: #dbeafe;
+  background: var(--accent-soft-border);
   color: var(--accent);
 }
 
@@ -193,8 +193,8 @@
   flex: none;
   padding: 0 5px;
   border-radius: 5px;
-  background: #f1f5f9;
-  color: #475569;
+  background: var(--surface-3);
+  color: var(--muted);
   font-size: 10px;
   font-weight: 600;
 }
@@ -235,7 +235,7 @@
   flex: none;
   padding: 10px 12px;
   border-bottom: 1px solid var(--border-soft);
-  background: #f8fafc;
+  background: var(--surface-2);
 }
 
 .memory-table-heading {
@@ -327,8 +327,8 @@
   z-index: 2;
   min-width: 128px;
   padding: 7px 8px;
-  background: #eef2f7;
-  color: #334155;
+  background: var(--surface-3);
+  color: var(--fg);
   font-size: 12px;
   font-weight: 650;
   text-align: left;
@@ -351,11 +351,11 @@
 }
 
 .memory-grid tbody tr:hover td {
-  background: #fbfdff;
+  background: var(--card);
 }
 
 .memory-grid tbody tr.is-draft td {
-  background: #fffbeb;
+  background: var(--warn-soft);
 }
 
 .memory-row-id {
@@ -392,12 +392,12 @@ textarea.memory-cell-input {
 
 .memory-cell-input:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
 .memory-cell-input.is-invalid {
   border-color: var(--err);
-  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.12);
+  box-shadow: 0 0 0 3px var(--err-ring);
 }
 
 .memory-row-actions {
@@ -456,8 +456,8 @@ textarea.memory-cell-input {
   gap: 4px;
   padding: 3px 8px;
   border-radius: 999px;
-  background: #eef2f7;
-  color: #334155;
+  background: var(--surface-3);
+  color: var(--fg);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.5;
@@ -490,8 +490,8 @@ textarea.memory-cell-input {
 }
 
 .memory-columns th {
-  background: #f8fafc;
-  color: #334155;
+  background: var(--surface-2);
+  color: var(--fg);
   font-weight: 650;
   white-space: nowrap;
 }
@@ -505,7 +505,7 @@ textarea.memory-cell-input {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: #f8fafc;
+  background: var(--surface-2);
   color: var(--fg);
   font-family: "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
   font-size: 12px;

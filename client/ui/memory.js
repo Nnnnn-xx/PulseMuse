@@ -46,6 +46,38 @@
   let selectSeq = 0;
   let mutationChain = Promise.resolve();
   let statusTimer = null;
+  let themePreference = "system";
+  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function applyTheme(theme) {
+    const preference = ["light", "dark", "system"].includes(theme) ? theme : "system";
+    themePreference = preference;
+    const resolved =
+      preference === "dark" || (preference === "system" && darkQuery.matches)
+        ? "dark"
+        : "light";
+    document.documentElement.dataset.theme = resolved;
+  }
+
+  async function setupTheme() {
+    try {
+      applyTheme(await api.ai_get_theme());
+    } catch (err) {
+      applyTheme("system");
+    }
+    if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
+      try {
+        await window.__TAURI__.event.listen("theme_changed", (event) => {
+          applyTheme(event && event.payload);
+        });
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    darkQuery.addEventListener("change", () => {
+      if (themePreference === "system") applyTheme("system");
+    });
+  }
 
   function parseSessionId() {
     try {
@@ -67,6 +99,7 @@
     const invoke = window.__TAURI__.core.invoke;
     return {
       ai_get_state: () => invoke("ai_get_state"),
+      ai_get_theme: () => invoke("ai_get_theme"),
       memory_list_tables: (sessionIdArg) =>
         invoke("memory_list_tables", { sessionId: sessionIdArg }),
       memory_describe_table: (sessionIdArg, tableId) =>
@@ -709,6 +742,7 @@
   });
 
   async function start() {
+    await setupTheme();
     sessionId = parseSessionId();
     if (sessionId == null) {
       try {

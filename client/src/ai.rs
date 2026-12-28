@@ -543,52 +543,37 @@ fn now_ts() -> i64 {
 }
 
 fn model_section_from_config(config_path: &Path, section_name: &str) -> Value {
-    let cfg = load_config(config_path);
-    let section = cfg.get("ai").and_then(|ai| ai.get(section_name));
-    let text = |key: &str| {
-        section
-            .and_then(|s| s.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
+    let cfg = read_model_config(config_path, section_name);
     json!({
-        "base_url": text("base_url"),
-        "model": text("model"),
-        "api_key": text("api_key"),
+        "base_url": cfg.base_url,
+        "model": cfg.model,
+        "api_key": cfg.api_key,
     })
+}
+
+fn read_text_or_default(config_path: &Path, key: &str, default: &str) -> String {
+    let cfg = load_config(config_path);
+    let stored = cfg
+        .get("ai")
+        .and_then(|ai| ai.get(key))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if stored.is_empty() {
+        default.to_string()
+    } else {
+        stored.to_string()
+    }
 }
 
 /// 当前生效的控制规则（Skill）：配置中存储的值；缺失或空白时回退到内置默认内容。
 fn read_skill(config_path: &Path) -> String {
-    let cfg = load_config(config_path);
-    let stored = cfg
-        .get("ai")
-        .and_then(|ai| ai.get("skill"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if stored.is_empty() {
-        DEFAULT_SKILL.to_string()
-    } else {
-        stored.to_string()
-    }
+    read_text_or_default(config_path, "skill", DEFAULT_SKILL)
 }
 
 /// 当前生效的系统提示词：配置中存储的值；缺失或空白时回退到内置默认内容。
 fn read_system_prompt(config_path: &Path) -> String {
-    let cfg = load_config(config_path);
-    let stored = cfg
-        .get("ai")
-        .and_then(|ai| ai.get("system_prompt"))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if stored.is_empty() {
-        BASE_ROLEPLAY_PROMPT.to_string()
-    } else {
-        stored.to_string()
-    }
+    read_text_or_default(config_path, "system_prompt", BASE_ROLEPLAY_PROMPT)
 }
 
 fn read_reasoning_effort(config_path: &Path) -> Option<String> {
@@ -1028,6 +1013,10 @@ impl AiService {
         let patch = json!({ "ai": { "system_prompt": "" } });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
+    }
+
+    pub fn get_theme(&self) -> String {
+        settings::read_theme(&self.inner.config_path)
     }
 
     /// 保存界面主题偏好（light / dark / system）。

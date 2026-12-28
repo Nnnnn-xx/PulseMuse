@@ -1873,6 +1873,13 @@
     }
   }
 
+  function applyPendingControls(sessionIdArg, requestId) {
+    if (!api) return;
+    void api.ai_apply_pending_controls(sessionIdArg, requestId).catch((err) => {
+      console.error(err);
+    });
+  }
+
   async function sendAiText(rawInput) {
     if (!api || aiGenerating) return false;
     const session = activeAiSession();
@@ -1923,9 +1930,7 @@
         if (String(activeAiSessionId) === String(session.id)) {
           await loadAiMessages();
           void refreshUsage();
-          void api.ai_apply_pending_controls(session.id, requestId).catch((err) => {
-            console.error(err);
-          });
+          applyPendingControls(session.id, requestId);
         } else {
           pendingControlRequests.set(String(session.id), requestId);
           updateChatControls();
@@ -1934,9 +1939,7 @@
       }
       renderAiMessages(snapshot.messages);
       void refreshUsage();
-      void api.ai_apply_pending_controls(session.id, requestId).catch((err) => {
-        console.error(err);
-      });
+      applyPendingControls(session.id, requestId);
       return true;
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return false;
@@ -2030,9 +2033,7 @@
         updateChatControls();
       }
       void refreshUsage();
-      void api.ai_apply_pending_controls(session.id, requestId).catch((err) => {
-        console.error(err);
-      });
+      applyPendingControls(session.id, requestId);
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return;
       aiClearGenerationState();

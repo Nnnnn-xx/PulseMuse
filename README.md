@@ -40,7 +40,7 @@ cargo build --release
 - `client\.cargo\config.toml` 将 crates.io 指向 rsproxy 镜像（国内加速）；网络可直接访问 crates.io 时可删除该文件。首次构建需要下载并编译依赖，耗时几分钟；之后增量构建很快
 - 可选参数：`tfrock-client.exe --address <BLE地址>` 跳过按名称扫描直接连接；`--name <设备名>`（默认 `TF-ROCK`）。用电脑控制前先关闭手机上的“春风元力”App 或断开其中的设备连接
 - 数据保存在安装目录（`tfrock-client.exe` 所在目录）：`config.json` 与 `ai.db`。目录需可写（不要放在 `Program Files` 等只读目录，或为其授予写权限）。测试/冒烟可用环境变量 `TFROCK_DATA_DIR` 指向临时目录，隔离 `config.json` 与 `ai.db`，不污染真实配置
-- `config.json` 明文保存接口服务端口/密钥、主模型与记忆模型配置、控制规则（Skill）、上下文预算与自动整理参数；API Key 与接口服务密钥为本地明文（不使用系统密钥库）。接口服务两个开关不持久化，每次启动默认关闭
+- `config.json` 明文保存接口服务端口/密钥、主模型与记忆模型配置、控制规则（Skill）、系统提示词、思考等级、上下文预算、自动整理参数与界面主题（`appearance.theme`）；API Key 与接口服务密钥为本地明文（不使用系统密钥库）。接口服务两个开关不持久化，每次启动默认关闭
 - 界面分为三个页签：**控制**、**接口服务**、**AI**；主窗口默认 1200×900（最小 1000×720），记忆表窗口默认 1180×800（最小 900×620）
 
 ### 控制页签（基础、波形定制、声音共鸣）
@@ -140,8 +140,8 @@ AI 页签包含顶栏会话区、上下文用量条、流式聊天区、记忆�
 
 ### 数据文件与默认路径
 
-- `config.json`：位于 `TFROCK_DATA_DIR`（若设置）否则 EXE 所在安装目录。保存 `port`、`api_key` 及 `ai` 下的 `main_model`、`memory_model`、`skill`、`system_prompt`、`reasoning_effort`、`context_budget`、`auto_interval_layers`、`auto_ref_layers`；接口服务开关状态不写入
-- `ai.db`：位于同一数据目录的 SQLite 数据库，保存人设、世界书、会话、消息、每会话记忆表行数据与注入方式、记忆表计数器、自动整理调度状态与上次摘要。删除会话会级联删除该会话的消息与记忆表数据
+- `config.json`：位于 `TFROCK_DATA_DIR`（若设置）否则 EXE 所在安装目录。保存 `port`、`api_key`、`appearance.theme` 及 `ai` 下的 `main_model`、`memory_model`、`skill`、`system_prompt`、`reasoning_effort`、`context_budget`、`auto_interval_layers`、`auto_ref_layers`；接口服务开关状态不写入
+- `ai.db`：位于同一数据目录的 SQLite 数据库，保存人设、主角卡（`user_cards`）、世界书、会话、消息、每会话记忆表行数据与注入方式、记忆表计数器、自动整理调度状态、上次摘要与内置人设种子标记（`app_meta`）。删除会话会级联删除该会话的消息与记忆表数据
 
 ### 冒烟验收
 
