@@ -2,6 +2,7 @@
 
 mod ai;
 mod ble;
+mod context;
 mod controller;
 // 记忆表的校验/写入 API 与客户端窗口、记忆模型共用，后续票接入命令层。
 #[allow(dead_code)]
@@ -125,6 +126,20 @@ fn ai_copy_main_model_to_memory(ai: State<'_, AiService>) -> Result<Value, Strin
 #[tauri::command]
 fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String> {
     ai.set_skill(&skill)
+}
+
+#[tauri::command]
+fn ai_set_context_budget(ai: State<'_, AiService>, budget: i64) -> Result<Value, String> {
+    ai.set_context_budget(budget)
+}
+
+#[tauri::command]
+fn ai_context_usage(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    pending_input: Option<String>,
+) -> Result<Value, String> {
+    ai.context_usage(session_id, pending_input.as_deref())
 }
 
 #[tauri::command]
@@ -336,32 +351,41 @@ fn memory_table_rows(
 
 #[tauri::command]
 fn memory_upsert_rows(
+    app: tauri::AppHandle,
     ai: State<'_, AiService>,
     session_id: i64,
     table_id: String,
     rows: Vec<Value>,
 ) -> Result<Value, String> {
-    ai.memory_upsert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)
+    let value = ai.memory_upsert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)?;
+    let _ = app.emit("memory_tables_changed", json!({ "session_id": session_id }));
+    Ok(value)
 }
 
 #[tauri::command]
 fn memory_delete_rows(
+    app: tauri::AppHandle,
     ai: State<'_, AiService>,
     session_id: i64,
     table_id: String,
     row_ids: Vec<i64>,
 ) -> Result<Value, String> {
-    ai.memory_delete_rows(session_id, &table_id, &row_ids, MemoryWriteMode::User)
+    let value = ai.memory_delete_rows(session_id, &table_id, &row_ids, MemoryWriteMode::User)?;
+    let _ = app.emit("memory_tables_changed", json!({ "session_id": session_id }));
+    Ok(value)
 }
 
 #[tauri::command]
 fn memory_set_injection_mode(
+    app: tauri::AppHandle,
     ai: State<'_, AiService>,
     session_id: i64,
     table_id: String,
     mode: String,
 ) -> Result<Value, String> {
-    ai.memory_set_injection_mode(session_id, &table_id, &mode)
+    let value = ai.memory_set_injection_mode(session_id, &table_id, &mode)?;
+    let _ = app.emit("memory_tables_changed", json!({ "session_id": session_id }));
+    Ok(value)
 }
 
 #[tauri::command]
@@ -435,6 +459,8 @@ fn main() {
             ai_set_memory_model,
             ai_copy_main_model_to_memory,
             ai_set_skill,
+            ai_set_context_budget,
+            ai_context_usage,
             ai_set_memory_schedule,
             ai_memory_state,
             ai_retry_memory,

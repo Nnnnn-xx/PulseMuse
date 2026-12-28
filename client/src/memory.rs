@@ -1514,6 +1514,18 @@ fn load_rows_map(
     Ok(map)
 }
 
+/// 读取某会话某张表的全部行（row_id 升序）；供压缩管线等只读场景使用。
+pub fn load_rows(
+    conn: &Connection,
+    session_id: i64,
+    table_id: &str,
+) -> Result<Vec<StoredRow>, String> {
+    let def = table_def(table_id)?;
+    Ok(load_rows_map(conn, session_id, def.id)?
+        .into_values()
+        .collect())
+}
+
 pub fn effective_injection_mode(
     conn: &Connection,
     session_id: i64,
@@ -2205,6 +2217,58 @@ pub fn memory_write_tool_definitions() -> Vec<Value> {
 pub fn memory_all_tool_definitions() -> Vec<Value> {
     let mut defs = memory_tool_definitions();
     defs.extend(memory_write_tool_definitions());
+    defs
+}
+
+/// 压缩任务的工具集：工具名与存储权限不变，仅把写工具说明改为压缩模式规则。
+pub fn memory_compression_tool_definitions() -> Vec<Value> {
+    let mut defs = memory_tool_definitions();
+    defs.push(json!({
+        "type": "function",
+        "function": {
+            "name": TOOL_TABLE_UPSERT,
+            "description": "压缩模式批量原子更新/插入当前记忆表行。压缩模式权限：纪要表与恋爱日记表可插入、更新/合并旧行并删除被合并的旧行；在场角色表与即时生理反应表仅允许改写已有行（不允许新增）；其余表只允许改写已有行，不允许新增。按 row_id 或唯一键匹配更新，未命中时只有纪要/恋爱日记表允许插入；未知列、类型/长度/格式/唯一键/权限错误会返回可读错误，请修正后重试。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "table": {
+                        "type": "string",
+                        "description": "记忆表 ID，例如 chronicle、romance_diary。"
+                    },
+                    "rows": {
+                        "type": "array",
+                        "items": { "type": "object" },
+                        "description": "要写入的行对象数组（非空）；键必须是精确中文列名或 row_id。"
+                    }
+                },
+                "required": ["table", "rows"],
+                "additionalProperties": false
+            }
+        }
+    }));
+    defs.push(json!({
+        "type": "function",
+        "function": {
+            "name": TOOL_TABLE_DELETE,
+            "description": "压缩模式按 row_id 删除记忆表行。压缩模式仅允许删除纪要表、恋爱日记表的旧行/被合并行，以及在场角色表、即时生理反应表中不在场的行；其他表禁止删除。不存在的 row_id 会在结果 not_found 中列明。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "table": {
+                        "type": "string",
+                        "description": "记忆表 ID。"
+                    },
+                    "row_ids": {
+                        "type": "array",
+                        "items": { "type": "integer" },
+                        "description": "要删除的正整数 row_id 数组（非空）。"
+                    }
+                },
+                "required": ["table", "row_ids"],
+                "additionalProperties": false
+            }
+        }
+    }));
     defs
 }
 

@@ -8,13 +8,16 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::context::{self, DEFAULT_CONTEXT_BUDGET};
 use crate::memory::{self, InjectionMode, MemoryWriteMode};
 use crate::model_client::{
     ChatMessage, ChatRequest, ChatResult, HttpModelClient, ModelClient, StreamEvent, ToolCall,
 };
 use crate::prompts::{
-    build_memory_update_prompt, build_system_prompt, conversation_window, SystemPromptParts,
-    DEFAULT_SKILL,
+    build_memory_compression_prompt, build_memory_update_prompt, build_system_prompt,
+    conversation_window, SystemPromptParts, BASE_ROLEPLAY_PROMPT, COMPRESSION_CHUNK_MAX_CHARS,
+    COMPRESSION_REQUEST_MAX_CHARS, DEFAULT_SKILL, MEMORY_COMPRESSION_FIXED_RULES,
+    RECENT_MESSAGE_LIMIT,
 };
 use crate::settings::{load_config, update_config};
 use crate::tools::{
@@ -90,6 +93,39 @@ pub enum AiEvent {
         request_id: String,
         message: String,
     },
+    CompressionStarted {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        attempt: usize,
+    },
+    CompressionSucceeded {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        attempt: usize,
+        summary: Value,
+        #[serde(rename = "merged_rows")]
+        merged_rows: usize,
+        #[serde(rename = "deleted_rows")]
+        deleted_rows: usize,
+        #[serde(rename = "tokens_before")]
+        tokens_before: usize,
+        #[serde(rename = "tokens_after")]
+        tokens_after: usize,
+        #[serde(rename = "tokens_reduced")]
+        tokens_reduced: usize,
+    },
+    CompressionFailed {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        attempt: usize,
+        message: String,
+    },
 }
 
 /// 事件输出接缝：生产通过 Tauri 发事件，测试记录到内存。
@@ -149,6 +185,113 @@ impl MessageRow {
 struct SessionContext {
     persona: String,
     worldbook: Option<String>,
+}
+
+#[derive(Default)]
+struct CompressionChunkResult {
+    rounds: usize,
+    tool_calls: usize,
+    inserted: usize,
+    updated: usize,
+    deleted: usize,
+    merged_rows: usize,
+    deleted_rows: usize,
+}
+
+#[derive(Default)]
+struct CompressionAttemptResult {
+    chunks: usize,
+    rounds: usize,
+    tool_calls: usize,
+    inserted: usize,
+    updated: usize,
+    deleted: usize,
+    merged_rows: usize,
+    deleted_rows: usize,
+}
+
+#[derive(Default)]
+struct CompressionChunk {
+    rows: Vec<String>,
+    dialogue: Vec<String>,
+}
+
+struct CompressionChunkBuilder {
+    limit: usize,
+    chars: usize,
+    current: CompressionChunk,
+    chunks: Vec<CompressionChunk>,
+}
+
+impl CompressionChunkBuilder {
+    fn new(limit: usize) -> Self {
+        CompressionChunkBuilder {
+            limit: limit.max(1),
+            chars: 0,
+            current: CompressionChunk::default(),
+            chunks: Vec::new(),
+        }
+    }
+
+    fn is_empty_current(&self) -> bool {
+        self.current.rows.is_empty() && self.current.dialogue.is_empty()
+    }
+
+    fn flush(&mut self) {
+        if !self.is_empty_current() {
+            let chunk = std::mem::take(&mut self.current);
+            self.chunks.push(chunk);
+            self.chars = 0;
+        }
+    }
+
+    fn push_item(&mut self, item: &str, is_row: bool) {
+        let item_chars = context::char_count(item);
+        if !self.is_empty_current() {
+            let separator = 1usize;
+            if item_chars > self.limit || self.chars + separator + item_chars > self.limit {
+                self.flush();
+            }
+        }
+        if !self.is_empty_current() {
+            self.chars += 1;
+        }
+        if is_row {
+            self.current.rows.push(item.to_string());
+        } else {
+            self.current.dialogue.push(item.to_string());
+        }
+        self.chars += item_chars;
+        if item_chars > self.limit {
+            self.flush();
+        }
+    }
+
+    fn push_row(&mut self, item: &str) {
+        self.push_item(item, true);
+    }
+
+    fn push_dialogue(&mut self, item: &str) {
+        let mut buffer = String::new();
+        let mut count = 0usize;
+        for ch in item.chars() {
+            buffer.push(ch);
+            count += 1;
+            if count == self.limit {
+                self.push_item(&buffer, false);
+                buffer.clear();
+                count = 0;
+            }
+        }
+        if count > 0 {
+            self.push_item(&buffer, false);
+        }
+    }
+
+    fn finish(mut self) -> Vec<CompressionChunk> {
+        self.flush();
+        self.chunks
+    }
 }
 
 struct MainModelConfig {
@@ -385,6 +528,21 @@ fn read_auto_interval_layers(config_path: &Path) -> usize {
     usize::try_from(read_auto_interval_layers_raw(config_path)).unwrap_or(usize::MAX)
 }
 
+/// 上下文预算（tokens）；读取 `ai.context_budget`，缺省或非法时回退 500,000。
+fn read_context_budget(config_path: &Path) -> u64 {
+    let cfg = load_config(config_path);
+    let budget = cfg
+        .get("ai")
+        .and_then(|ai| ai.get("context_budget"))
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_CONTEXT_BUDGET);
+    if budget == 0 {
+        DEFAULT_CONTEXT_BUDGET
+    } else {
+        budget
+    }
+}
+
 impl AiService {
     #[allow(dead_code)] // 保留 ticket #2 的公开构造接口，供测试与无事件场景使用
     pub fn new(db_path: PathBuf, config_path: PathBuf) -> Result<Self, String> {
@@ -554,6 +712,7 @@ impl AiService {
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
+            "context_budget": read_context_budget(&self.inner.config_path),
             "personas": personas,
             "worldbooks": worldbooks,
             "sessions": sessions,
@@ -631,6 +790,16 @@ impl AiService {
                 "auto_ref_layers": auto_ref_layers as u64,
             }
         });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    /// 保存上下文预算（正整数 tokens），只写入 `ai.context_budget`，保留其它配置字段。
+    pub fn set_context_budget(&self, budget: i64) -> Result<Value, String> {
+        if budget <= 0 {
+            return Err("上下文预算必须为正整数（tokens）".into());
+        }
+        let patch = json!({ "ai": { "context_budget": budget as u64 } });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }
@@ -953,6 +1122,103 @@ impl AiService {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
         memory::injection_text_for_session(&conn, session_id, keyword_context)
+    }
+
+    /// 估算指定会话下一次主模型请求的上下文用量：返回 used / budget / percent / 分段明细。
+    ///
+    /// `pending_input` 是尚未持久化的下一条用户输入（用于发送前检查与输入中实时刷新）；
+    /// 非空时会作为下一条 user 消息进入最近消息窗口。工具定义计入总分。
+    pub fn context_usage(
+        &self,
+        session_id: i64,
+        pending_input: Option<&str>,
+    ) -> Result<Value, String> {
+        let rows = self.load_messages(session_id)?;
+        let mut conversation: Vec<ChatMessage> = rows
+            .iter()
+            .map(|row| ChatMessage::new(row.role.clone(), row.content.clone()))
+            .collect();
+        let pending = pending_input.map(str::trim).filter(|text| !text.is_empty());
+        if let Some(input) = pending {
+            conversation.push(ChatMessage::new("user", input));
+        }
+        let window = conversation_window(&conversation).to_vec();
+        self.build_context_usage_value(session_id, &window, pending)
+    }
+
+    fn build_context_usage_value(
+        &self,
+        session_id: i64,
+        window: &[ChatMessage],
+        keyword_input: Option<&str>,
+    ) -> Result<Value, String> {
+        let session = self.session_context(session_id)?;
+        let skill = read_skill(&self.inner.config_path);
+        let memory_rules = memory::memory_rules_prompt();
+        let conflict_rules = memory::MEMORY_CONFLICT_RULES;
+        let conversation_text = window
+            .iter()
+            .map(|message| message.content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut keyword_context = conversation_text.clone();
+        if let Some(input) = keyword_input.map(str::trim).filter(|text| !text.is_empty()) {
+            if !keyword_context.is_empty() {
+                keyword_context.push('\n');
+            }
+            keyword_context.push_str(input);
+        }
+        let memory_injection = {
+            let conn = self.inner.conn.lock().unwrap();
+            ensure_session_exists(&conn, session_id)?;
+            memory::injection_text_for_session(&conn, session_id, &keyword_context)?
+        };
+        let tools = main_tool_definitions();
+        let tools_text = serde_json::to_string(&tools).unwrap_or_default();
+        let worldbook = session.worldbook.unwrap_or_default();
+
+        let mut segments = Vec::new();
+        let mut push_segment = |key: &str, label: &str, text: &str| {
+            segments.push(json!({
+                "key": key,
+                "label": label,
+                "tokens": context::estimate_tokens(text),
+                "chars": context::char_count(text),
+            }));
+        };
+        push_segment("base_instruction", "基础角色扮演指令", BASE_ROLEPLAY_PROMPT);
+        push_segment("skill", "控制规则(Skill)", &skill);
+        push_segment("persona", "人设", &session.persona);
+        push_segment("worldbook", "世界书", &worldbook);
+        push_segment("table_rules", "表规则", memory_rules);
+        push_segment("conflict_rules", "记忆表使用说明", conflict_rules);
+        push_segment("memory_injection", "注入记忆表", &memory_injection);
+        push_segment("messages", "最近消息", &conversation_text);
+        push_segment("tools", "工具定义", &tools_text);
+
+        let used: usize = segments
+            .iter()
+            .map(|segment| segment["tokens"].as_u64().unwrap_or(0) as usize)
+            .sum();
+        let budget = read_context_budget(&self.inner.config_path);
+        let percent = if budget > 0 {
+            ((used as f64 / budget as f64) * 10000.0).round() / 100.0
+        } else {
+            0.0
+        };
+        Ok(json!({
+            "session_id": session_id,
+            "used": used,
+            "budget": budget,
+            "percent": percent,
+            "over_budget": used as u64 > budget,
+            "segments": segments,
+            "estimator": {
+                "cjk_chars_per_token": 1,
+                "other_chars_per_token": 4,
+                "includes_tool_definitions": true,
+            },
+        }))
     }
 
     /// 读取某会话的自动记忆整理调度状态（层计数、待处理/失败、上次摘要与参数）。
@@ -1791,8 +2057,13 @@ impl AiService {
         }
     }
 
-    /// 执行记忆模型工具：只读工具 + 写工具（普通整理权限）；错误转成模型可读结果。
-    fn execute_memory_tool_call(&self, session_id: i64, call: &ToolCall) -> String {
+    /// 执行记忆模型工具：只读工具 + 写工具（权限模式由管线内部传入，模型无法选择）。
+    fn execute_memory_tool_call_mode(
+        &self,
+        session_id: i64,
+        call: &ToolCall,
+        mode: MemoryWriteMode,
+    ) -> String {
         let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
             let conn = self.inner.conn.lock().unwrap();
             ensure_session_exists(&conn, session_id)?;
@@ -1804,7 +2075,7 @@ impl AiService {
                     session_id,
                     &call.function.name,
                     &args,
-                    MemoryWriteMode::AiNormal,
+                    mode,
                 )
             } else {
                 Err(format!(
@@ -1817,6 +2088,345 @@ impl AiService {
             Ok(value) => value.to_string(),
             Err(err) => json!({ "ok": false, "error": err }).to_string(),
         }
+    }
+
+    /// 执行普通整理模式下的记忆模型工具。
+    fn execute_memory_tool_call(&self, session_id: i64, call: &ToolCall) -> String {
+        self.execute_memory_tool_call_mode(session_id, call, MemoryWriteMode::AiNormal)
+    }
+
+    fn emit_compression_started(&self, session_id: i64, request_id: &str, attempt: usize) {
+        self.inner.events.emit(AiEvent::CompressionStarted {
+            session_id,
+            request_id: request_id.to_string(),
+            attempt,
+        });
+    }
+
+    fn emit_compression_succeeded(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        attempt: usize,
+        summary: &Value,
+    ) {
+        let number = |key: &str| {
+            summary
+                .get(key)
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        };
+        self.inner.events.emit(AiEvent::CompressionSucceeded {
+            session_id,
+            request_id: request_id.to_string(),
+            attempt,
+            summary: summary.clone(),
+            merged_rows: number("merged_rows"),
+            deleted_rows: number("deleted_rows"),
+            tokens_before: number("tokens_before"),
+            tokens_after: number("tokens_after"),
+            tokens_reduced: number("tokens_reduced"),
+        });
+    }
+
+    fn emit_compression_failed(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        attempt: usize,
+        message: &str,
+    ) {
+        self.inner.events.emit(AiEvent::CompressionFailed {
+            session_id,
+            request_id: request_id.to_string(),
+            attempt,
+            message: message.to_string(),
+        });
+    }
+
+    /// 压缩成功后同步推进 #8 调度基线，避免后台自动整理重复处理同一批消息。
+    fn mark_compression_baseline(&self, session_id: i64) -> Result<(), String> {
+        let total = self.count_layers(session_id)?;
+        let schedule = self.schedule_session_arc(session_id)?;
+        let snap = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            inner.snapshot.state = "idle".into();
+            inner.snapshot.processed_layers = total;
+            inner.snapshot.last_error = None;
+            inner.cancel = None;
+            inner.cancel_reason = None;
+            inner.spawned = false;
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.snapshot.clone()
+        };
+        self.persist_schedule_snapshot(session_id, &snap);
+        schedule.notify_all();
+        Ok(())
+    }
+
+    /// 单次压缩尝试：按 9 张表逐表分块读取当前行；纪要/恋爱日记表额外携带窗口外旧对话。
+    fn run_compression_attempt(
+        &self,
+        session_id: i64,
+        _request_id: &str,
+        _attempt: usize,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<CompressionAttemptResult, String> {
+        let cfg = require_memory_model_config(&self.inner.config_path)?;
+        let all_messages = self.load_messages(session_id)?;
+        let old_end = all_messages.len().saturating_sub(RECENT_MESSAGE_LIMIT);
+        let old_dialogue: Vec<String> = all_messages[..old_end]
+            .iter()
+            .map(|row| {
+                let speaker = if row.role == "assistant" { "AI" } else { "用户" };
+                format!("[消息 #{} {}] {}", row.id, speaker, row.content)
+            })
+            .collect();
+        let tools_chars = serde_json::to_string(&memory::memory_compression_tool_definitions())
+            .map(|text| context::char_count(&text))
+            .unwrap_or(0);
+        let fixed_chars = context::char_count(MEMORY_COMPRESSION_FIXED_RULES);
+        let mut total = CompressionAttemptResult::default();
+
+        for def in memory::tables() {
+            let rows = {
+                let conn = self.inner.conn.lock().unwrap();
+                ensure_session_exists(&conn, session_id)?;
+                memory::load_rows(&conn, session_id, def.id)?
+            };
+            let is_merge_table = matches!(def.id, "romance_diary" | "chronicle");
+            let row_items: Vec<String> = rows.iter().map(|row| row.to_json().to_string()).collect();
+            let dialogue_items: Vec<String> = if is_merge_table {
+                old_dialogue.clone()
+            } else {
+                Vec::new()
+            };
+            if row_items.is_empty() && dialogue_items.is_empty() {
+                continue;
+            }
+            let fixed_overhead =
+                fixed_chars + context::char_count(def.rules) + tools_chars + 2500;
+            let payload_limit = COMPRESSION_CHUNK_MAX_CHARS.min(
+                COMPRESSION_REQUEST_MAX_CHARS
+                    .saturating_sub(fixed_overhead)
+                    .max(1000),
+            );
+            let mut builder = CompressionChunkBuilder::new(payload_limit);
+            for item in &row_items {
+                builder.push_row(item);
+            }
+            for item in &dialogue_items {
+                builder.push_dialogue(item);
+            }
+            let chunks = builder.finish();
+            let chunk_total = chunks.len();
+            for (index, chunk) in chunks.into_iter().enumerate() {
+                if cancel.load(Ordering::SeqCst) {
+                    return Err("压缩记忆表已取消".into());
+                }
+                let rows_text = chunk.rows.join("\n");
+                let dialogue_text = if chunk.dialogue.is_empty() {
+                    None
+                } else {
+                    Some(chunk.dialogue.join("\n"))
+                };
+                let (system, user) = build_memory_compression_prompt(
+                    def.name,
+                    def.id,
+                    def.rules,
+                    &rows_text,
+                    dialogue_text.as_deref(),
+                    index + 1,
+                    chunk_total,
+                );
+                let result =
+                    self.run_compression_chunk(session_id, &cfg, system, user, cancel.clone())?;
+                total.chunks += 1;
+                total.rounds += result.rounds;
+                total.tool_calls += result.tool_calls;
+                total.inserted += result.inserted;
+                total.updated += result.updated;
+                total.deleted += result.deleted;
+                total.merged_rows += result.merged_rows;
+                total.deleted_rows += result.deleted_rows;
+            }
+        }
+        Ok(total)
+    }
+
+    /// 单个压缩分块的记忆模型工具循环：最多 20 轮，写工具固定使用 Compression 权限。
+    fn run_compression_chunk(
+        &self,
+        session_id: i64,
+        cfg: &MemoryModelConfig,
+        system_prompt: String,
+        user_prompt: String,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<CompressionChunkResult, String> {
+        let tools = memory::memory_compression_tool_definitions();
+        let mut messages = vec![
+            ChatMessage::system(system_prompt),
+            ChatMessage::new("user", user_prompt),
+        ];
+        let mut result = CompressionChunkResult::default();
+        let mut rounds = 0usize;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err("压缩记忆表已取消".into());
+            }
+            let request = ChatRequest {
+                base_url: cfg.base_url.clone(),
+                model: cfg.model.clone(),
+                api_key: cfg.api_key.clone(),
+                messages: messages.clone(),
+                tools: tools.clone(),
+            };
+            let response = self
+                .inner
+                .model
+                .chat_stream(request, cancel.clone(), &mut |_event| {})?;
+            if response.cancelled {
+                return Err("压缩记忆表已取消".into());
+            }
+            if response.tool_calls.is_empty() {
+                result.rounds = rounds;
+                return Ok(result);
+            }
+            rounds += 1;
+            if rounds > MAX_TOOL_ROUNDS {
+                return Err(format!(
+                    "压缩记忆表工具调用已超过 {MAX_TOOL_ROUNDS} 轮上限，已停止；请检查模型是否正确结束工具调用。"
+                ));
+            }
+            messages.push(ChatMessage {
+                role: "assistant".into(),
+                content: response.content.clone(),
+                tool_calls: response.tool_calls.clone(),
+                tool_call_id: None,
+            });
+            for call in &response.tool_calls {
+                result.tool_calls += 1;
+                let content = self.execute_memory_tool_call_mode(
+                    session_id,
+                    call,
+                    MemoryWriteMode::Compression,
+                );
+                if let Ok(value) = serde_json::from_str::<Value>(&content) {
+                    if value.get("ok").and_then(Value::as_bool) == Some(true) {
+                        let table = value
+                            .get("table")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        if call.function.name == memory::TOOL_TABLE_UPSERT {
+                            if let Some(rows) = value.get("rows").and_then(Value::as_array) {
+                                for row in rows {
+                                    if row.get("action").and_then(Value::as_str)
+                                        == Some("updated")
+                                    {
+                                        result.updated += 1;
+                                    } else {
+                                        result.inserted += 1;
+                                    }
+                                }
+                            }
+                        } else if call.function.name == memory::TOOL_TABLE_DELETE {
+                            let deleted = value
+                                .get("deleted")
+                                .and_then(Value::as_array)
+                                .map(Vec::len)
+                                .unwrap_or(0);
+                            result.deleted += deleted;
+                            if matches!(table, "romance_diary" | "chronicle") {
+                                result.merged_rows += deleted;
+                            } else {
+                                result.deleted_rows += deleted;
+                            }
+                        }
+                    }
+                }
+                messages.push(ChatMessage {
+                    role: "tool".into(),
+                    content,
+                    tool_calls: Vec::new(),
+                    tool_call_id: Some(call.id.clone()),
+                });
+            }
+        }
+    }
+
+    /// 发送/重新生成前的预算检查：超预算不截断，先运行记忆模型压缩；最多压缩两次，
+    /// 仍超则返回包含分段明细的可读错误并阻止主模型请求。
+    fn ensure_context_budget(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        window: &[ChatMessage],
+        keyword_input: Option<&str>,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<Value, String> {
+        let mut usage = self.build_context_usage_value(session_id, window, keyword_input)?;
+        if usage.get("over_budget").and_then(Value::as_bool) != Some(true) {
+            return Ok(usage);
+        }
+        for attempt in 1..=2 {
+            if cancel.load(Ordering::SeqCst) {
+                return Err("已停止生成".into());
+            }
+            let before_tokens = usage["used"].as_u64().unwrap_or(0) as usize;
+            self.emit_compression_started(session_id, request_id, attempt);
+            let gate = self.memory_gate(session_id);
+            let result = {
+                let _guard = gate.lock().unwrap();
+                let result = self.run_compression_attempt(
+                    session_id,
+                    request_id,
+                    attempt,
+                    cancel.clone(),
+                );
+                if result.is_ok() {
+                    let _ = self.mark_compression_baseline(session_id);
+                }
+                result
+            };
+            match result {
+                Ok(result) => {
+                    usage = self.build_context_usage_value(session_id, window, keyword_input)?;
+                    let after_tokens = usage["used"].as_u64().unwrap_or(0) as usize;
+                    let summary = json!({
+                        "ok": true,
+                        "attempt": attempt,
+                        "chunks": result.chunks,
+                        "rounds": result.rounds,
+                        "tool_calls": result.tool_calls,
+                        "inserted": result.inserted,
+                        "updated": result.updated,
+                        "deleted": result.deleted,
+                        "merged_rows": result.merged_rows,
+                        "deleted_rows": result.deleted_rows,
+                        "tokens_before": before_tokens,
+                        "tokens_after": after_tokens,
+                        "tokens_reduced": before_tokens.saturating_sub(after_tokens),
+                    });
+                    self.emit_compression_succeeded(session_id, request_id, attempt, &summary);
+                    if usage.get("over_budget").and_then(Value::as_bool) != Some(true) {
+                        return Ok(usage);
+                    }
+                }
+                Err(err) => {
+                    let message = format!("压缩记忆表失败：{err}");
+                    self.emit_compression_failed(session_id, request_id, attempt, &message);
+                    let used = usage["used"].as_u64().unwrap_or(0);
+                    let budget = usage["budget"].as_u64().unwrap_or(0);
+                    return Err(format!(
+                        "{message}（当前已用 {used} / 预算 {budget} tokens）。请检查记忆模型配置或网络后重试，或在 AI 设置中调整上下文预算；本次未发送，输入已保留。"
+                    ));
+                }
+            }
+        }
+        Err(context_budget_exceeded_message(&usage))
     }
 
     pub fn messages(&self, session_id: i64) -> Result<Value, String> {
@@ -2160,6 +2770,40 @@ impl AiService {
             return Err(err);
         }
 
+        let pre_history = match self.load_messages(session_id) {
+            Ok(rows) => rows,
+            Err(err) => {
+                self.end_generation(session_id, token);
+                self.inner.events.emit(AiEvent::Error {
+                    session_id,
+                    request_id: request_id.clone(),
+                    message: err.clone(),
+                });
+                return Err(err);
+            }
+        };
+        let mut pre_conversation: Vec<ChatMessage> = pre_history
+            .iter()
+            .map(|row| ChatMessage::new(row.role.clone(), row.content.clone()))
+            .collect();
+        pre_conversation.push(ChatMessage::new("user", content.clone()));
+        let pre_window = conversation_window(&pre_conversation).to_vec();
+        if let Err(err) = self.ensure_context_budget(
+            session_id,
+            &request_id,
+            &pre_window,
+            Some(&content),
+            &cancel,
+        ) {
+            self.end_generation(session_id, token);
+            self.inner.events.emit(AiEvent::Error {
+                session_id,
+                request_id: request_id.clone(),
+                message: err.clone(),
+            });
+            return Err(err);
+        }
+
         let user_message_id = match self.insert_message(session_id, "user", &content) {
             Ok(id) => id,
             Err(err) => {
@@ -2279,6 +2923,20 @@ impl AiService {
             .find(|row| row.role == "user")
             .map(|row| row.content.clone())
             .unwrap_or_default();
+        let pre_conversation: Vec<ChatMessage> = prior_history
+            .iter()
+            .map(|row| ChatMessage::new(row.role.clone(), row.content.clone()))
+            .collect();
+        let pre_window = conversation_window(&pre_conversation).to_vec();
+        if let Err(err) = self.ensure_context_budget(
+            session_id,
+            &request_id,
+            &pre_window,
+            Some(&current_input),
+            &cancel,
+        ) {
+            return finish_error(err);
+        }
         let result = self.run_tool_loop(
             session_id,
             &request_id,
@@ -2511,6 +3169,31 @@ fn main_tool_definitions() -> Vec<Value> {
     let mut definitions = toy_tool_definitions();
     definitions.extend(memory::memory_tool_definitions());
     definitions
+}
+
+fn context_budget_exceeded_message(usage: &Value) -> String {
+    let used = usage["used"].as_u64().unwrap_or(0);
+    let budget = usage["budget"].as_u64().unwrap_or(0);
+    let percent = usage["percent"].as_f64().unwrap_or(0.0);
+    let breakdown = usage["segments"]
+        .as_array()
+        .map(|segments| {
+            segments
+                .iter()
+                .map(|segment| {
+                    format!(
+                        "{} {} tokens",
+                        segment["label"].as_str().unwrap_or("分段"),
+                        segment["tokens"].as_u64().unwrap_or(0)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("、")
+        })
+        .unwrap_or_default();
+    format!(
+        "上下文超过预算，压缩 2 次后仍超出：已用 {used} / 预算 {budget} tokens（{percent}%）。分段占用：{breakdown}。本次未发送，输入已保留；请调高上下文预算或精简记忆表内容。"
+    )
 }
 
 fn required(value: &str, message: &str) -> Result<String, String> {
@@ -6327,5 +7010,1035 @@ mod tests {
             "超时跳过后新回合整理完成",
         );
         gate.release();
+    }
+
+    // -----------------------------------------------------------------------
+    // #9 上下文用量显示与超预算 AI 压缩
+    // -----------------------------------------------------------------------
+
+    fn usage_used(usage: &Value) -> u64 {
+        usage["used"].as_u64().expect("usage.used")
+    }
+
+    fn compression_request_count(model: &ScriptedModel) -> usize {
+        model
+            .requests()
+            .iter()
+            .filter(|request| {
+                request.messages.first().map(|message| {
+                    message.role == "system" && message.content.contains("独立记忆压缩模型")
+                }) == Some(true)
+            })
+            .count()
+    }
+
+    #[test]
+    fn context_budget_persists_and_usage_segments_sum_to_total_with_tools() {
+        let env = TempEnv::new("usage");
+        std::fs::write(
+            env.config(),
+            r#"{"port": 9001, "api_key": "keep-key", "extra": "keep"}"#,
+        )
+        .unwrap();
+        let svc = service(&env);
+        let state = svc.get_state().unwrap();
+        assert_eq!(state["context_budget"], 500_000);
+        assert!(svc.set_context_budget(0).is_err());
+        assert!(svc.set_context_budget(-5).is_err());
+        let state = svc.set_context_budget(12_345).unwrap();
+        assert_eq!(state["context_budget"], 12_345);
+        let reopened = service(&env);
+        assert_eq!(reopened.get_state().unwrap()["context_budget"], 12_345);
+        let cfg = read_config(&env.config());
+        assert_eq!(cfg["port"], 9001);
+        assert_eq!(cfg["api_key"], "keep-key");
+        assert_eq!(cfg["extra"], "keep");
+        assert_eq!(cfg["ai"]["context_budget"], 12_345);
+
+        let (svc2, _model, _sink) =
+            chat_service(&env, vec![Script::Chunks(vec!["你好".into()])]);
+        let (sid, _, _) = seed_session(&svc2);
+        svc2.set_context_budget(50_000).unwrap();
+        svc2.send_message(sid, "第一句话", "req-usage-1").unwrap();
+
+        let usage = svc2.context_usage(sid, Some("接下来")).unwrap();
+        assert_eq!(usage["budget"], 50_000);
+        assert!(usage["used"].as_u64().unwrap() > 0);
+        assert_eq!(usage["over_budget"], false);
+        let percent = usage["percent"].as_f64().unwrap();
+        let expected_percent =
+            ((usage_used(&usage) as f64 / 50_000.0) * 10_000.0).round() / 100.0;
+        assert!((percent - expected_percent).abs() < 0.001);
+        let segments = usage["segments"].as_array().unwrap();
+        let labels: Vec<&str> = segments
+            .iter()
+            .map(|segment| segment["label"].as_str().unwrap())
+            .collect();
+        for required in [
+            "控制规则(Skill)",
+            "人设",
+            "世界书",
+            "表规则",
+            "注入记忆表",
+            "最近消息",
+            "工具定义",
+        ] {
+            assert!(labels.contains(&required), "missing segment {required}: {labels:?}");
+        }
+        let sum: u64 = segments
+            .iter()
+            .map(|segment| segment["tokens"].as_u64().unwrap())
+            .sum();
+        assert_eq!(sum, usage_used(&usage), "segments must sum to total");
+        let tools_tokens = segments
+            .iter()
+            .find(|segment| segment["key"] == "tools")
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap();
+        assert!(tools_tokens > 0, "tool definitions must be included in total");
+
+        let usage_without_input = svc2.context_usage(sid, None).unwrap();
+        assert!(usage_used(&usage) > usage_used(&usage_without_input));
+        let messages_tokens_with = segments
+            .iter()
+            .find(|segment| segment["key"] == "messages")
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap();
+        let messages_tokens_without = usage_without_input["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["key"] == "messages")
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap();
+        assert!(messages_tokens_with > messages_tokens_without);
+
+        // 表格编辑后用量立即变化（注入记忆表分段）。
+        let before_edit = usage_used(&svc2.context_usage(sid, Some("接下来")).unwrap());
+        let row = valid_row_for("protagonist_info");
+        svc2.memory_upsert_rows(sid, "protagonist_info", &[row], MemoryWriteMode::User)
+            .unwrap();
+        let after_edit = svc2.context_usage(sid, Some("接下来")).unwrap();
+        assert!(usage_used(&after_edit) > before_edit);
+        let injected_tokens = after_edit["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["key"] == "memory_injection")
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap();
+        assert!(injected_tokens > 0);
+    }
+
+    #[test]
+    fn over_budget_triggers_compression_merges_diary_and_reports_summary() {
+        let env = TempEnv::new("compress-diary");
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call(
+                        "c1",
+                        "table_upsert",
+                        r#"{"table":"romance_diary","rows":[{"row_id":1,"日记内容":"短日记"}]}"#,
+                    ),
+                    tool_call(
+                        "c2",
+                        "table_delete",
+                        r#"{"table":"romance_diary","row_ids":[2]}"#,
+                    ),
+                ],
+            },
+            Script::Chunks(vec!["已合并".into()]),
+            Script::Chunks(vec!["主模型回复".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.set_memory_schedule(999, 3).unwrap();
+
+        let long_text = "长".repeat(380);
+        let mut diary1 = valid_row_for("romance_diary");
+        diary1["日记内容"] = json!(long_text);
+        let mut diary2 = valid_row_for("romance_diary");
+        diary2["关联角色"] = json!("另一位");
+        diary2["日记内容"] = json!("长".repeat(370));
+        let res = svc
+            .memory_upsert_rows(
+                sid,
+                "romance_diary",
+                &[diary1, diary2],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"].as_array().unwrap().len(), 2);
+
+        let pending = "Aria 今天";
+        let usage_before = svc.context_usage(sid, Some(pending)).unwrap();
+        assert_eq!(usage_before["over_budget"], false);
+        let budget = usage_used(&usage_before) - 1;
+        svc.set_context_budget(budget as i64).unwrap();
+        let usage_over = svc.context_usage(sid, Some(pending)).unwrap();
+        assert_eq!(usage_over["over_budget"], true);
+
+        let snapshot = svc
+            .send_message(sid, pending, "req-compress-diary")
+            .unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), pending.into()),
+                ("assistant".into(), "主模型回复".into())
+            ]
+        );
+        assert_eq!(model.requests().len(), 3, "compression loop + main request");
+        let compression_requests: Vec<ChatRequest> = model
+            .requests()
+            .into_iter()
+            .filter(|request| {
+                request.messages.first().map(|message| {
+                    message.role == "system" && message.content.contains("独立记忆压缩模型")
+                }) == Some(true)
+            })
+            .collect();
+        assert_eq!(compression_requests.len(), 2);
+        assert!(compression_requests[0].messages[1].content.contains("【当前表】恋爱日记表"));
+        assert!(compression_requests[0].messages[1].content.contains(&long_text));
+        let tool_names: Vec<&str> = compression_requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool["function"]["name"].as_str().unwrap())
+            .collect();
+        assert!(tool_names.contains(&"table_upsert"));
+        assert!(tool_names.contains(&"table_delete"));
+
+        // 合并后旧行 2 被删除，行 1 保留短内容；原消息保留。
+        let rows = svc.memory_table_rows(sid, "romance_diary").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["row_id"], 1);
+        assert_eq!(rows["rows"][0]["日记内容"], "短日记");
+
+        let events = sink.events();
+        let started: Vec<usize> = events
+            .iter()
+            .filter_map(|event| match event {
+                AiEvent::CompressionStarted { attempt, .. } => Some(*attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started, vec![1]);
+        let succeeded = events
+            .iter()
+            .find_map(|event| match event {
+                AiEvent::CompressionSucceeded {
+                    merged_rows,
+                    deleted_rows,
+                    tokens_before,
+                    tokens_after,
+                    tokens_reduced,
+                    summary,
+                    attempt,
+                    ..
+                } => Some((
+                    *attempt,
+                    *merged_rows,
+                    *deleted_rows,
+                    *tokens_before,
+                    *tokens_after,
+                    *tokens_reduced,
+                    summary.clone(),
+                )),
+                _ => None,
+            })
+            .expect("compression succeeded event");
+        assert_eq!(succeeded.0, 1);
+        assert_eq!(succeeded.1, 1, "merged diary row count");
+        assert_eq!(succeeded.2, 0, "other deleted rows");
+        assert!(succeeded.3 > succeeded.4, "tokens must be reduced");
+        assert_eq!(succeeded.5, succeeded.3 - succeeded.4);
+        assert_eq!(succeeded.6["updated"], 1);
+        assert!(succeeded.6["tokens_reduced"].as_u64().unwrap() > 0);
+        let usage_after = svc.context_usage(sid, None).unwrap();
+        assert_eq!(usage_after["over_budget"], false);
+    }
+
+    #[test]
+    fn compression_tool_loop_enforces_permissions_and_allows_merge_delete_rules() {
+        let env = TempEnv::new("compress-perm");
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call(
+                        "r1",
+                        "table_upsert",
+                        r#"{"table":"romance_targets","rows":[{"姓名":"新人","性别":"女","生日":"2000-01-02","一句话介绍":"新人","外貌特征":"无","身份":"学生","语言风格和口癖":"无","对主角态度":"关系：朋友；态度：友好","过往经历":"无","最近亲密互动":"无"}]}"#,
+                    ),
+                    tool_call(
+                        "r2",
+                        "table_delete",
+                        r#"{"table":"romance_targets","row_ids":[1]}"#,
+                    ),
+                ],
+            },
+            Script::Chunks(vec!["跳过恋爱对象表".into()]),
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "p1",
+                    "table_delete",
+                    r#"{"table":"present_characters","row_ids":[1]}"#,
+                )],
+            },
+            Script::Chunks(vec!["删除在场角色".into()]),
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "i1",
+                    "table_delete",
+                    r#"{"table":"instant_physiology","row_ids":[1]}"#,
+                )],
+            },
+            Script::Chunks(vec!["删除即时生理".into()]),
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call(
+                        "d1",
+                        "table_upsert",
+                        r#"{"table":"romance_diary","rows":[{"row_id":1,"日记内容":"合并后短日记"}]}"#,
+                    ),
+                    tool_call(
+                        "d2",
+                        "table_delete",
+                        r#"{"table":"romance_diary","row_ids":[2]}"#,
+                    ),
+                ],
+            },
+            Script::Chunks(vec!["合并日记".into()]),
+            Script::Chunks(vec!["主模型回复".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.set_memory_schedule(999, 3).unwrap();
+
+        let mut target = valid_row_for("romance_targets");
+        target["姓名"] = json!("Bob");
+        svc.memory_upsert_rows(sid, "romance_targets", &[target], MemoryWriteMode::User)
+            .unwrap();
+        let mut present = valid_row_for("present_characters");
+        present["当前状态"] = json!("很".repeat(200));
+        let mut instant = valid_row_for("instant_physiology");
+        instant["胸部"] = json!("胸".repeat(30));
+        svc.memory_upsert_rows(sid, "present_characters", &[present], MemoryWriteMode::User)
+            .unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "instant_physiology",
+            &[instant],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let mut diary1 = valid_row_for("romance_diary");
+        diary1["日记内容"] = json!("长".repeat(380));
+        let mut diary2 = valid_row_for("romance_diary");
+        diary2["日记内容"] = json!("长".repeat(370));
+        svc.memory_upsert_rows(
+            sid,
+            "romance_diary",
+            &[diary1, diary2],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+
+        let pending = "Aria 的故事";
+        let before = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.set_context_budget((before - 1) as i64).unwrap();
+        let snapshot = svc.send_message(sid, pending, "req-perm").unwrap();
+        assert_eq!(contents(&snapshot).len(), 2);
+        assert!(compression_request_count(&model) >= 8);
+        assert_eq!(model.requests().len(), 9);
+
+        // 工具结果里能看到压缩模式拒绝新增/删除的明确错误。
+        let tool_results: Vec<String> = model
+            .requests()
+            .iter()
+            .flat_map(|request| {
+                request
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == "tool")
+                    .map(|message| message.content.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            tool_results
+                .iter()
+                .any(|content| content.contains("压缩模式下恋爱对象表只允许改写已有行，不允许新增行")),
+            "missing insert rejection: {tool_results:?}"
+        );
+        assert!(
+            tool_results
+                .iter()
+                .any(|content| content.contains("压缩模式下恋爱对象表禁止删除，只能改写已有字段")),
+            "missing delete rejection: {tool_results:?}"
+        );
+
+        assert_eq!(
+            svc.memory_table_rows(sid, "romance_targets")
+                .unwrap()["total_rows"],
+            1
+        );
+        assert_eq!(
+            svc.memory_table_rows(sid, "present_characters")
+                .unwrap()["total_rows"],
+            0
+        );
+        assert_eq!(
+            svc.memory_table_rows(sid, "instant_physiology")
+                .unwrap()["total_rows"],
+            0
+        );
+        let diary = svc.memory_table_rows(sid, "romance_diary").unwrap();
+        assert_eq!(diary["total_rows"], 1);
+        assert_eq!(diary["rows"][0]["row_id"], 1);
+        assert_eq!(diary["rows"][0]["日记内容"], "合并后短日记");
+
+        let summary = sink
+            .events()
+            .iter()
+            .find_map(|event| match event {
+                AiEvent::CompressionSucceeded {
+                    merged_rows,
+                    deleted_rows,
+                    tokens_reduced,
+                    ..
+                } => Some((*merged_rows, *deleted_rows, *tokens_reduced)),
+                _ => None,
+            })
+            .expect("compression summary");
+        assert_eq!(summary.0, 1, "diary row merged away");
+        assert_eq!(summary.1, 2, "present + instant deleted");
+        assert!(summary.2 > 0);
+    }
+
+    #[test]
+    fn compression_includes_out_of_window_dialogue_and_preserves_recent_messages() {
+        let env = TempEnv::new("compress-window");
+        let mut scripts = Vec::new();
+        for i in 1..=6 {
+            scripts.push(Script::Chunks(vec![format!("回复消息{i}")]));
+        }
+        scripts.extend(vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "p1",
+                    "table_upsert",
+                    r#"{"table":"protagonist_info","rows":[{"row_id":1,"近况":"短近况"}]}"#,
+                )],
+            },
+            Script::Chunks(vec!["压缩完成".into()]),
+            Script::Chunks(vec!["日记无变化".into()]),
+            Script::Chunks(vec!["纪要无变化".into()]),
+            Script::Chunks(vec!["最终回复".into()]),
+        ]);
+        let (svc, model, _sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        svc.set_memory_schedule(999, 3).unwrap();
+
+        // 记忆模型未配置时先发送 6 个来回（12 条消息），不触发自动整理。
+        for i in 1..=6 {
+            svc.send_message(sid, &format!("用户消息{i}"), &format!("req-seed-{i}"))
+                .unwrap();
+        }
+        let before_messages = contents(&svc.messages(sid).unwrap());
+        assert_eq!(before_messages.len(), 12);
+        configure_memory_model(&svc);
+
+        let mut protagonist = valid_row_for("protagonist_info");
+        protagonist["近况"] = json!("近".repeat(190));
+        svc.memory_upsert_rows(
+            sid,
+            "protagonist_info",
+            &[protagonist],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let pending = "新消息";
+        let before_used = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.set_context_budget((before_used - 1) as i64).unwrap();
+
+        let snapshot = svc.send_message(sid, pending, "req-window-compress").unwrap();
+        assert_eq!(contents(&snapshot).len(), 14);
+        let after_messages = contents(&snapshot);
+        assert_eq!(
+            &after_messages[..12],
+            &before_messages[..],
+            "original messages must never be deleted or changed"
+        );
+        assert_eq!(after_messages[12], ("user".into(), pending.into()));
+        assert_eq!(after_messages[13], ("assistant".into(), "最终回复".into()));
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(
+            state["processed_layers"], 12,
+            "compression advances the schedule baseline before the new exchange"
+        );
+
+        let requests = model.requests();
+        let compression_requests: Vec<&ChatRequest> = requests
+            .iter()
+            .filter(|request| {
+                request.messages.first().map(|message| {
+                    message.role == "system" && message.content.contains("独立记忆压缩模型")
+                }) == Some(true)
+            })
+            .collect();
+        assert_eq!(compression_requests.len(), 4, "protagonist + diary + chronicle chunks");
+        // 窗口外旧对话进入纪要/恋爱日记压缩请求；最近 10 条消息从未进入压缩请求。
+        for table_keyword in ["恋爱日记表", "纪要表"] {
+            let request = compression_requests
+                .iter()
+                .find(|request| {
+                    request.messages.len() > 1
+                        && request.messages[1]
+                            .content
+                            .contains(&format!("【当前表】{table_keyword}"))
+                })
+                .unwrap_or_else(|| panic!("missing compression request for {table_keyword}"));
+            let prompt = request
+                .messages
+                .iter()
+                .map(|message| message.content.as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(prompt.contains("用户消息1"), "{table_keyword} missing old user");
+            assert!(prompt.contains("回复消息1"), "{table_keyword} missing old assistant");
+            assert!(!prompt.contains("用户消息2"), "{table_keyword} leaked recent message");
+            assert!(!prompt.contains("回复消息2"), "{table_keyword} leaked recent message");
+            assert!(!prompt.contains("用户消息6"), "{table_keyword} leaked recent message");
+        }
+        let protagonist_request = compression_requests
+            .iter()
+            .find(|request| {
+                request.messages.len() > 1
+                    && request.messages[1].content.contains("【当前表】主角信息表")
+            })
+            .unwrap();
+        assert!(!protagonist_request
+            .messages
+            .iter()
+            .any(|message| message.content.contains("用户消息1")));
+        let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
+        assert_eq!(rows["rows"][0]["近况"], "短近况");
+    }
+
+    #[test]
+    fn oversized_table_is_split_into_bounded_compression_requests() {
+        let env = TempEnv::new("compress-chunks");
+        let mut scripts = vec![Script::ToolCalls {
+            content: vec![],
+            calls: vec![tool_call(
+                "del-all",
+                "table_delete",
+                r#"{"table":"present_characters","row_ids":[1,2,3,4,5]}"#,
+            )],
+        }];
+        for _ in 0..20 {
+            scripts.push(Script::Chunks(vec!["本块压缩完成".into()]));
+        }
+        let (svc, model, _sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.set_memory_schedule(999, 3).unwrap();
+
+        let mut rows = Vec::new();
+        for i in 1..=5 {
+            let mut row = valid_row_for("present_characters");
+            row["姓名"] = json!(format!("角色{i}"));
+            for field in [
+                "当前状态",
+                "上装",
+                "下装",
+                "内衣/内裤",
+                "袜子",
+                "鞋子",
+                "饰品",
+            ] {
+                row[field] = json!(format!("{field}长文本{}", "字".repeat(280)));
+            }
+            rows.push(row);
+        }
+        svc.memory_upsert_rows(sid, "present_characters", &rows, MemoryWriteMode::User)
+            .unwrap();
+        let pending = "你好";
+        let before = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.set_context_budget((before - 1) as i64).unwrap();
+
+        let snapshot = svc.send_message(sid, pending, "req-chunks").unwrap();
+        assert_eq!(contents(&snapshot).len(), 2);
+        let requests = model.requests();
+        let compression_requests: Vec<&ChatRequest> = requests
+            .iter()
+            .filter(|request| {
+                request.messages.first().map(|message| {
+                    message.role == "system" && message.content.contains("独立记忆压缩模型")
+                }) == Some(true)
+            })
+            .collect();
+        assert!(
+            compression_requests.len() > 1,
+            "oversized table must produce multiple bounded requests, got {}",
+            compression_requests.len()
+        );
+        for request in &compression_requests {
+            let tools_text = serde_json::to_string(&request.tools).unwrap();
+            let total_chars: usize = request
+                .messages
+                .iter()
+                .map(|message| context::char_count(&message.content))
+                .sum::<usize>()
+                + context::char_count(&tools_text);
+            assert!(
+                total_chars <= COMPRESSION_REQUEST_MAX_CHARS,
+                "compression request exceeded bound: {total_chars} > {COMPRESSION_REQUEST_MAX_CHARS}"
+            );
+            let user_prompt = &request.messages[1].content;
+            let rows_payload = user_prompt
+                .split("【本批记忆表行】\n")
+                .nth(1)
+                .unwrap_or("")
+                .split("\n\n【")
+                .next()
+                .unwrap_or("");
+            assert!(
+                context::char_count(rows_payload) <= COMPRESSION_CHUNK_MAX_CHARS,
+                "chunk payload exceeded bound: {}",
+                context::char_count(rows_payload)
+            );
+        }
+        // 五行被分到多个请求中，且所有行均被覆盖。
+        let all_prompts: String = compression_requests
+            .iter()
+            .map(|request| request.messages[1].content.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        for i in 1..=5 {
+            assert!(all_prompts.contains(&format!("角色{i}")));
+        }
+        assert!(
+            compression_requests.len() >= 2,
+            "rows must not fit into a single request"
+        );
+        assert_eq!(
+            svc.memory_table_rows(sid, "present_characters")
+                .unwrap()["total_rows"],
+            0
+        );
+    }
+
+    #[test]
+    fn second_compression_attempt_runs_when_first_still_over_budget() {
+        let env = TempEnv::new("compress-twice");
+
+        let present_short = json!({
+            "row_id": 1,
+            "当前状态": "短",
+            "内心想法": "短",
+            "下一步打算": "短",
+            "当前穿搭": "短",
+            "上装": "短",
+            "下装": "短",
+            "内衣/内裤": "短",
+            "袜子": "短",
+            "鞋子": "短",
+            "饰品": "短"
+        });
+        let instant_short = json!({
+            "row_id": 1,
+            "胸部": "平稳",
+            "下体": "平稳",
+            "口穴": "未变化",
+            "菊穴": "未变化",
+            "其他部位": "正常"
+        });
+
+        let scripts = vec![
+            // attempt 1：压缩在场角色表，但即时生理反应表不变。
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "p1",
+                    "table_upsert",
+                    r#"{"table":"present_characters","rows":[{"row_id":1,"当前状态":"短","内心想法":"短","下一步打算":"短","当前穿搭":"短","上装":"短","下装":"短","内衣/内裤":"短","袜子":"短","鞋子":"短","饰品":"短"}]}"#,
+                )],
+            },
+            Script::Chunks(vec!["在场表已压缩".into()]),
+            Script::Chunks(vec!["即时表无变化".into()]),
+            // attempt 2：在场表已短，压缩即时生理反应表。
+            Script::Chunks(vec!["在场表无需再压".into()]),
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "i1",
+                    "table_upsert",
+                    r#"{"table":"instant_physiology","rows":[{"row_id":1,"胸部":"平稳","下体":"平稳","口穴":"未变化","菊穴":"未变化","其他部位":"正常"}]}"#,
+                )],
+            },
+            Script::Chunks(vec!["即时表已压缩".into()]),
+            Script::Chunks(vec!["主模型回复".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.set_memory_schedule(999, 3).unwrap();
+
+        let mut present_big = valid_row_for("present_characters");
+        for field in [
+            "当前状态",
+            "内心想法",
+            "下一步打算",
+            "当前穿搭",
+            "上装",
+            "下装",
+            "内衣/内裤",
+            "袜子",
+            "鞋子",
+            "饰品",
+        ] {
+            let max_len = if matches!(
+                field,
+                "当前状态" | "上装" | "下装" | "内衣/内裤" | "袜子" | "鞋子" | "饰品"
+            ) {
+                300
+            } else {
+                100
+            };
+            present_big[field] = json!("长".repeat(max_len));
+        }
+        let mut instant_big = valid_row_for("instant_physiology");
+        instant_big["胸部"] = json!("胸".repeat(30));
+        instant_big["下体"] = json!("下".repeat(30));
+        instant_big["口穴"] = json!("口".repeat(20));
+        instant_big["菊穴"] = json!("菊".repeat(20));
+        instant_big["其他部位"] = json!("他".repeat(30));
+
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[present_big.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "instant_physiology",
+            &[instant_big.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let pending = "测试";
+        let used_big = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[present_short.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let used_present_short = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[present_big.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "instant_physiology",
+            &[instant_big.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        // 计算两表都变短后的用量作为预算：第一次压缩后仍超，第二次后刚好通过。
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[present_short.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "instant_physiology",
+            &[instant_short.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let used_both_short = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[present_big.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "instant_physiology",
+            &[instant_big.clone()],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        assert!(used_big > used_present_short);
+        assert!(used_present_short > used_both_short);
+        svc.set_context_budget(used_both_short as i64).unwrap();
+
+        let snapshot = svc.send_message(sid, pending, "req-twice").unwrap();
+        assert_eq!(contents(&snapshot).len(), 2);
+        assert_eq!(model.requests().len(), 7);
+        let attempts: Vec<usize> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                AiEvent::CompressionStarted { attempt, .. } => Some(*attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attempts, vec![1, 2]);
+        let succeeded: Vec<(usize, usize)> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                AiEvent::CompressionSucceeded {
+                    attempt,
+                    tokens_reduced,
+                    ..
+                } => Some((*attempt, *tokens_reduced)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(succeeded.len(), 2);
+        assert_eq!(succeeded[0].0, 1);
+        assert!(succeeded[0].1 > 0);
+        assert_eq!(succeeded[1].0, 2);
+        assert!(succeeded[1].1 > 0);
+    }
+
+    #[test]
+    fn still_over_budget_after_two_attempts_blocks_send_with_breakdown() {
+        let env = TempEnv::new("compress-block");
+        let scripts = vec![
+            Script::Chunks(vec!["无变化1".into()]),
+            Script::Chunks(vec!["无变化2".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.set_memory_schedule(999, 3).unwrap();
+        svc.memory_upsert_rows(
+            sid,
+            "present_characters",
+            &[valid_row_for("present_characters")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        svc.set_context_budget(1).unwrap();
+
+        let err = svc
+            .send_message(sid, "这条不会发送", "req-block")
+            .unwrap_err();
+        assert!(err.contains("上下文超过预算"), "{err}");
+        assert!(err.contains("压缩 2 次后仍超出"), "{err}");
+        assert!(err.contains("分段占用"), "{err}");
+        assert!(err.contains("控制规则(Skill)"), "{err}");
+        assert!(err.contains("注入记忆表"), "{err}");
+        assert!(err.contains("最近消息"), "{err}");
+        assert!(err.contains("工具定义"), "{err}");
+        assert!(err.contains("本次未发送"), "{err}");
+
+        // 只发生两次压缩请求，没有主模型请求，也没有持久化用户输入。
+        assert_eq!(model.requests().len(), 2);
+        assert_eq!(compression_request_count(&model), 2);
+        assert!(svc.messages(sid).unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let attempts: Vec<usize> = sink
+            .events()
+            .iter()
+            .filter_map(|event| match event {
+                AiEvent::CompressionStarted { attempt, .. } => Some(*attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attempts, vec![1, 2]);
+        let usage = svc.context_usage(sid, Some("这条不会发送")).unwrap();
+        assert_eq!(usage["over_budget"], true);
+    }
+
+    #[test]
+    fn unconfigured_or_failing_compression_returns_readable_error_and_allows_retry() {
+        let env = TempEnv::new("compress-retry");
+        let scripts = vec![
+            Script::Fail {
+                before: vec![],
+                error: "记忆模型请求超时".into(),
+            },
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "d1",
+                    "table_delete",
+                    r#"{"table":"romance_diary","row_ids":[1]}"#,
+                )],
+            },
+            Script::Chunks(vec!["已删除旧日记".into()]),
+            Script::Chunks(vec!["重试后的回复".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        svc.set_memory_schedule(999, 3).unwrap();
+        let mut diary = valid_row_for("romance_diary");
+        diary["日记内容"] = json!("长".repeat(380));
+        svc.memory_upsert_rows(sid, "romance_diary", &[diary], MemoryWriteMode::User)
+            .unwrap();
+        let pending = "Aria 继续";
+        let before = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
+        svc.set_context_budget((before - 1) as i64).unwrap();
+
+        // 记忆模型未配置：可读错误，不发送、不持久化用户消息。
+        let err = svc
+            .send_message(sid, pending, "req-unconfigured")
+            .unwrap_err();
+        assert!(err.contains("压缩记忆表失败"), "{err}");
+        assert!(err.contains("请先在 AI 设置中配置记忆模型"), "{err}");
+        assert!(err.contains("本次未发送"), "{err}");
+        assert!(model.requests().is_empty());
+        assert!(svc.messages(sid).unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        // 配置记忆模型后第一次压缩调用失败：可读错误并可重试。
+        configure_memory_model(&svc);
+        let err = svc
+            .send_message(sid, pending, "req-fail")
+            .unwrap_err();
+        assert!(err.contains("压缩记忆表失败"), "{err}");
+        assert!(err.contains("记忆模型请求超时"), "{err}");
+        assert!(err.contains("当前已用"), "{err}");
+        assert!(svc.messages(sid).unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            AiEvent::CompressionFailed { attempt: 1, message, .. } if message.contains("记忆模型请求超时")
+        )));
+
+        // 保留输入后重试成功。
+        let snapshot = svc.send_message(sid, pending, "req-retry").unwrap();
+        assert_eq!(
+            contents(&snapshot),
+            vec![
+                ("user".into(), pending.into()),
+                ("assistant".into(), "重试后的回复".into())
+            ]
+        );
+        assert_eq!(
+            svc.memory_table_rows(sid, "romance_diary")
+                .unwrap()["total_rows"],
+            0
+        );
+        assert_eq!(model.requests().len(), 4);
+    }
+
+    #[test]
+    fn usage_refreshes_after_memory_update_and_table_edits() {
+        let env = TempEnv::new("usage-refresh");
+        let scripts = vec![
+            Script::Chunks(vec!["回复".into()]),
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_call(
+                    "m1",
+                    "table_upsert",
+                    r#"{"table":"protagonist_info","rows":[{"姓名":"主角甲","性别":"男","生日":"2000-01-02","外貌特征":"短发","身份背景":"学生","近况":"刚醒来","瑟瑟能量":1}]}"#,
+                )],
+            },
+            Script::Chunks(vec!["整理完成".into()]),
+        ];
+        let (svc, _model, _sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        svc.set_memory_schedule(999, 3).unwrap();
+        svc.send_message(sid, "你好", "req-seed").unwrap();
+        assert_eq!(
+            svc.memory_table_rows(sid, "protagonist_info")
+                .unwrap()["total_rows"],
+            0
+        );
+        let before_update = usage_used(&svc.context_usage(sid, None).unwrap());
+        configure_memory_model(&svc);
+        svc.update_memory_now(sid, "mem-refresh").unwrap();
+        let after_update = svc.context_usage(sid, None).unwrap();
+        assert!(usage_used(&after_update) > before_update);
+        let injection_tokens = after_update["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["key"] == "memory_injection")
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap();
+        assert!(injection_tokens > 0);
+
+        // 表格编辑后用量立即刷新。
+        svc.memory_upsert_rows(
+            sid,
+            "protagonist_info",
+            &[json!({"row_id":1,"近况":"短"})],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let after_edit = usage_used(&svc.context_usage(sid, None).unwrap());
+        assert!(after_edit < usage_used(&after_update));
+        svc.memory_delete_rows(sid, "protagonist_info", &[1], MemoryWriteMode::User)
+            .unwrap();
+        let after_delete = svc.context_usage(sid, None).unwrap();
+        assert!(usage_used(&after_delete) < after_edit);
+        let injection_tokens = after_delete["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|segment| segment["key"] == "memory_injection")
+            .unwrap()["tokens"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(injection_tokens, 0);
     }
 }

@@ -100,6 +100,20 @@
   const aiMemoryRefLayers = $("aiMemoryRefLayers");
   const aiMemoryScheduleSaveBtn = $("aiMemoryScheduleSaveBtn");
   const aiMemoryScheduleSaved = $("aiMemoryScheduleSaved");
+  const aiUsage = $("aiUsage");
+  const aiUsageToggle = $("aiUsageToggle");
+  const aiUsageNumbers = $("aiUsageNumbers");
+  const aiUsagePercent = $("aiUsagePercent");
+  const aiUsageToggleHint = $("aiUsageToggleHint");
+  const aiUsageBar = $("aiUsageBar");
+  const aiUsageFill = $("aiUsageFill");
+  const aiUsageDetail = $("aiUsageDetail");
+  const aiUsageSegments = $("aiUsageSegments");
+  const aiCompressionBar = $("aiCompressionBar");
+  const aiCompressionStatus = $("aiCompressionStatus");
+  const aiContextBudget = $("aiContextBudget");
+  const aiContextBudgetSaveBtn = $("aiContextBudgetSaveBtn");
+  const aiContextBudgetSaved = $("aiContextBudgetSaved");
   const aiPersonaList = $("aiPersonaList");
   const aiPersonaAdd = $("aiPersonaAdd");
   const aiPersonaEditor = $("aiPersonaEditor");
@@ -191,6 +205,7 @@
     skill: "",
     auto_interval_layers: 2,
     auto_ref_layers: 3,
+    context_budget: 500000,
     personas: [],
     worldbooks: [],
     sessions: [],
@@ -219,7 +234,11 @@
   let aiMemorySkipBusy = false;
   let aiPendingSendText = null;
   let aiPendingSendSessionId = null;
+  let aiUsageToken = 0;
+  let aiUsageExpanded = false;
+  let aiUsageInputTimer = null;
   const aiMemoryStatusBySession = new Map();
+  const aiCompressionStatusBySession = new Map();
 
   for (let m = 1; m <= 10; m++) {
     const btn = document.createElement("button");
@@ -573,6 +592,7 @@
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
+      context_budget: positiveInt(raw && raw.context_budget, 500000),
       personas: list(raw && raw.personas),
       worldbooks: list(raw && raw.worldbooks),
       sessions: list(raw && raw.sessions),
@@ -850,6 +870,132 @@
     return `记忆表更新成功：${rounds} 轮工具调用，新增 ${inserted} 行，更新 ${updated} 行，删除 ${deleted} 行`;
   }
 
+  function formatCompressionSummary(payload) {
+    const merged = Number(payload && payload.merged_rows) || 0;
+    const deleted = Number(payload && payload.deleted_rows) || 0;
+    const reduced = Number(payload && payload.tokens_reduced) || 0;
+    const attempt = Number(payload && payload.attempt) || 1;
+    return `第 ${attempt} 次压缩完成：合并/删除 ${merged + deleted} 行，缩减 ${reduced} tokens`;
+  }
+
+  function renderUsage(usage) {
+    if (!usage || typeof usage !== "object") {
+      aiUsage.hidden = true;
+      aiUsageSegments.replaceChildren();
+      return;
+    }
+    aiUsage.hidden = false;
+    const used = Math.max(0, Number(usage.used) || 0);
+    const budget = Math.max(1, Number(usage.budget) || 500000);
+    const percent = Math.max(0, Number(usage.percent) || 0);
+    aiUsageNumbers.textContent = `${used.toLocaleString("en-US")} / ${budget.toLocaleString("en-US")} tokens`;
+    aiUsagePercent.textContent = `${percent.toFixed(2)}%`;
+    const clamped = Math.min(100, percent);
+    aiUsageFill.style.width = `${clamped}%`;
+    aiUsageBar.setAttribute("aria-valuenow", String(clamped));
+    const tone = used > budget ? "over" : percent >= 80 ? "warn" : "ok";
+    aiUsageBar.dataset.tone = tone;
+    aiUsagePercent.dataset.tone = tone;
+    aiUsageSegments.replaceChildren();
+    const segments = Array.isArray(usage.segments) ? usage.segments : [];
+    segments.forEach((segment) => {
+      const tokens = Math.max(0, Number(segment && segment.tokens) || 0);
+      const row = document.createElement("div");
+      row.className = "ai-usage-segment";
+      const label = document.createElement("span");
+      label.className = "ai-usage-segment-label";
+      label.textContent = (segment && (segment.label || segment.key)) || "分段";
+      const value = document.createElement("span");
+      value.className = "ai-usage-segment-tokens";
+      value.textContent = `${tokens.toLocaleString("en-US")} tokens`;
+      const bar = document.createElement("span");
+      bar.className = "ai-usage-segment-bar";
+      const fill = document.createElement("span");
+      fill.className = "ai-usage-segment-fill";
+      fill.style.width = `${used > 0 ? Math.min(100, (tokens / used) * 100) : 0}%`;
+      bar.appendChild(fill);
+      row.append(label, value, bar);
+      aiUsageSegments.appendChild(row);
+    });
+    aiUsageDetail.hidden = !aiUsageExpanded;
+    aiUsageToggle.setAttribute("aria-expanded", aiUsageExpanded ? "true" : "false");
+    aiUsageToggleHint.textContent = aiUsageExpanded ? "收起明细分段" : "展开明细分段";
+  }
+
+  async function refreshUsage(pendingOverride) {
+    if (!api) return;
+    const session = activeAiSession();
+    if (!session) {
+      aiUsageToken += 1;
+      renderUsage(null);
+      updateCompressionControls();
+      return;
+    }
+    const sessionId = session.id;
+    const pending =
+      typeof pendingOverride === "string" ? pendingOverride : aiInput.value || "";
+    const token = ++aiUsageToken;
+    try {
+      const usage = await api.ai_context_usage(
+        sessionId,
+        pending.trim() ? pending : null
+      );
+      if (token !== aiUsageToken || String(activeAiSessionId) !== String(sessionId)) return;
+      renderUsage(usage);
+    } catch (err) {
+      if (token !== aiUsageToken || String(activeAiSessionId) !== String(sessionId)) return;
+      renderUsage(null);
+    }
+  }
+
+  function setAiCompressionStatus(sessionId, next) {
+    if (sessionId == null) return;
+    const key = String(sessionId);
+    if (next == null) aiCompressionStatusBySession.delete(key);
+    else aiCompressionStatusBySession.set(key, next);
+    updateCompressionControls();
+  }
+
+  function updateCompressionControls() {
+    const session = activeAiSession();
+    const status = session
+      ? aiCompressionStatusBySession.get(String(session.id)) || null
+      : null;
+    aiCompressionBar.hidden = !(session && status);
+    if (!session || !status) {
+      aiCompressionStatus.textContent = "";
+      aiCompressionStatus.dataset.tone = "";
+      return;
+    }
+    aiCompressionStatus.dataset.tone = status.tone || "";
+    aiCompressionStatus.textContent = status.text || "";
+  }
+
+  function handleCompressionEvent(payload) {
+    const sessionId = payload.session_id;
+    if (sessionId == null) return;
+    if (payload.type === "compression_started") {
+      const attempt = Number(payload.attempt) || 1;
+      setAiCompressionStatus(sessionId, {
+        tone: "busy",
+        text: `正在压缩记忆表…（第 ${attempt}/2 次）`,
+      });
+    } else if (payload.type === "compression_succeeded") {
+      setAiCompressionStatus(sessionId, {
+        tone: "ok",
+        text: formatCompressionSummary(payload),
+      });
+      if (String(activeAiSessionId) === String(sessionId)) void refreshUsage();
+    } else if (payload.type === "compression_failed") {
+      setAiCompressionStatus(sessionId, {
+        tone: "error",
+        text: payload.message || "压缩记忆表失败",
+      });
+      if (String(activeAiSessionId) === String(sessionId)) void refreshUsage();
+    }
+    updateChatControls();
+  }
+
   function activeMemoryStatus() {
     const session = activeAiSession();
     if (!session) return null;
@@ -959,6 +1105,7 @@
     aiRegenerateBtn.hidden = !hasSession;
     aiRegenerateBtn.disabled = !aiReady || !hasSession || generatingHere || !canRegenerate();
     updateMemoryControls();
+    updateCompressionControls();
   }
 
   function aiClearGenerationState() {
@@ -1056,6 +1203,13 @@
         autoFailure: autoLike,
       });
     }
+    if (
+      (payload.type === "memory_update_succeeded" ||
+        payload.type === "memory_update_failed") &&
+      String(activeAiSessionId) === String(sessionId)
+    ) {
+      void refreshUsage();
+    }
     updateChatControls();
   }
 
@@ -1066,6 +1220,10 @@
       payload.type.startsWith("memory_update_")
     ) {
       handleMemoryUpdateEvent(payload);
+      return;
+    }
+    if (typeof payload.type === "string" && payload.type.startsWith("compression_")) {
+      handleCompressionEvent(payload);
       return;
     }
     if (payload.type !== "delta") return;
@@ -1081,13 +1239,25 @@
 
   function ensureAiEvents() {
     if (!aiEventReady && window.__TAURI__ && window.__TAURI__.event) {
-      aiEventReady = window.__TAURI__.event
-        .listen("ai_event", (event) => handleAiEvent(event && event.payload))
-        .catch((err) => {
-          console.error(err);
-          aiEventReady = null;
-          return null;
-        });
+      aiEventReady = Promise.all([
+        window.__TAURI__.event.listen("ai_event", (event) =>
+          handleAiEvent(event && event.payload)
+        ),
+        window.__TAURI__.event.listen("memory_tables_changed", (event) => {
+          const payload = event && event.payload;
+          const sessionId = payload && payload.session_id;
+          if (
+            sessionId != null &&
+            String(sessionId) === String(activeAiSessionId)
+          ) {
+            void refreshUsage();
+          }
+        }),
+      ]).catch((err) => {
+        console.error(err);
+        aiEventReady = null;
+        return null;
+      });
     }
     return aiEventReady || Promise.resolve();
   }
@@ -1149,6 +1319,7 @@
         aiMemoryRequestId = null;
       }
     } finally {
+      if (String(activeAiSessionId) === String(session.id)) void refreshUsage();
       updateChatControls();
     }
   }
@@ -1218,6 +1389,7 @@
         showAiError(message);
       }
     } finally {
+      if (String(activeAiSessionId) === String(session.id)) void refreshUsage();
       updateChatControls();
     }
   }
@@ -1306,6 +1478,8 @@
         text: "正在整理记忆…",
       });
     }
+    aiCompressionStatusBySession.delete(String(session.id));
+    updateCompressionControls();
     aiGenerating = true;
     aiGeneratingSessionId = session.id;
     aiCurrentRequestId = requestId;
@@ -1326,12 +1500,14 @@
       if (!snapshot || String(snapshot.session_id) !== String(activeAiSessionId)) {
         if (String(activeAiSessionId) === String(session.id)) {
           await loadAiMessages();
+          void refreshUsage();
         } else {
           updateChatControls();
         }
         return true;
       }
       renderAiMessages(snapshot.messages);
+      void refreshUsage();
       return true;
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return false;
@@ -1341,9 +1517,21 @@
       const memoryBlocked =
         message.startsWith("记忆整理失败") ||
         Boolean(statusAfter && statusAfter.autoFailure);
+      const contextBlocked =
+        message.startsWith("上下文超过预算") ||
+        message.startsWith("压缩记忆表失败");
       showAiError(message);
       if (String(activeAiSessionId) === String(session.id)) {
         aiInput.value = raw;
+        if (contextBlocked) {
+          aiUsageExpanded = true;
+        }
+        if (message.startsWith("上下文超过预算")) {
+          setAiCompressionStatus(session.id, {
+            tone: "error",
+            text: "压缩 2 次后仍超预算，已阻止发送",
+          });
+        }
         if (memoryBlocked) {
           aiPendingSendText = raw;
           aiPendingSendSessionId = session.id;
@@ -1362,6 +1550,7 @@
           });
         }
         await loadAiMessages();
+        void refreshUsage();
       }
       updateChatControls();
       return false;
@@ -1387,6 +1576,8 @@
     const lastRow = rows[rows.length - 1];
     if (lastRow && last && lastRow.dataset.id === String(last.id)) lastRow.remove();
 
+    aiCompressionStatusBySession.delete(String(session.id));
+    updateCompressionControls();
     aiGenerating = true;
     aiGeneratingSessionId = session.id;
     aiCurrentRequestId = requestId;
@@ -1409,12 +1600,24 @@
       } else {
         updateChatControls();
       }
+      void refreshUsage();
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return;
       aiClearGenerationState();
-      showAiError(errText(err));
+      const message = errText(err);
+      if (message.startsWith("上下文超过预算") || message.startsWith("压缩记忆表失败")) {
+        aiUsageExpanded = true;
+      }
+      if (message.startsWith("上下文超过预算")) {
+        setAiCompressionStatus(session.id, {
+          tone: "error",
+          text: "压缩 2 次后仍超预算，已阻止发送",
+        });
+      }
+      showAiError(message);
       if (String(activeAiSessionId) === String(session.id)) {
         await loadAiMessages();
+        void refreshUsage();
       }
       updateChatControls();
     }
@@ -1439,6 +1642,7 @@
       aiPlaceholder.hidden = false;
       aiChat.hidden = true;
       aiComposer.hidden = true;
+      renderUsage(null);
       aiPlaceholderTitle.textContent = "还没有会话";
       aiPlaceholderDesc.textContent = "先在设置中配置主模型并添加人设，然后新建会话。";
       aiRenameSessionBtn.disabled = true;
@@ -1559,6 +1763,9 @@
     for (const key of Array.from(aiMemoryStatusBySession.keys())) {
       if (!sessionKeys.has(key)) aiMemoryStatusBySession.delete(key);
     }
+    for (const key of Array.from(aiCompressionStatusBySession.keys())) {
+      if (!sessionKeys.has(key)) aiCompressionStatusBySession.delete(key);
+    }
     sessions.forEach((session) => {
       const status = statusFromMemoryState(session.memory_state);
       if (status) setAiMemoryStatus(session.id, status);
@@ -1587,6 +1794,8 @@
     } else {
       updateChatControls();
     }
+    updateCompressionControls();
+    void refreshUsage();
   }
 
   async function refreshAi() {
@@ -1606,6 +1815,8 @@
     aiModel.value = aiState.main_model.model || "";
     aiApiKey.value = aiState.main_model.api_key || "";
     aiModelSaved.hidden = true;
+    aiContextBudget.value = String(aiState.context_budget || 500000);
+    aiContextBudgetSaved.hidden = true;
   }
 
   function fillMemoryModelForm() {
@@ -1763,11 +1974,46 @@
       );
       if (next) applyAiState(next);
       aiModelSaved.hidden = false;
+      void refreshUsage();
     } catch (err) {
       showAiSettingsError(errText(err));
     } finally {
       aiBusy = false;
       aiModelSaveBtn.disabled = false;
+    }
+  });
+
+  aiContextBudget.addEventListener("input", () => {
+    aiContextBudgetSaved.hidden = true;
+    hideAiSettingsError();
+  });
+
+  aiContextBudgetSaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const rawBudget = aiContextBudget.value.trim();
+    if (!/^[1-9]\d*$/.test(rawBudget)) {
+      showAiSettingsError("上下文预算必须为正整数（tokens）。");
+      return;
+    }
+    const budget = Number(rawBudget);
+    if (!Number.isSafeInteger(budget) || budget < 1) {
+      showAiSettingsError("上下文预算超出可表示范围，请输入正整数。");
+      return;
+    }
+    aiBusy = true;
+    aiContextBudgetSaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_set_context_budget(budget);
+      if (next) applyAiState(next);
+      fillMainModelForm();
+      aiContextBudgetSaved.hidden = false;
+      void refreshUsage();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiContextBudgetSaveBtn.disabled = false;
     }
   });
 
@@ -2079,6 +2325,19 @@
     event.preventDefault();
     sendAiMessage();
   });
+  aiInput.addEventListener("input", () => {
+    clearTimeout(aiUsageInputTimer);
+    aiUsageInputTimer = setTimeout(() => {
+      aiUsageInputTimer = null;
+      void refreshUsage();
+    }, 250);
+  });
+  aiUsageToggle.addEventListener("click", () => {
+    aiUsageExpanded = !aiUsageExpanded;
+    aiUsageDetail.hidden = !aiUsageExpanded;
+    aiUsageToggle.setAttribute("aria-expanded", aiUsageExpanded ? "true" : "false");
+    aiUsageToggleHint.textContent = aiUsageExpanded ? "收起明细分段" : "展开明细分段";
+  });
 
   aiRenameSessionBtn.addEventListener("click", () => {
     const session = activeAiSession();
@@ -2361,6 +2620,9 @@
         invoke("ai_set_memory_model", { baseUrl, model, apiKey }),
       ai_copy_main_model_to_memory: () => invoke("ai_copy_main_model_to_memory"),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
+      ai_set_context_budget: (budget) => invoke("ai_set_context_budget", { budget }),
+      ai_context_usage: (sessionId, pendingInput) =>
+        invoke("ai_context_usage", { sessionId, pendingInput: pendingInput == null ? null : pendingInput }),
       ai_set_memory_schedule: (autoIntervalLayers, autoRefLayers) =>
         invoke("ai_set_memory_schedule", { autoIntervalLayers, autoRefLayers }),
       ai_memory_state: (sessionId) => invoke("ai_memory_state", { sessionId }),

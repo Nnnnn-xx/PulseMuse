@@ -73,6 +73,59 @@ pub fn build_memory_update_prompt(
     (system, user)
 }
 
+/// 单次压缩请求中动态内容（记忆表行 + 窗口外旧对话）的最大字符数。
+/// 压缩按表分块，超长表会被拆成多个请求，避免压缩提示词本身超限。
+pub const COMPRESSION_CHUNK_MAX_CHARS: usize = 6000;
+/// 单次压缩请求的总字符上限（消息文本 + 工具定义 + 固定规则/表规则的安全预算）。
+pub const COMPRESSION_REQUEST_MAX_CHARS: usize = 20_000;
+
+/// 压缩任务的固定系统规则（不由用户 Skill 编辑；压缩模式为管线内部状态）。
+pub const MEMORY_COMPRESSION_FIXED_RULES: &str = "你是独立记忆压缩模型，负责按记忆表规则压缩本会话记忆表并减少上下文占用。
+1. 当前是客户端管线内部启用的【压缩模式】，不是普通整理；只能通过 table_list、table_describe、table_read、table_upsert、table_delete 工具操作记忆表，不要输出对话回复。
+2. 每次请求只处理【当前表】。按该表规则压缩超长字段（保留关键事实、时间/态度/编码索引等格式约束），必要时合并重复旧行。
+3. 压缩权限：纪要表（chronicle）与恋爱日记表（romance_diary）允许插入、更新/合并旧行并删除被合并的旧行；在场角色表（present_characters）与即时生理反应表（instant_physiology）允许改写已有行并按原规则删除不在场行，不允许新增；其余表只允许改写已有行，不允许新增或删除旧行。
+4. 可把【窗口外旧对话】里尚未入表的内容补写进纪要表/恋爱日记表；最近 5 个来回（最多 10 条消息）保持原文不动，不要写入或压缩它们。
+5. 合并时保留最完整/最新的一行并删除被合并的旧行；编码索引不得复用。
+6. 遇到工具错误按错误文本修正参数后重试，不要放弃整个任务；单次请求最多 20 轮工具调用。完成后用简短中文总结改动。";
+
+/// 组装压缩任务的 `(system, user)` 提示词；只携带当前表规则与该表的一批行/旧对话。
+pub fn build_memory_compression_prompt(
+    table_name: &str,
+    table_id: &str,
+    rules: &str,
+    rows_text: &str,
+    old_dialogue_text: Option<&str>,
+    chunk_index: usize,
+    chunk_total: usize,
+) -> (String, String) {
+    let mut system = String::from(MEMORY_COMPRESSION_FIXED_RULES);
+    push_section(
+        &mut system,
+        &format!("当前表规则：{table_name}（{table_id}）"),
+        rules,
+    );
+    let mut user = format!(
+        "【当前表】{table_name}（{table_id}）\n【本批分块】第 {chunk_index} / {chunk_total} 块\n"
+    );
+    let rows = if rows_text.trim().is_empty() {
+        "（本表当前无行）"
+    } else {
+        rows_text.trim()
+    };
+    user.push_str("【本批记忆表行】\n");
+    user.push_str(rows);
+    user.push('\n');
+    if let Some(dialogue) = old_dialogue_text.filter(|text| !text.trim().is_empty()) {
+        user.push_str("\n【窗口外旧对话（最近 5 个来回之外，尚未入表的内容可补入本表）】\n");
+        user.push_str(dialogue.trim());
+        user.push('\n');
+    }
+    user.push_str(&format!(
+        "\n请只针对当前表（{table_id}）执行压缩：按表规则改写超长字段、合并/删除允许删除的旧行，或补写窗口外旧对话；使用 table_upsert / table_delete 工具完成，完成后输出简短中文说明。"
+    ));
+    (system, user)
+}
+
 /// 只保留最近 5 个来回（最多 10 条消息）用于主模型请求。
 pub fn conversation_window(messages: &[ChatMessage]) -> &[ChatMessage] {
     if messages.len() <= RECENT_MESSAGE_LIMIT {
