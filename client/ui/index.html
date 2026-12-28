@@ -236,6 +236,24 @@
             <button type="button" class="link-btn danger" id="aiDeleteSessionBtn">删除</button>
           </span>
         </div>
+        <div class="ai-usage" id="aiUsage" hidden>
+          <button type="button" class="ai-usage-toggle" id="aiUsageToggle" aria-expanded="false" aria-controls="aiUsageDetail">
+            <span class="ai-usage-title">上下文用量</span>
+            <span class="ai-usage-numbers" id="aiUsageNumbers">— / — tokens</span>
+            <span class="ai-usage-percent" id="aiUsagePercent">0%</span>
+            <span class="ai-usage-toggle-hint" id="aiUsageToggleHint">展开明细分段</span>
+          </button>
+          <div class="ai-usage-bar" id="aiUsageBar" role="progressbar" aria-label="上下文用量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="ai-usage-fill" id="aiUsageFill"></div>
+          </div>
+          <div class="ai-usage-detail" id="aiUsageDetail" hidden>
+            <div class="ai-usage-segments" id="aiUsageSegments"></div>
+            <p class="ai-usage-hint">估算规则：CJK 字符约 1 token/字，其他字符约 4 字符/token（向上取整）；包含工具定义。预算为客户端上限，不是模型真实窗口。</p>
+          </div>
+        </div>
+        <div class="ai-compression-bar" id="aiCompressionBar" hidden>
+          <span class="ai-compression-status" id="aiCompressionStatus" role="status" aria-live="polite"></span>
+        </div>
         <div class="ai-placeholder" id="aiPlaceholder">
           <p class="ai-placeholder-title" id="aiPlaceholderTitle">还没有会话</p>
           <p class="card-desc" id="aiPlaceholderDesc">先在设置中配置主模型并添加人设，然后新建会话。</p>
@@ -309,6 +327,17 @@
           <div class="modal-actions">
             <span class="form-hint" id="aiModelSaved" hidden>已保存</span>
             <button type="button" class="btn btn-primary" id="aiModelSaveBtn">保存</button>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="aiContextBudget">上下文预算（tokens，默认 500000）</label>
+            <span class="input-wrap">
+              <input type="number" id="aiContextBudget" min="1" step="1" value="500000" inputmode="numeric">
+            </span>
+            <p class="form-hint">客户端估算上限；超预算时先由记忆模型压缩记忆表（最多两次），仍超出则阻止发送并展示分项占用，不截断最近对话。</p>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiContextBudgetSaved" hidden>已保存</span>
+            <button type="button" class="btn btn-primary" id="aiContextBudgetSaveBtn">保存预算</button>
           </div>
         </section>
 
