@@ -1617,7 +1617,7 @@
     const parts = [];
     parts.push(location ? `地点 ${location}` : "地点 --");
     parts.push(curTime ? `时间 ${curTime}` : "时间 --");
-    aiHudContext.textContent = parts.join("\n");
+    aiHudContext.textContent = parts.join(" · ");
   }
 
   async function loadAiHudGlobalData(force = false) {
@@ -4450,9 +4450,9 @@
   }
 
   function setAiHudWidth(value) {
-    const width = clampWidth(value, 56, 160);
+    const width = clampWidth(value, 48, 120);
     aiWorkspace.style.setProperty("--ai-hud-width", `${width}px`);
-    storeWidth("pulsemuse.aiHudWidth", width);
+    storeWidth("pulsemuse.aiHudWidthV3", width);
   }
 
   function currentCssWidth(name, fallback) {
@@ -4497,7 +4497,7 @@
   function initAiResizers() {
     if (!aiWorkspace) return;
     setAiSidebarWidth(readStoredWidth("pulsemuse.aiSidebarWidth", 256));
-    setAiHudWidth(readStoredWidth("pulsemuse.aiHudWidth", 72));
+    setAiHudWidth(readStoredWidth("pulsemuse.aiHudWidthV3", 56));
     bindAiResizer(aiSidebarResizer, {
       direction: "left",
       get: () => currentCssWidth("--ai-sidebar-width", 256),
@@ -4505,7 +4505,7 @@
     });
     bindAiResizer(aiHudResizer, {
       direction: "right",
-      get: () => currentCssWidth("--ai-hud-width", 72),
+      get: () => currentCssWidth("--ai-hud-width", 56),
       set: setAiHudWidth,
     });
   }

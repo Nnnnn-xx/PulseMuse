@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "PulseMuse",
-        "width": 1500,
-        "height": 940,
+        "width": 1795,
+        "height": 1144,
         "minWidth": 1180,
         "minHeight": 760,
         "resizable": true,
