@@ -2710,7 +2710,8 @@ h2,
   color: var(--hud-text);
 }
 
-.ai-hud-open {
+.ai-hud-open,
+.ai-hud-stop {
   border: 1px solid var(--hud-border);
   background: transparent;
   color: var(--hud-pink-ink);
@@ -2721,7 +2722,8 @@ h2,
   cursor: pointer;
 }
 
-.ai-hud-open:hover {
+.ai-hud-open:hover,
+.ai-hud-stop:hover {
   background: var(--hud-pink-soft);
 }
 

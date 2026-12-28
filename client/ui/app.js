@@ -145,6 +145,7 @@
   const aiHudPanel = $("aiHudPanel");
   const aiHudTitle = $("aiHudTitle");
   const aiHudOpenMemory = $("aiHudOpenMemory");
+  const aiHudStopBtn = $("aiHudStopBtn");
   const aiHudCanvas = $("aiHudCanvas");
   const aiHudMiniCanvas = $("aiHudMiniCanvas");
   const aiHudContext = $("aiHudContext");
@@ -3272,6 +3273,23 @@
       renderAiControlStatus(state);
       void loadAiHudMemory(true);
       void loadAiHudGlobalData(true);
+    }
+  });
+
+  aiHudStopBtn.addEventListener("click", async () => {
+    if (!api) return;
+    aiHudStopBtn.disabled = true;
+    try {
+      hideAiError();
+      await api.stop();
+      aiControlState = { action: "stop", level: 0, seconds: 0 };
+      aiHudHistory = [];
+      aiHudHistoryLast = 0;
+      renderAiControlStatus(state);
+    } catch (err) {
+      showAiError(errText(err));
+    } finally {
+      aiHudStopBtn.disabled = false;
     }
   });
 

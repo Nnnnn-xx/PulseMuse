@@ -549,17 +549,8 @@ const ROMANCE_DIARY_RULES: &str = r#"恋爱对象日记表。仅记录恋爱对�
 2. 必须使用该角色自己的说话习惯和用词。
 3. 允许对主角行为过度解读、胡思乱想和自我纠结，但必须保持不确定性，可使用“也许”“可能”“该不会”等语气。
 
-【特殊格式要求】
-日记内容中会包含特殊的类型，比如一些划掉的句子或者词语，格式为：<span class="strikethrough">这是划掉的内容</span>，用于表达写下后反悔、想要抹去的文字。
-除此之外还有如下类型：
- - highlight: 黄色背景高亮，用来标记日记里最重要、需要一眼注意的关键信息
- - underline: 粉色虚线下划线，用于标注藏在文字里的细碎心事、隐晦在意的小事
- - emphasis: 粉红色加粗文字，用于当下情绪浓烈、内心强烈感慨的短句
- - handwritten: 手写体黑色文字，用于回忆片段、安静平缓的内心独白
- - messy: 稍微倾斜的手写体文字，用于慌乱、烦躁、心绪杂乱时写下的文字
- - censored：被涂黑的内容，仅限 2-5 个字，代表不愿直白写出、刻意隐瞒的私密词语
-它们的用法也是：<span class="此处类名">此处是需要作用的内容</span>
-注意：每次使用的特殊标记最多2-3种，且不得与上一日记重复。
+【格式要求】
+日记内容只写纯文本，不要使用 HTML 标签、Markdown 标记或 CSS 类名。需要表达划掉、强调、隐瞒等效果时，用普通文字描述，例如“（划掉）……”“（不想写出口）……”。
 
 【初始化】
 如有明确的关键情感事件，可插入对应日记。
@@ -926,7 +917,7 @@ pub fn memory_rules_prompt() -> &'static str {
 }
 
 pub fn memory_rules_prompt_ordered(order: &[String]) -> String {
-    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：");
+    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：\n所有字段只写纯文本，禁止 HTML 标签（如 <span>）、Markdown 标记或 CSS 类名；需要强调时用普通文字。");
     let mut seen = Vec::new();
     for id in order {
         if let Ok(def) = table_def(id) {
@@ -1257,6 +1248,29 @@ fn validate_diary_content(text: &str, column: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn strip_html_tags(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '<' {
+            let next = chars.get(i + 1).copied();
+            if next
+                .map(|c| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?')
+                .unwrap_or(false)
+            {
+                if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '>') {
+                    i += rel + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
 fn validate_column_value(col: &ColumnDef, value: &Value) -> Result<Value, String> {
     match col.kind {
         ColumnType::String | ColumnType::Text => {
@@ -1267,8 +1281,8 @@ fn validate_column_value(col: &ColumnDef, value: &Value) -> Result<Value, String
                     type_name(value)
                 ));
             };
-            let trimmed = text.trim();
-            let len = trimmed.chars().count();
+            let original = text.trim();
+            let len = original.chars().count();
             if let Some(max_len) = col.max_len {
                 if len > max_len {
                     return Err(format!(
@@ -1277,12 +1291,14 @@ fn validate_column_value(col: &ColumnDef, value: &Value) -> Result<Value, String
                     ));
                 }
             }
-            if col.required && trimmed.is_empty() {
+            if col.required && original.is_empty() {
                 return Err(format!("{} 不能为空", col.name));
             }
             if let Some(format) = col.format {
-                validate_format(format, col.name, trimmed)?;
+                validate_format(format, col.name, original)?;
             }
+            let cleaned = strip_html_tags(text);
+            let trimmed = cleaned.trim();
             Ok(Value::String(trimmed.to_string()))
         }
         ColumnType::Int => {
@@ -1626,6 +1642,11 @@ fn load_rows_map(
             return Err(format!("记忆表第 {row_id} 行 JSON 不是对象"));
         };
         let mut data = obj.clone();
+        for value in data.values_mut() {
+            if let Value::String(text) = value {
+                *text = strip_html_tags(text);
+            }
+        }
         data.insert("row_id".into(), json!(row_id));
         map.insert(
             row_id,
@@ -2718,7 +2739,8 @@ pub const MEMORY_MODEL_FIXED_RULES: &str = "你是独立记忆整理模型，只
 4. 普通整理模式下，恋爱日记表与纪要表禁止更新已有行，只能插入新行（纪要表编码索引为 AMxxxx 且不得重复）。
 5. 普通整理模式下，table_delete 只允许删除在场角色表与即时生理反应表的行；其他表禁止 AI 删除。
 6. 遇到未知列、类型/长度/格式/唯一键/权限错误时，按错误文本修正参数后重试，不要放弃整个任务。
-7. 一次整理最多 20 轮工具调用；完成后用简短中文总结本次新增、更新、删除了哪些行。";
+7. 一次整理最多 20 轮工具调用；完成后用简短中文总结本次新增、更新、删除了哪些行。
+8. 所有字段只写纯文本，禁止 HTML 标签（如 <span>）、Markdown 标记或 CSS 类名；需要强调时用普通文字。";
 
 // ---------------------------------------------------------------------------
 // 测试
@@ -2738,6 +2760,15 @@ mod tests {
 
     fn sample_row(_def: &MemoryTableDef, row_id: i64, pairs: &[(&str, Value)]) -> StoredRow {
         StoredRow::new(row_id, 1, map_of(pairs))
+    }
+
+    #[test]
+    fn memory_values_strip_html_tags() {
+        assert_eq!(
+            strip_html_tags("<span class=\"emphasis\">谁要听他的感想啊。</span>可手指没停"),
+            "谁要听他的感想啊。可手指没停"
+        );
+        assert_eq!(strip_html_tags("1 < 2 且 3 > 2"), "1 < 2 且 3 > 2");
     }
 
     #[test]
@@ -2802,7 +2833,7 @@ mod tests {
         assert!(rules_all.contains("好像不讨厌待在一起，但也说不好是习惯还是别的"));
         assert!(rules_all.contains("这段话是否可以被摄像头原样拍下来"));
         assert!(rules_all.contains("定制款银白色亮片吊带背心"));
-        assert!(rules_all.contains("<span class=\"strikethrough\">"));
+        assert!(rules_all.contains("只写纯文本"));
         assert!(rules_all.contains("性行为事实清单"));
         assert!(rules_all.contains("肤色、发型、发色、瞳色"));
         // 不含 SQL 示例或 TavernDB 运行字段。
