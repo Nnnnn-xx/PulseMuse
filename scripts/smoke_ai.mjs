@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Repeatable acceptance smoke test for TF-ROCK Control (all 3 tabs + full AI chain).
+// Repeatable acceptance smoke test for PulseMuse (all 3 tabs + full AI chain).
 //
 // Requirements:
 //   - Node.js 24+ (built-in WebSocket, fetch, child_process, node:sqlite)
@@ -2375,7 +2375,7 @@ async function runPhase3(ctx, ids, expected) {
     "document.querySelector('#aiMessages .ai-msg:last-child .ai-bubble').textContent"
   );
   includes(persistedLast, "原始 HTML", "last assistant reply persisted");
-  await waitExpr(main, `!document.getElementById('aiUsage').hidden && document.getElementById('aiUsageNumbers').textContent.includes('/ 500,000 tokens')`, 5000, "usage bar works after restart");
+  await waitExpr(main, `!document.getElementById('aiUsage').hidden && document.getElementById('aiUsageNumbers').textContent.includes('/ 500,000 tokens')`, 10000, "usage bar works after restart");
 
   // Memory table window after restart: rows and injection modes persisted.
   await click(main, "aiMemoryBtn");

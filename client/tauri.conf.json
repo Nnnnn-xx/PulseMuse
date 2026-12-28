@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "TF-ROCK 控制端",
+  "productName": "PulseMuse",
   "version": "0.1.0",
   "identifier": "com.tfrock.client",
   "build": {
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "TF-ROCK 控制端",
+        "title": "PulseMuse",
         "width": 1200,
         "height": 900,
         "minWidth": 1000,

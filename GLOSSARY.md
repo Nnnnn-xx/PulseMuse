@@ -1,4 +1,4 @@
-# TF-ROCK 控制端
+# PulseMuse
 
 TF-ROCK 蓝牙震动设备的桌面控制端，以及面向角色扮演的 AI 对话与外部接口。
 

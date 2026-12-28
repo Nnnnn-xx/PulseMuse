@@ -320,7 +320,7 @@ async fn memory_open_window(
     let url = format!("memory.html?session_id={session_id}");
     let script = format!("window.__TFROCK_MEMORY_SESSION_ID__ = {session_id};");
     WebviewWindowBuilder::new(&app, "memory", WebviewUrl::App(url.into()))
-        .title("记忆表")
+        .title("记忆表 · PulseMuse")
         .inner_size(1180.0, 800.0)
         .min_inner_size(900.0, 620.0)
         .resizable(true)
@@ -529,7 +529,7 @@ fn main() {
             }
         })
         .run(tauri::generate_context!())
-        .expect("启动 TF-ROCK 控制端失败");
+        .expect("启动 PulseMuse 失败");
 }
 
 #[cfg(test)]

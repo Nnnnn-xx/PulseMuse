@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues for this repo live in GitHub Issues (`Nnnnn-xx/TF-Rock-Control`), managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues for this repo live in GitHub Issues (`Nnnnn-xx/PulseMuse`), managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

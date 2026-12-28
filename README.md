@@ -1,6 +1,6 @@
-# tfrock
+# PulseMuse
 
-TF-ROCK（网易春风 App 里叫“岩石训练器”）蓝牙震动玩具的电脑端控制器：Rust 桌面客户端（单个 EXE，推荐）+ Python 库/命令行/本地 HTTP API。客户端包含角色扮演 AI 对话、9 张核心记忆表与 MCP 接口。
+PulseMuse 是 TF-ROCK（网易春风 App 里叫“岩石训练器”）蓝牙震动玩具的电脑端控制器：Rust 桌面客户端（单个 EXE，推荐）+ Python 库/命令行/本地 HTTP API。客户端包含角色扮演 AI 对话、9 张核心记忆表与 MCP 接口。
 
 协议逆向记录见 [docs/PROTOCOL.md](docs/PROTOCOL.md)；完整的逆向分析过程见 [docs/ANALYSIS.md](docs/ANALYSIS.md)；术语见 [GLOSSARY.md](GLOSSARY.md)；其它语言可参照协议文档重写。
 
