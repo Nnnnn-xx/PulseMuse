@@ -1,16 +1,16 @@
 # PulseMuse
 
-PulseMuse 是蓝牙互动设备的电脑端控制器，当前支持 TF-ROCK（网易春风 App 里叫“岩石训练器”），提供 Rust 桌面客户端（单个 EXE）。桌面客户端包含设备控制、AI 角色扮演对话、10 张核心记忆表与 MCP 接口，设备层按可扩展架构设计。
+PulseMuse 是蓝牙互动设备的桌面控制端，当前支持 TF-ROCK（网易春风 App 中的“岩石训练器”）。客户端使用 Rust + Tauri 2，打包为单个 EXE，包含设备控制、AI 角色扮演、记忆表、普通 HTTP 接口和 MCP 接口。
 
-协议逆向记录见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，完整分析过程见 [docs/ANALYSIS.md](docs/ANALYSIS.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。
+协议记录见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，分析过程见 [docs/ANALYSIS.md](docs/ANALYSIS.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。
 
-## 功能概览
+## 功能
 
-- **设备控制**：BLE 扫描与设备选择、手动强度（0–100，映射到设备 0–50）、预设模式 1–10、加热、波形序列（多步强度/时长，可循环）、声音共鸣（WASAPI 回环采集系统音量，按敏感度映射为震动强度）
-- **AI 角色扮演**：流式对话、Markdown 渲染、多会话、人设（含可选开场白）与世界书、AI 辅助写卡、可编辑系统提示词、共享控制规则与设备控制规则（Skill）、10 张记忆表（含全局数据表）、上下文用量与超预算压缩、思考强度、震动状态栏与可展开 HUD
-- **模型配置**：多供应商管理（名称、Base URL、API Key）、从供应商获取并勾选模型、模型列表、三个 AI 角色（主对话、记忆整理、辅助写卡）分别选择模型与默认思考强度
+- **设备控制**：BLE 扫描与设备选择、手动强度（界面 0–100，映射到设备 0–50）、预设模式 1–10、加热、波形序列（多步强度/时长，可循环）、声音共鸣（WASAPI 回环采集系统音量，按敏感度映射为震动强度）
+- **AI 角色扮演**：流式对话、Markdown 渲染、多会话、人设（含可选开场白）、主角卡、世界书、AI 辅助写卡、可编辑系统提示词、共享控制规则与设备控制规则、10 张记忆表（含全局数据表）、上下文用量与超预算压缩、思考强度、震动状态栏与展开面板
+- **模型配置**：管理多个供应商（名称、Base URL、API Key），从供应商获取并勾选模型，维护模型列表；主对话、记忆整理、辅助写卡三个角色分别选择模型和默认思考强度
 - **接口服务**：一个总开关，同一端口同时提供普通 HTTP 接口与 MCP 接口，共用端口和鉴权密钥；界面提供可一键复制的 AI 接入提示词
-- **外观**：浅色、深色、跟随系统，覆盖主界面、震动状态栏和记忆表窗口
+- **外观**：浅色、深色、跟随系统；窗口缩放时界面按比例缩放；AI 页三栏支持拖动调整宽度
 
 ## 当前支持的设备
 
@@ -18,20 +18,22 @@ PulseMuse 是蓝牙互动设备的电脑端控制器，当前支持 TF-ROCK（�
 |---|---|---|---|
 | TF-ROCK（网易春风“岩石训练器”） | BLE，广播名 `TF-ROCK` | 震动、预设模式 1–10、加热、波形序列、声音共鸣 | [docs/PROTOCOL.md](docs/PROTOCOL.md) / [skills/tfrock-control/SKILL.md](skills/tfrock-control/SKILL.md) |
 
-当前仅 TF-ROCK 已实现。控制页签可扫描附近蓝牙设备，选择设备与类型后连接；选择保存在 `config.json` 的 `device` 字段。后续设备放在 `client/src/devices/<name>/`，通过通用 `Device` 抽象接入；默认共享控制规则在 `skills/roleplay-control/SKILL.md`，可在 AI 设置中编辑，每个设备对应自己的控制 Skill，新增设备不需要改写现有工具、MCP、HTTP 或 AI 对话层。伸缩、旋转等新模式通过新增设备能力和动作接入。
+当前仅 TF-ROCK 已实现。控制页签可扫描附近蓝牙设备，选择设备与类型后连接，选择保存在 `config.json` 的 `device` 字段。
+
+后续设备放在 `client/src/devices/<name>/`，通过通用 `Device` 抽象接入。共享控制规则在 `skills/roleplay-control/SKILL.md`，可在 AI 设置中编辑；每个设备对应自己的控制 Skill。新增设备不需要改写现有工具、MCP、HTTP 或 AI 对话层；伸缩、旋转等新模式通过新增设备能力和动作接入。
 
 ## 项目结构
 
 ```
-client/              Rust 桌面客户端（Tauri 2 + WebView2，单 EXE）
-  src/               协议、BLE、声音采集、波形、AI 会话/模型/记忆表、工具层、HTTP 服务与 MCP
-  ui/                主界面与独立记忆表窗口
-scripts/smoke_ai.mjs           发布版 EXE 全链路验收脚本
-scripts/smoke/fake_openai.mjs  验收脚本内置的本地假 OpenAI 服务
-skills/roleplay-control/SKILL.md 共享角色扮演控制规则
-skills/tfrock-control/SKILL.md   TF-ROCK 设备控制规则
-skills/ble-protocol-analysis/SKILL.md 蓝牙协议分析流程
-docs/               协议文档、分析记录与 ADR
+client/                 Rust 桌面客户端（Tauri 2 + WebView2，单 EXE）
+  src/                  协议、BLE、声音采集、波形、AI 会话/模型/记忆表、工具层、HTTP 服务与 MCP
+  ui/                   主界面与独立记忆表窗口
+scripts/smoke_ai.mjs    发布版 EXE 全链路验收脚本
+scripts/smoke/          验收脚本内置的本地假 OpenAI 服务
+skills/roleplay-control/SKILL.md   共享角色扮演控制规则
+skills/tfrock-control/SKILL.md     TF-ROCK 设备控制规则
+skills/ble-protocol-analysis/SKILL.md  蓝牙协议分析流程
+docs/                   协议文档、分析记录与 ADR
 ```
 
 ## 快速开始
