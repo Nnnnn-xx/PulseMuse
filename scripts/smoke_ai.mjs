@@ -708,6 +708,16 @@ async function clickConfirm(main, ok) {
   await waitExpr(main, `document.getElementById('confirmModal').hidden === true`, 4000, "confirm modal closed");
 }
 
+async function openSessionMenu(main, sessionName) {
+  await main.evaluate(`(() => {
+    const item = Array.from(document.querySelectorAll('#aiSessionSidebarList .ai-session-list-item')).find((el) => el.querySelector('.ai-session-list-name')?.textContent === ${JSON.stringify(sessionName)});
+    if (!item) throw new Error('missing session ' + ${JSON.stringify(sessionName)});
+    item.querySelector('.ai-session-more').click();
+    return true;
+  })()`);
+  await waitExpr(main, `!document.getElementById('sessionContextMenu').hidden`, 3000, `session menu open for ${sessionName}`);
+}
+
 async function selectSession(main, sessionId) {
   await setSelect(main, "aiSessionSelect", String(sessionId));
   await waitExpr(
@@ -865,17 +875,17 @@ async function runPhase1(ctx) {
     };
   })()`);
   eq(basicInfo.min, "0", "level slider min");
-  eq(basicInfo.max, "50", "level slider max");
-  eq(basicInfo.value, "20", "level slider default value");
-  eq(basicInfo.levelText, "20 / 50", "level output text");
+  eq(basicInfo.max, "100", "level slider max");
+  eq(basicInfo.value, "40", "level slider default value");
+  eq(basicInfo.levelText, "40 / 100", "level output text");
   assert(basicInfo.disabled && basicInfo.applyDisabled && basicInfo.stopDisabled && basicInfo.heatDisabled, "basic controls disabled while disconnected");
   eq(basicInfo.modeCount, 10, "10 preset mode buttons");
   eq(basicInfo.modeLabels.join(","), "1,2,3,4,5,6,7,8,9,10", "mode button labels");
   assert(basicInfo.modesDisabled, "preset mode buttons disabled while disconnected");
   assert(!basicInfo.retryExists, "duplicate connection retry alert removed");
-  await main.evaluate(`(() => { const el = document.getElementById('levelSlider'); el.value = '37'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-  eq(await getText(main, "levelValue"), "37 / 50", "level slider label updates on input");
-  await main.evaluate(`(() => { const el = document.getElementById('levelSlider'); el.value = '20'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  await main.evaluate(`(() => { const el = document.getElementById('levelSlider'); el.value = '74'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+  eq(await getText(main, "levelValue"), "74 / 100", "level slider label updates on input");
+  await main.evaluate(`(() => { const el = document.getElementById('levelSlider'); el.value = '40'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
   const invalidVibrate = await main.evaluate(
     `(async () => { try { await window.__TAURI__.core.invoke('vibrate', { level: 99 }); return 'ok'; } catch (err) { return 'err:' + String(err); } })()`,
     true
@@ -1453,7 +1463,8 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.getElementById('aiWorldbookChip').textContent === '世界书：海边学园'`, 4000, "switched back to main session");
 
   // Rename main session.
-  await click(main, "aiRenameSessionBtn");
+  await openSessionMenu(main, "主线会话");
+  await click(main, "sessionMenuRename");
   await waitExpr(main, `document.getElementById('renameSessionModal').hidden === false`, 4000, "rename modal open");
   eq(await getValue(main, "renameSessionInput"), "主线会话", "rename prefilled");
   await setField(main, "renameSessionInput", "   ");
@@ -1473,14 +1484,16 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.getElementById('aiSessionSelect').options.length === 3`, 5000, "three sessions listed");
   const tempId = Number(await getValue(main, "aiSessionSelect"));
   assert(tempId > 0 && tempId !== mainId && tempId !== secondId, "temp session id distinct");
-  await click(main, "aiDeleteSessionBtn");
+  await openSessionMenu(main, "待删除会话");
+  await click(main, "sessionMenuDelete");
   await waitConfirmOpen(main);
   const confirmText = await getText(main, "confirmText");
   includes(confirmText, "待删除会话", "session delete confirm names session");
   includes(confirmText, "消息与记忆表数据", "session delete warns cascade");
   await clickConfirm(main, false);
   eq(await main.evaluate("document.getElementById('aiSessionSelect').options.length"), 3, "cancel session delete keeps session");
-  await click(main, "aiDeleteSessionBtn");
+  await openSessionMenu(main, "待删除会话");
+  await click(main, "sessionMenuDelete");
   await waitConfirmOpen(main);
   await clickConfirm(main, true);
   await waitExpr(main, `document.getElementById('aiSessionSelect').options.length === 2`, 6000, "temp session deleted");

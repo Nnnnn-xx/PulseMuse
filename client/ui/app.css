@@ -66,6 +66,8 @@
   --hud-grid: rgba(194, 37, 111, 0.10);
   --hud-playhead: #a61e5c;
   --hud-dot: #e83e8c;
+  --chat-dialogue: #1d4ed8;
+  --chat-action: #9a3412;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC",
     "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
@@ -137,6 +139,8 @@
   --hud-grid: rgba(255, 95, 162, 0.10);
   --hud-playhead: #ffd1e6;
   --hud-dot: #ff5fa2;
+  --chat-dialogue: #8bb9ff;
+  --chat-action: #fbbf24;
 }
 
 * {
@@ -157,10 +161,16 @@ body {
   line-break: strict;
 }
 
+#appRoot {
+  width: 100%;
+  height: 100%;
+  transform-origin: top left;
+}
+
 .app {
   width: 100%;
-  max-width: 1600px;
-  height: 100vh;
+  max-width: none;
+  height: 100%;
   margin: 0 auto;
   padding: 24px 24px 16px;
   display: flex;
@@ -1300,12 +1310,13 @@ h2,
 }
 
 .ai-session-list-item {
+  position: relative;
   appearance: none;
   display: flex;
   flex-direction: column;
   gap: 4px;
   width: 100%;
-  padding: 12px;
+  padding: 12px 36px 12px 12px;
   border: 1px solid var(--border-soft);
   border-radius: 10px;
   background: var(--card);
@@ -1349,6 +1360,80 @@ h2,
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.ai-session-more {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.ai-session-more:hover,
+.ai-session-more:focus-visible {
+  background: var(--surface-3);
+  color: var(--fg);
+  outline: none;
+}
+
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 140px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--modal-shadow);
+}
+
+.context-menu[hidden] {
+  display: none;
+}
+
+.context-menu-item {
+  appearance: none;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.context-menu-item:hover,
+.context-menu-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+
+.context-menu-item.danger {
+  color: var(--err-ink);
+}
+
+.context-menu-item.danger:hover,
+.context-menu-item.danger:focus-visible {
+  background: var(--err-soft);
 }
 
 .ai-session-actions {
@@ -1952,11 +2037,39 @@ h2,
 
 .ai-workspace {
   display: grid;
-  grid-template-columns: 256px minmax(0, 1fr) auto;
-  gap: 16px;
+  grid-template-columns: var(--ai-sidebar-width, 256px) 8px minmax(0, 1fr) 8px auto;
+  gap: 0;
   flex: 1;
   min-height: 0;
   margin-top: 0;
+}
+
+.ai-resizer {
+  position: relative;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.ai-resizer::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 36px;
+  border-radius: 2px;
+  background: var(--border-strong);
+  opacity: 0;
+  transform: translate(-50%, -50%);
+  transition: opacity 0.15s ease;
+}
+
+.ai-resizer:hover::after,
+.ai-resizer:focus-visible::after,
+.ai-resizer.is-dragging::after {
+  opacity: 1;
 }
 
 .ai-session-sidebar {
@@ -2139,6 +2252,14 @@ h2,
   border-top-right-radius: 4px;
   background: var(--accent);
   color: var(--on-accent);
+}
+
+.ai-msg.assistant .ai-dialogue {
+  color: var(--chat-dialogue);
+}
+
+.ai-msg.assistant .ai-action {
+  color: var(--chat-action);
 }
 
 .ai-bubble p {
@@ -2524,11 +2645,11 @@ h2,
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
-  width: 72px;
+  gap: 6px;
+  width: var(--ai-hud-width, 56px);
   min-height: 0;
   height: 100%;
-  padding: 12px 10px;
+  padding: 10px 6px;
   border: 1px solid var(--hud-bar-border);
   border-radius: 14px;
   background: var(--hud-bar-bg);
@@ -2579,8 +2700,9 @@ h2,
 
 .ai-hud-status {
   display: flex;
-  flex-direction: column;
-  align-items: center;
+  flex-direction: row;
+  align-items: flex-start;
+  justify-content: center;
   flex: none;
   gap: 4px;
   min-width: 0;
@@ -2588,44 +2710,54 @@ h2,
 
 .ai-hud-label {
   flex: none;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
+  line-height: 1.2;
   color: var(--hud-bar-fg);
   opacity: 0.9;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  white-space: nowrap;
 }
 
 .ai-hud-summary {
   flex: 0 1 auto;
   min-width: 0;
-  max-height: 2.7em;
+  max-height: 140px;
   overflow: hidden;
   color: var(--hud-bar-fg);
-  font-size: 12px;
-  line-height: 1.35;
+  font-size: 11px;
+  line-height: 1.2;
   text-align: center;
-  white-space: normal;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
 }
 
 .ai-hud-context {
   flex: 1;
   min-width: 0;
+  max-height: 160px;
   overflow: hidden;
-  padding-top: 8px;
+  padding-top: 6px;
   border-top: 1px solid var(--hud-border);
   color: var(--hud-bar-fg-muted);
   font-size: 10px;
-  line-height: 1.35;
+  line-height: 1.2;
   text-align: center;
   white-space: pre-line;
+  writing-mode: vertical-rl;
+  text-orientation: upright;
 }
 
 .ai-hud-mini {
   display: flex;
   align-items: center;
+  justify-content: center;
   flex: none;
-  width: 100%;
-  height: 24px;
-  margin-left: 0;
+  width: 24px;
+  height: 96px;
+  margin: 0 auto;
 }
 
 #aiHudMiniCanvas {
@@ -2934,7 +3066,12 @@ h2,
   }
 
   .ai-workspace {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .ai-resizer {
+    display: none;
   }
 
   .ai-session-sidebar {
@@ -2971,6 +3108,15 @@ h2,
   .ai-hud-status {
     flex-direction: row;
     align-items: center;
+  }
+
+  .ai-hud-label,
+  .ai-hud-summary,
+  .ai-hud-context {
+    writing-mode: horizontal-tb;
+    text-orientation: mixed;
+    white-space: normal;
+    max-height: none;
   }
 
   .ai-hud-context {
@@ -3010,6 +3156,7 @@ h2,
 
   .ai-hud-mini {
     width: 56px;
+    height: 24px;
   }
 }
 

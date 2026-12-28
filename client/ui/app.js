@@ -2,6 +2,10 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
+  const appRoot = $("appRoot");
+  const aiWorkspace = document.querySelector(".ai-workspace");
+  const aiSidebarResizer = $("aiSidebarResizer");
+  const aiHudResizer = $("aiHudResizer");
   const REMOVE_SVG =
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
 
@@ -72,8 +76,9 @@
   const aiPersonaChip = $("aiPersonaChip");
   const aiUserCardChip = $("aiUserCardChip");
   const aiWorldbookChip = $("aiWorldbookChip");
-  const aiRenameSessionBtn = $("aiRenameSessionBtn");
-  const aiDeleteSessionBtn = $("aiDeleteSessionBtn");
+  const sessionContextMenu = $("sessionContextMenu");
+  const sessionMenuRename = $("sessionMenuRename");
+  const sessionMenuDelete = $("sessionMenuDelete");
   const aiPlaceholder = $("aiPlaceholder");
   const aiPlaceholderTitle = $("aiPlaceholderTitle");
   const aiPlaceholderDesc = $("aiPlaceholderDesc");
@@ -310,6 +315,7 @@
   let aiEditingWorldbookId = null;
   let aiEditingUserCardId = null;
   let activeAiSessionId = null;
+  let renameSessionTargetId = null;
   let confirmAction = null;
   let aiMessagesList = [];
   let aiMessagesToken = 0;
@@ -402,7 +408,7 @@
   });
 
   applyBtn.addEventListener("click", () => {
-    send(() => api.vibrate(Math.round(Number(levelSlider.value))));
+    send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
   });
   stopBtn.addEventListener("click", () => send(() => api.stop()));
   heatToggle.addEventListener("change", () => {
@@ -515,6 +521,9 @@
       panels[i].hidden = !selected;
     });
     if (focus) tabs[index].focus();
+    if (index === 2) {
+      requestAnimationFrame(() => scrollAiToBottom());
+    }
   }
 
   tabs.forEach((tab, i) => {
@@ -939,6 +948,14 @@
     text = text.replace(/\*\*([^\n*]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
     text = text.replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_/g, "$1<em>$2</em>");
+    text = text.replace(
+      /(&quot;|“)([\s\S]*?)(&quot;|”)/g,
+      '<span class="ai-dialogue">$1$2$3</span>'
+    );
+    text = text.replace(/\[([^\]\n]+?)\]/g, '<span class="ai-action">[$1]</span>');
+    text = text.replace(/\(([^)\n]+?)\)/g, '<span class="ai-action">($1)</span>');
+    text = text.replace(/【([^】\n]+?)】/g, '<span class="ai-action">【$1】</span>');
+    text = text.replace(/&lt;([\s\S]*?)&gt;/g, '<span class="ai-action">&lt;$1&gt;</span>');
     text = text.replace(/\u0001(\d+)\u0001/g, (_, index) => `<code>${codes[Number(index)]}</code>`);
     text = text.replace(/\u0002(\d+)\u0002/g, (_, index) => links[Number(index)]);
     return text;
@@ -1387,34 +1404,64 @@
     ctx.clearRect(0, 0, w, h);
     const wave = (state && state.wave) || EMPTY_WAVE;
     const vibration = hudVibrationState(state, aiControlState, wave);
-    const baseY = h - 2 - vibration.strength * (h - 4);
-    const amp = vibration.active
-      ? Math.max(2, (0.10 + 0.10 * vibration.strength) * h)
-      : 1;
+    const vertical = h > w * 1.2;
     const speed = vibration.active ? 5 + vibration.strength * 9 : 0;
     const t = phase * speed;
     const points = [];
-    for (let x = 0; x <= w; x += 2) {
-      const p = x / w;
-      const envelope = Math.sin(Math.PI * p);
-      const y = Math.max(
-        1,
-        Math.min(
-          h - 1,
-          baseY +
-            Math.sin(p * Math.PI * 4 + t) *
-              amp *
-              envelope *
-              (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6))
-        )
-      );
-      points.push([x, y]);
+    if (vertical) {
+      const centerX = w / 2;
+      const amp = vibration.active
+        ? Math.max(2, (0.10 + 0.10 * vibration.strength) * w)
+        : 1;
+      for (let y = 0; y <= h; y += 2) {
+        const p = y / h;
+        const envelope = Math.sin(Math.PI * p);
+        const x = Math.max(
+          1,
+          Math.min(
+            w - 1,
+            centerX +
+              Math.sin(p * Math.PI * 4 + t) *
+                amp *
+                envelope *
+                (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6))
+          )
+        );
+        points.push([x, y]);
+      }
+    } else {
+      const baseY = h - 2 - vibration.strength * (h - 4);
+      const amp = vibration.active
+        ? Math.max(2, (0.10 + 0.10 * vibration.strength) * h)
+        : 1;
+      for (let x = 0; x <= w; x += 2) {
+        const p = x / w;
+        const envelope = Math.sin(Math.PI * p);
+        const y = Math.max(
+          1,
+          Math.min(
+            h - 1,
+            baseY +
+              Math.sin(p * Math.PI * 4 + t) *
+                amp *
+                envelope *
+                (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6))
+          )
+        );
+        points.push([x, y]);
+      }
     }
     if (vibration.active) {
       ctx.beginPath();
-      ctx.moveTo(0, h);
-      points.forEach(([x, y]) => ctx.lineTo(x, y));
-      ctx.lineTo(w, h);
+      if (vertical) {
+        ctx.moveTo(w, 0);
+        points.forEach(([x, y]) => ctx.lineTo(x, y));
+        ctx.lineTo(w, h);
+      } else {
+        ctx.moveTo(0, h);
+        points.forEach(([x, y]) => ctx.lineTo(x, y));
+        ctx.lineTo(w, h);
+      }
       ctx.closePath();
       ctx.fillStyle = hudColor("--hud-bar-wave-fill", "rgba(232, 62, 140, 0.14)");
       ctx.fill();
@@ -1474,14 +1521,14 @@
       countdown: "--",
     };
     if (deviceState && deviceState.sound_on) {
-      const level = Math.round(Number(deviceState.level) || 0);
+      const level = Math.round((Number(deviceState.level) || 0) * 2);
       return {
         ...view,
         tone: "ok",
-        summary: `声音共鸣中 · 强度 ${level} / 50`,
+        summary: `声音共鸣中 · 强度 ${level} / 100`,
         title: "声音共鸣中",
         mode: "声音共鸣",
-        levelText: `${level} / 50`,
+        levelText: `${level} / 100`,
         remainingText: "持续",
         countdown: "∞",
       };
@@ -1493,7 +1540,7 @@
       return { ...view, tone: "ok", summary: "已停止", title: "已停止", mode: "停止" };
     }
     if (control && control.action === "vibrate") {
-      const level = Number(control.level);
+      const level = Math.round((Number(control.level) || 0) * 2);
       const seconds = Number(control.seconds);
       const timed = Number.isFinite(seconds) && seconds > 0;
       if (timed && wave.active) {
@@ -1501,10 +1548,10 @@
         return {
           ...view,
           tone: "ok",
-          summary: `震动中 · 强度 ${level} / 50 · 剩余 ${remaining} 秒`,
+          summary: `震动中 · 强度 ${level} / 100 · 剩余 ${remaining} 秒`,
           title: "震动中",
           mode: "手动",
-          levelText: `${level} / 50`,
+          levelText: `${level} / 100`,
           remainingText: `${remaining} 秒`,
           countdown: formatHudTime(remaining),
         };
@@ -1513,10 +1560,10 @@
         return {
           ...view,
           tone: "ok",
-          summary: `震动已结束 · 强度 ${level} / 50`,
+          summary: `震动已结束 · 强度 ${level} / 100`,
           title: "震动已结束",
           mode: "手动",
-          levelText: `${level} / 50`,
+          levelText: `${level} / 100`,
           remainingText: "0 秒",
           countdown: "00:00",
         };
@@ -1524,10 +1571,10 @@
       return {
         ...view,
         tone: "ok",
-        summary: `震动中 · 强度 ${level} / 50`,
+        summary: `震动中 · 强度 ${level} / 100`,
         title: "震动中",
         mode: "手动 · 持续",
-        levelText: `${level} / 50`,
+        levelText: `${level} / 100`,
         remainingText: "持续",
         countdown: "∞",
       };
@@ -2541,8 +2588,6 @@
       renderUsage(null);
       aiPlaceholderTitle.textContent = "还没有会话";
       aiPlaceholderDesc.textContent = "先在设置中配置模型与角色并添加人设，然后新建会话。";
-      aiRenameSessionBtn.disabled = true;
-      aiDeleteSessionBtn.disabled = true;
       aiMemoryBtn.disabled = true;
       updateChatControls();
       return;
@@ -2562,8 +2607,6 @@
       ? `世界书：${session.worldbook_name}`
       : "无世界书";
     aiWorldbookChip.title = "点击查看或编辑世界书";
-    aiRenameSessionBtn.disabled = false;
-    aiDeleteSessionBtn.disabled = false;
     aiMemoryBtn.disabled = !aiReady;
     updateChatControls();
   }
@@ -2601,11 +2644,13 @@
       return;
     }
     aiState.sessions.forEach((session) => {
-      const item = document.createElement("button");
-      item.type = "button";
+      const item = document.createElement("div");
       item.className =
         "ai-session-list-item" +
         (String(session.id) === String(activeAiSessionId) ? " is-active" : "");
+      item.setAttribute("role", "button");
+      item.tabIndex = 0;
+      item.dataset.sessionId = String(session.id);
       const top = document.createElement("span");
       top.className = "ai-session-list-top";
       const name = document.createElement("span");
@@ -2624,10 +2669,35 @@
       parts.push(`主角：${session.user_card_name || "—"}`);
       if (session.worldbook_name) parts.push(`世界书：${session.worldbook_name}`);
       meta.textContent = parts.join(" · ");
-      item.append(top, meta);
-      item.addEventListener("click", () => {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "ai-session-more";
+      more.setAttribute("aria-label", `会话 ${session.name} 操作`);
+      more.textContent = "⋯";
+      more.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openSessionMenu(session, event.clientX, event.clientY);
+      });
+      item.append(top, meta, more);
+      item.addEventListener("click", (event) => {
+        if (event.target.closest(".ai-session-more")) return;
         switchAiSession(session.id);
         if (closeOnClick) closeModal(aiSessionListModal);
+      });
+      item.addEventListener("contextmenu", (event) => {
+        event.preventDefault();
+        openSessionMenu(session, event.clientX, event.clientY);
+      });
+      item.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          switchAiSession(session.id);
+          if (closeOnClick) closeModal(aiSessionListModal);
+        } else if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault();
+          const rect = item.getBoundingClientRect();
+          openSessionMenu(session, rect.left + 16, rect.bottom - 4);
+        }
       });
       container.appendChild(item);
     });
@@ -2636,6 +2706,50 @@
   function renderAiSessionList() {
     renderAiSessionItems(aiSessionList, true);
     renderAiSessionItems(aiSessionSidebarList, false);
+  }
+
+  function openSessionMenu(session, x, y) {
+    if (!sessionContextMenu) return;
+    sessionContextMenu.dataset.sessionId = String(session.id);
+    sessionContextMenu.hidden = false;
+    const rect = sessionContextMenu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(x, window.innerWidth - rect.width - 8));
+    const top = Math.max(8, Math.min(y, window.innerHeight - rect.height - 8));
+    sessionContextMenu.style.left = `${left}px`;
+    sessionContextMenu.style.top = `${top}px`;
+  }
+
+  function closeSessionMenu() {
+    if (sessionContextMenu) sessionContextMenu.hidden = true;
+  }
+
+  function openRenameSession(session) {
+    if (!session) return;
+    renameSessionTargetId = session.id;
+    hideRenameError();
+    renameSessionInput.value = session.name;
+    openModal(renameSessionModal, renameSessionInput);
+  }
+
+  function confirmDeleteSession(session) {
+    if (!session || !api || aiBusy) return;
+    askConfirm(
+      "删除会话",
+      `确定删除会话「${session.name}」吗？该会话的消息与记忆表数据将一并删除。`,
+      async () => {
+        if (!api || aiBusy) return;
+        aiBusy = true;
+        try {
+          const next = await api.session_delete(session.id);
+          if (next) applyAiState(next);
+          hideAiError();
+        } catch (err) {
+          showAiError(errText(err));
+        } finally {
+          aiBusy = false;
+        }
+      }
+    );
   }
 
   function renderAiManageList(container, items, emptyText, onEdit, onDelete) {
@@ -3936,16 +4050,37 @@
     aiUsageToggleHint.textContent = aiUsageExpanded ? "收起明细分段" : "展开明细分段";
   });
 
-  aiRenameSessionBtn.addEventListener("click", () => {
-    const session = activeAiSession();
-    if (!session) return;
-    hideRenameError();
-    renameSessionInput.value = session.name;
-    openModal(renameSessionModal, renameSessionInput);
+  sessionMenuRename.addEventListener("click", () => {
+    const session = aiState.sessions.find(
+      (item) => String(item.id) === String(sessionContextMenu.dataset.sessionId)
+    );
+    closeSessionMenu();
+    openRenameSession(session);
   });
 
+  sessionMenuDelete.addEventListener("click", () => {
+    const session = aiState.sessions.find(
+      (item) => String(item.id) === String(sessionContextMenu.dataset.sessionId)
+    );
+    closeSessionMenu();
+    confirmDeleteSession(session);
+  });
+
+  document.addEventListener("mousedown", (event) => {
+    if (!sessionContextMenu.hidden && !sessionContextMenu.contains(event.target)) {
+      closeSessionMenu();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !sessionContextMenu.hidden) closeSessionMenu();
+  });
+  window.addEventListener("resize", closeSessionMenu);
+  window.addEventListener("scroll", closeSessionMenu, true);
+
   renameSessionSave.addEventListener("click", async () => {
-    const session = activeAiSession();
+    const session = aiState.sessions.find(
+      (item) => String(item.id) === String(renameSessionTargetId)
+    );
     if (!api || aiBusy || !session) return;
     const name = renameSessionInput.value.trim();
     if (!name) {
@@ -3959,34 +4094,13 @@
       const next = await api.session_rename(session.id, name);
       if (next) applyAiState(next);
       closeModal(renameSessionModal);
+      renameSessionTargetId = null;
     } catch (err) {
       showRenameError(errText(err));
     } finally {
       aiBusy = false;
       renameSessionSave.disabled = false;
     }
-  });
-
-  aiDeleteSessionBtn.addEventListener("click", () => {
-    const session = activeAiSession();
-    if (!session || !api || aiBusy) return;
-    askConfirm(
-      "删除会话",
-      `确定删除会话「${session.name}」吗？该会话的消息与记忆表数据将一并删除。`,
-      async () => {
-        if (!api || aiBusy) return;
-        aiBusy = true;
-        try {
-          const next = await api.session_delete(session.id);
-          if (next) applyAiState(next);
-          hideAiError();
-        } catch (err) {
-          showAiError(errText(err));
-        } finally {
-          aiBusy = false;
-        }
-      }
-    );
   });
 
   confirmOk.addEventListener("click", async () => {
@@ -4106,14 +4220,14 @@
 
     if (soundOn && s.sound_running) {
       volValue.textContent = s.db <= -70 ? "静音" : `${Number(s.db).toFixed(1)} dB`;
-      outValue.textContent = `${s.level} / 50`;
+      outValue.textContent = `${Math.round(s.level * 2)} / 100`;
     } else {
       volValue.textContent = "—";
       outValue.textContent = "—";
     }
     const level = soundOn && s.sound_running ? Number(s.level) : 0;
     meterFill.style.width = `${(Math.max(0, Math.min(50, level)) / 50) * 100}%`;
-    meter.setAttribute("aria-valuenow", String(level));
+    meter.setAttribute("aria-valuenow", String(Math.round(level * 2)));
 
     if (s.sound_error) {
       soundError.textContent = s.sound_error;
@@ -4293,6 +4407,112 @@
       if (aiHudExpanded) void loadAiHudMemory(true);
     }
   });
+
+  const UI_BASE_WIDTH = 1500;
+  const UI_BASE_HEIGHT = 940;
+
+  function applyUiScale() {
+    if (!appRoot) return;
+    const scale = Math.max(
+      0.78,
+      Math.min(1.5, Math.min(window.innerWidth / UI_BASE_WIDTH, window.innerHeight / UI_BASE_HEIGHT))
+    );
+    appRoot.style.zoom = String(scale);
+    appRoot.style.width = `${window.innerWidth / scale}px`;
+    appRoot.style.height = `${window.innerHeight / scale}px`;
+  }
+
+  function readStoredWidth(key, fallback) {
+    try {
+      const value = Number(localStorage.getItem(key));
+      return Number.isFinite(value) && value > 0 ? value : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
+  function storeWidth(key, value) {
+    try {
+      localStorage.setItem(key, String(value));
+    } catch {
+      // Layout preference is best-effort.
+    }
+  }
+
+  function clampWidth(value, min, max) {
+    return Math.max(min, Math.min(max, Math.round(value)));
+  }
+
+  function setAiSidebarWidth(value) {
+    const width = clampWidth(value, 200, 420);
+    aiWorkspace.style.setProperty("--ai-sidebar-width", `${width}px`);
+    storeWidth("pulsemuse.aiSidebarWidth", width);
+  }
+
+  function setAiHudWidth(value) {
+    const width = clampWidth(value, 56, 160);
+    aiWorkspace.style.setProperty("--ai-hud-width", `${width}px`);
+    storeWidth("pulsemuse.aiHudWidth", width);
+  }
+
+  function currentCssWidth(name, fallback) {
+    const raw = parseFloat(getComputedStyle(aiWorkspace).getPropertyValue(name));
+    return Number.isFinite(raw) ? raw : fallback;
+  }
+
+  function bindAiResizer(handle, options) {
+    if (!handle || !aiWorkspace) return;
+    let startX = 0;
+    let startWidth = 0;
+    handle.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      startX = event.clientX;
+      startWidth = options.get();
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add("is-dragging");
+      const move = (moveEvent) => {
+        const delta =
+          options.direction === "left" ? moveEvent.clientX - startX : startX - moveEvent.clientX;
+        options.set(startWidth + delta);
+      };
+      const stop = () => {
+        handle.classList.remove("is-dragging");
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", stop);
+        handle.removeEventListener("pointercancel", stop);
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", stop);
+      handle.addEventListener("pointercancel", stop);
+    });
+    handle.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const step = event.shiftKey ? 32 : 8;
+      const delta = event.key === "ArrowRight" ? step : -step;
+      options.set(options.get() + (options.direction === "left" ? delta : -delta));
+    });
+  }
+
+  function initAiResizers() {
+    if (!aiWorkspace) return;
+    setAiSidebarWidth(readStoredWidth("pulsemuse.aiSidebarWidth", 256));
+    setAiHudWidth(readStoredWidth("pulsemuse.aiHudWidth", 72));
+    bindAiResizer(aiSidebarResizer, {
+      direction: "left",
+      get: () => currentCssWidth("--ai-sidebar-width", 256),
+      set: setAiSidebarWidth,
+    });
+    bindAiResizer(aiHudResizer, {
+      direction: "right",
+      get: () => currentCssWidth("--ai-hud-width", 72),
+      set: setAiHudWidth,
+    });
+  }
+
+  window.addEventListener("resize", applyUiScale);
+  applyUiScale();
+  initAiResizers();
 
   function init() {
     if (ready) return;

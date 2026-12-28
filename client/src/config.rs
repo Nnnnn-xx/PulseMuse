@@ -45,7 +45,7 @@ impl ReasoningEffort {
             "low" => Ok(Self::Low),
             "medium" => Ok(Self::Medium),
             "high" => Ok(Self::High),
-            _ => Err("思考等级只能是 low、medium、high 或 none".to_string()),
+            _ => Err("思考强度只能是 low、medium、high 或 none".to_string()),
         }
     }
 

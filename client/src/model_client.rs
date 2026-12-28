@@ -60,7 +60,7 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     /// OpenAI function calling 工具定义；#3 为空，#4 起使用。
     pub tools: Vec<Value>,
-    /// 可选思考等级：low / medium / high；None 表示不发送，使用服务端默认。
+    /// 可选思考强度：low / medium / high；None 表示不发送，使用服务端默认。
     pub reasoning_effort: Option<String>,
 }
 

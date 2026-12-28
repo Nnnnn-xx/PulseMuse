@@ -252,7 +252,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mapping_matches_python_behavior() {
+    fn mapping_matches_reference_behavior() {
         assert_eq!(level_from_rms(0.0, 50.0), 0);
         assert_eq!(level_from_rms(1.0, 50.0), 50);
         assert_eq!(level_from_rms(0.01, 0.0), 0);

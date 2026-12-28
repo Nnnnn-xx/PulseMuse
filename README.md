@@ -1,17 +1,16 @@
 # PulseMuse
 
-PulseMuse 是蓝牙互动设备的电脑端控制器，当前支持 TF-ROCK（网易春风 App 里叫“岩石训练器”），提供 Rust 桌面客户端（单个 EXE，推荐）和 Python 库/命令行/本地 HTTP API。桌面客户端包含设备控制、AI 角色扮演对话、10 张核心记忆表与 MCP 接口，设备层按可扩展架构设计。
+PulseMuse 是蓝牙互动设备的电脑端控制器，当前支持 TF-ROCK（网易春风 App 里叫“岩石训练器”），提供 Rust 桌面客户端（单个 EXE）。桌面客户端包含设备控制、AI 角色扮演对话、10 张核心记忆表与 MCP 接口，设备层按可扩展架构设计。
 
 协议逆向记录见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，完整分析过程见 [docs/ANALYSIS.md](docs/ANALYSIS.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。
 
 ## 功能概览
 
-- **设备控制**：BLE 扫描与设备选择、手动强度（0–50）、预设模式 1–10、加热、波形序列（多步强度/时长，可循环）、声音共鸣（WASAPI 回环采集系统音量，按敏感度映射为震动强度）
-- **AI 角色扮演**：流式对话、Markdown 渲染、多会话、人设（含可选开场白）与世界书、AI 辅助写卡、可编辑系统提示词与控制规则（Skill）、10 张记忆表（含全局数据表）、上下文用量与超预算压缩、思考等级、震动状态栏与可展开 HUD
+- **设备控制**：BLE 扫描与设备选择、手动强度（0–100，映射到设备 0–50）、预设模式 1–10、加热、波形序列（多步强度/时长，可循环）、声音共鸣（WASAPI 回环采集系统音量，按敏感度映射为震动强度）
+- **AI 角色扮演**：流式对话、Markdown 渲染、多会话、人设（含可选开场白）与世界书、AI 辅助写卡、可编辑系统提示词与控制规则（Skill）、10 张记忆表（含全局数据表）、上下文用量与超预算压缩、思考强度、震动状态栏与可展开 HUD
 - **模型配置**：多供应商管理（名称、Base URL、API Key）、从供应商获取并勾选模型、模型列表、三个 AI 角色（主对话、记忆整理、辅助写卡）分别选择模型与默认思考强度
 - **接口服务**：一个总开关，同一端口同时提供普通 HTTP 接口与 MCP 接口，共用端口和鉴权密钥；界面提供可一键复制的 AI 接入提示词
 - **外观**：浅色、深色、跟随系统，覆盖主界面、震动状态栏和记忆表窗口
-- **Python 可选组件**：库、命令行和独立 HTTP 服务，不包含 AI、记忆表或 MCP
 
 ## 当前支持的设备
 
@@ -33,7 +32,6 @@ skills/roleplay-control/SKILL.md 共享角色扮演控制规则
 skills/tfrock-control/SKILL.md   TF-ROCK 设备控制规则
 skills/ble-protocol-analysis/SKILL.md 蓝牙协议分析流程
 docs/               协议文档、分析记录与 ADR
-tfrock/             Python 库、命令行与独立 HTTP 服务
 ```
 
 ## 快速开始
@@ -46,7 +44,7 @@ cargo build --release
 .\target\release\tfrock-client.exe
 ```
 
-- 产物是单个可执行文件，不依赖 Python；`dist\tfrock-client.exe` 为本机构建产物
+- 产物是单个可执行文件；`dist\tfrock-client.exe` 为本机构建产物
 - 可选参数：`--address <BLE地址>` 跳过扫描直接连接；`--name <设备名>`（默认 `TF-ROCK`）。使用前先关闭手机上的“春风元力”App 或断开其中的设备连接
 - 数据保存在 EXE 所在目录：`config.json` 与 `ai.db`。目录需可写，不要放在 `Program Files` 等只读目录
 - 测试或冒烟可用环境变量 `TFROCK_DATA_DIR` 指向临时目录，隔离 `config.json` 与 `ai.db`
@@ -75,24 +73,6 @@ node scripts/smoke_ai.mjs --exe dist/tfrock-client.exe
 ```
 
 脚本在临时目录创建隔离的数据目录和 WebView2 用户目录，使用本地假 OpenAI 服务，不访问外网，也不操作真实 BLE 或音频设备。省略 `--exe` 时默认查找 `dist/tfrock-client.exe` 与 `client/target/release/tfrock-client.exe`；`--keep` 保留临时目录便于排查。成功时输出 `SMOKE_AI_OK`。
-
-## Python 组件（可选）
-
-需要 Python 3.10+ 与 `bleak`（可 `pip install -e .`）。Rust 客户端不依赖 Python。
-
-```
-python -m tfrock scan
-python -m tfrock status
-python -m tfrock vibrate 30
-python -m tfrock vibrate 30 --seconds 30
-python -m tfrock mode 3 --seconds 15
-python -m tfrock stop
-python -m tfrock heat on
-python -m tfrock wave 30:5 50:10 10:20
-python -m tfrock serve --port 8765
-```
-
-通用参数：`--address <BLE地址>` 跳过扫描直接连接；`--name` 指定设备名（默认 `TF-ROCK`）。`vibrate` 和 `mode` 默认在 `--seconds`（默认 10 秒）后自动 `stop`，加 `--keep` 则发送后立即退出；`wave` 步骤格式为 `强度%:秒`，`--loop` 循环到 Ctrl+C。Python 的独立 HTTP 服务默认监听 `127.0.0.1`、不鉴权，加 `--key` 后需请求头 `X-API-Key`。
 
 ## 已知行为
 
