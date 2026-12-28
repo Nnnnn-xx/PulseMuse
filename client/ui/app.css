@@ -36,20 +36,21 @@ body {
 
 .app {
   width: 100%;
-  max-width: 480px;
+  max-width: 1180px;
   min-height: 100vh;
   margin: 0 auto;
-  padding: 16px 16px 12px;
+  padding: 24px 24px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
 }
 
 /* ---------- Tabs ---------- */
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 520px);
   gap: 4px;
   padding: 4px;
   border-radius: 12px;
@@ -99,7 +100,28 @@ body {
 .panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 16px;
+}
+
+.control-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.control-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.service-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 16px;
+  align-items: start;
 }
 
 .panel[hidden] {
@@ -261,7 +283,7 @@ h1 {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 20px;
   box-shadow: var(--shadow);
 }
 
@@ -282,7 +304,7 @@ h1 {
 h2,
 .label {
   margin: 0;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1.4;
   font-weight: 650;
   letter-spacing: 0.01em;
@@ -303,8 +325,8 @@ h2,
 
 .card-desc {
   margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--muted);
 }
 
@@ -1052,7 +1074,7 @@ h2,
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 180px;
+  min-height: 320px;
   margin-top: 12px;
   padding: 18px;
   border: 1px dashed var(--border);
@@ -1121,7 +1143,7 @@ h2,
   display: flex;
   flex-direction: column;
   width: 100%;
-  max-width: 440px;
+  max-width: 560px;
   max-height: calc(100vh - 28px);
   overflow: hidden;
   border: 1px solid var(--border);
@@ -1131,7 +1153,7 @@ h2,
 }
 
 .modal-small {
-  max-width: 370px;
+  max-width: 420px;
 }
 
 .modal-head {
@@ -1339,8 +1361,8 @@ h2,
 .ai-chat {
   display: flex;
   flex-direction: column;
-  min-height: 240px;
-  max-height: 48vh;
+  min-height: 360px;
+  max-height: 56vh;
   border: 1px solid var(--border-soft);
   border-radius: 12px;
   background: #f8fafc;
@@ -1357,8 +1379,8 @@ h2,
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px;
+  gap: 12px;
+  padding: 14px 18px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1389,7 +1411,7 @@ h2,
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  max-width: 88%;
+  max-width: min(88%, 760px);
   min-width: 0;
 }
 
@@ -1759,6 +1781,22 @@ h2,
 
 .ai-compression-status[data-tone="error"] {
   color: var(--err);
+}
+
+@media (max-width: 900px) {
+  .app {
+    padding: 16px 16px 12px;
+    gap: 12px;
+  }
+
+  .control-grid,
+  .service-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tabs {
+    width: 100%;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

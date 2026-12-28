@@ -321,8 +321,8 @@ async fn memory_open_window(
     let script = format!("window.__TFROCK_MEMORY_SESSION_ID__ = {session_id};");
     WebviewWindowBuilder::new(&app, "memory", WebviewUrl::App(url.into()))
         .title("记忆表")
-        .inner_size(960.0, 640.0)
-        .min_inner_size(720.0, 480.0)
+        .inner_size(1180.0, 800.0)
+        .min_inner_size(900.0, 620.0)
         .resizable(true)
         .center()
         .initialization_script(&script)

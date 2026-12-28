@@ -11,10 +11,10 @@
     "windows": [
       {
         "title": "TF-ROCK 控制端",
-        "width": 480,
-        "height": 610,
-        "minWidth": 460,
-        "minHeight": 520,
+        "width": 1200,
+        "height": 900,
+        "minWidth": 1000,
+        "minHeight": 720,
         "resizable": true,
         "center": true
       }

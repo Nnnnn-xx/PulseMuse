@@ -20,8 +20,7 @@
   const waveStatus = $("waveStatus");
   const waveAlert = $("waveAlert");
   const waveError = $("waveError");
-  const tabWave = $("tab-wave");
-  const tabSound = $("tab-sound");
+  const tabControl = $("tab-control");
   const tabService = $("tab-service");
   const serviceHttpToggle = $("serviceHttpToggle");
   const serviceMcpToggle = $("serviceMcpToggle");
@@ -2478,8 +2477,7 @@
     const wave = s.wave || EMPTY_WAVE;
     const waveActive = Boolean(wave.active);
     const manualEnabled = connected && !soundOn && !waveActive;
-    tabWave.classList.toggle("is-running", waveActive);
-    tabSound.classList.toggle("is-running", soundOn);
+    tabControl.classList.toggle("is-running", waveActive || soundOn);
 
     levelSlider.disabled = !manualEnabled;
     applyBtn.disabled = !manualEnabled;

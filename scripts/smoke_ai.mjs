@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Repeatable acceptance smoke test for TF-ROCK Control (all 5 tabs + full AI chain).
+// Repeatable acceptance smoke test for TF-ROCK Control (all 3 tabs + full AI chain).
 //
 // Requirements:
 //   - Node.js 24+ (built-in WebSocket, fetch, child_process, node:sqlite)
@@ -780,18 +780,18 @@ async function runPhase1(ctx) {
   const { app, fake, dataDir, configPath, servicePort, serviceKey, mainBaseUrl, memBaseUrl } = ctx;
   const main = app.main;
 
-  // ---- 5 tabs ----
+  // ---- 3 tabs ----
   const tabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[role=\"tab\"]')).map((t) => t.textContent.trim())"
   );
-  eq(tabs.join("/"), "基础/波形定制/声音共鸣/接口服务/AI", "five tab labels");
-  for (const id of ["tab-basic", "tab-wave", "tab-sound", "tab-service", "tab-ai"]) {
+  eq(tabs.join("/"), "控制/接口服务/AI", "three tab labels");
+  for (const id of ["tab-control", "tab-service", "tab-ai"]) {
     await openTab(main, id);
   }
-  step("5 tabs present and switchable", tabs.join(" / "));
+  step("3 tabs present and switchable", tabs.join(" / "));
 
   // ---- Legacy: basic controls without BLE ----
-  await openTab(main, "tab-basic");
+  await openTab(main, "tab-control");
   await waitExpr(main, `document.getElementById('statusText').textContent.length > 0`, 5000, "status text shown");
   const statusTone = await main.evaluate("document.getElementById('statusPill').dataset.tone");
   assert(statusTone !== "connected", `no BLE device should be connected (tone=${statusTone})`);
@@ -834,7 +834,7 @@ async function runPhase1(ctx) {
   step("basic tab UI/validation without BLE", `status=${statusLabel}`);
 
   // ---- Legacy: wave custom UI/validation + command path ----
-  await openTab(main, "tab-wave");
+  await openTab(main, "tab-control");
   const waveInitial = await main.evaluate(`(() => ({
     rows: document.querySelectorAll('#waveSteps .step-row').length,
     preview: document.querySelectorAll('#wavePreview .wave-seg').length,
@@ -915,7 +915,7 @@ async function runPhase1(ctx) {
   step("wave tab presets/validation/start-stop path without BLE");
 
   // ---- Legacy: sound mode toggle + sensitivity ----
-  await openTab(main, "tab-sound");
+  await openTab(main, "tab-control");
   const soundInit = await main.evaluate(`(() => ({
     checked: document.getElementById('soundToggle').checked,
     sensMin: document.getElementById('sensSlider').min,
@@ -2531,7 +2531,7 @@ async function main() {
     apps.push(app);
     await app.start();
     // Make sure ours is really the main page target and app is loaded.
-    await waitExpr(app.main, "document.getElementById('tab-basic') && document.getElementById('statusPill')", 15000, "phase1 app ready");
+    await waitExpr(app.main, "document.getElementById('tab-control') && document.getElementById('statusPill')", 15000, "phase1 app ready");
     const ids = await runPhase1({ ...ctxBase, app });
     await app.stop();
 
@@ -2539,7 +2539,7 @@ async function main() {
     app = new AppInstance({ tempRoot, dataDir, phase: "p2", exePath: EXE_PATH });
     apps.push(app);
     await app.start();
-    await waitExpr(app.main, "document.getElementById('tab-basic') && document.getElementById('statusPill')", 15000, "phase2 app ready");
+    await waitExpr(app.main, "document.getElementById('tab-control') && document.getElementById('statusPill')", 15000, "phase2 app ready");
     const expected = await runPhase2({ ...ctxBase, app }, ids);
     await app.stop();
 
@@ -2547,7 +2547,7 @@ async function main() {
     app = new AppInstance({ tempRoot, dataDir, phase: "p3", exePath: EXE_PATH });
     apps.push(app);
     await app.start();
-    await waitExpr(app.main, "document.getElementById('tab-basic') && document.getElementById('statusPill')", 15000, "phase3 app ready");
+    await waitExpr(app.main, "document.getElementById('tab-control') && document.getElementById('statusPill')", 15000, "phase3 app ready");
     await runPhase3({ ...ctxBase, app }, ids, expected);
     await app.stop();
 
