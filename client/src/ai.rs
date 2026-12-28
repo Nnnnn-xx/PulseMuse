@@ -589,13 +589,13 @@ fn read_reasoning_effort(config_path: &Path) -> Option<String> {
         .get("ai")
         .and_then(|ai| ai.get("reasoning_effort"))
         .and_then(Value::as_str)
-        .unwrap_or("")
+        .unwrap_or("low")
         .trim()
         .to_string();
-    if matches!(value.as_str(), "low" | "medium" | "high") {
-        Some(value)
-    } else {
-        None
+    match value.as_str() {
+        "none" => None,
+        "medium" | "high" => Some(value),
+        _ => Some("low".to_string()),
     }
 }
 
@@ -880,7 +880,8 @@ impl AiService {
             "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
             "system_prompt": read_system_prompt(&self.inner.config_path),
             "default_system_prompt": BASE_ROLEPLAY_PROMPT,
-            "reasoning_effort": read_reasoning_effort(&self.inner.config_path).unwrap_or_default(),
+            "reasoning_effort": read_reasoning_effort(&self.inner.config_path)
+                .unwrap_or_else(|| "none".to_string()),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
@@ -1021,9 +1022,12 @@ impl AiService {
     }
 
     pub fn set_reasoning_effort(&self, effort: &str) -> Result<Value, String> {
-        let effort = effort.trim();
-        if !matches!(effort, "" | "low" | "medium" | "high") {
-            return Err("思考等级只能是默认、low、medium 或 high".into());
+        let effort = match effort.trim() {
+            "" => "low",
+            value => value,
+        };
+        if !matches!(effort, "low" | "medium" | "high" | "none") {
+            return Err("思考等级只能是 low、medium、high 或 none".into());
         }
         let patch = json!({ "ai": { "reasoning_effort": effort } });
         update_config(&self.inner.config_path, &patch)?;
@@ -4797,6 +4801,7 @@ mod tests {
     fn reasoning_effort_validates_persists_and_applies_to_main_request() {
         let env = TempEnv::new("reasoning-effort");
         let (svc, model, _) = chat_service(&env, vec![Script::Chunks(vec!["回复".into()])]);
+        assert_eq!(svc.get_state().unwrap()["reasoning_effort"], "low");
         assert!(svc.set_reasoning_effort("extreme").is_err());
         let state = svc.set_reasoning_effort("high").unwrap();
         assert_eq!(state["reasoning_effort"], "high");
@@ -4805,8 +4810,8 @@ mod tests {
             .unwrap();
         svc.send_message(sid, "你好", "req-reasoning").unwrap();
         assert_eq!(model.requests()[0].reasoning_effort.as_deref(), Some("high"));
-        let state = svc.set_reasoning_effort("").unwrap();
-        assert_eq!(state["reasoning_effort"], "");
+        let state = svc.set_reasoning_effort("none").unwrap();
+        assert_eq!(state["reasoning_effort"], "none");
     }
 
     #[test]

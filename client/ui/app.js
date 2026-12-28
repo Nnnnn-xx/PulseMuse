@@ -240,7 +240,7 @@
     memory_model: { base_url: "", model: "", api_key: "" },
     system_prompt: "",
     default_system_prompt: "",
-    reasoning_effort: "",
+    reasoning_effort: "low",
     skill: "",
     auto_interval_layers: 2,
     auto_ref_layers: 3,
@@ -638,7 +638,9 @@
       default_system_prompt:
         typeof (raw && raw.default_system_prompt) === "string" ? raw.default_system_prompt : "",
       reasoning_effort:
-        typeof (raw && raw.reasoning_effort) === "string" ? raw.reasoning_effort : "",
+        typeof (raw && raw.reasoning_effort) === "string" && raw.reasoning_effort
+          ? raw.reasoning_effort
+          : "low",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
@@ -2138,7 +2140,7 @@
   function applyAiState(raw, options = {}) {
     const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
-    aiReasoningEffort.value = aiState.reasoning_effort || "";
+    aiReasoningEffort.value = aiState.reasoning_effort || "low";
     const sessions = aiState.sessions;
     const preferred =
       options.preferSessionId != null
@@ -2991,7 +2993,7 @@
   });
   aiReasoningEffort.addEventListener("change", async () => {
     if (!api || aiBusy) return;
-    const previous = aiState.reasoning_effort || "";
+    const previous = aiState.reasoning_effort || "low";
     const value = aiReasoningEffort.value;
     try {
       const next = await api.ai_set_reasoning_effort(value);
