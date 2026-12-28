@@ -583,6 +583,22 @@ fn read_system_prompt(config_path: &Path) -> String {
     }
 }
 
+fn read_reasoning_effort(config_path: &Path) -> Option<String> {
+    let cfg = load_config(config_path);
+    let value = cfg
+        .get("ai")
+        .and_then(|ai| ai.get("reasoning_effort"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if matches!(value.as_str(), "low" | "medium" | "high") {
+        Some(value)
+    } else {
+        None
+    }
+}
+
 fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig {
     let cfg = load_config(config_path);
     let section = cfg.get("ai").and_then(|ai| ai.get(section_name));
@@ -864,6 +880,7 @@ impl AiService {
             "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
             "system_prompt": read_system_prompt(&self.inner.config_path),
             "default_system_prompt": BASE_ROLEPLAY_PROMPT,
+            "reasoning_effort": read_reasoning_effort(&self.inner.config_path).unwrap_or_default(),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
@@ -973,6 +990,7 @@ impl AiService {
                     ChatMessage::new("user", user_prompt),
                 ],
                 tools: Vec::new(),
+                reasoning_effort: None,
             },
             cancel,
             &mut |_| {},
@@ -998,6 +1016,16 @@ impl AiService {
 
     pub fn reset_system_prompt(&self) -> Result<Value, String> {
         let patch = json!({ "ai": { "system_prompt": "" } });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    pub fn set_reasoning_effort(&self, effort: &str) -> Result<Value, String> {
+        let effort = effort.trim();
+        if !matches!(effort, "" | "low" | "medium" | "high") {
+            return Err("思考等级只能是默认、low、medium 或 high".into());
+        }
+        let patch = json!({ "ai": { "reasoning_effort": effort } });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }
@@ -2342,6 +2370,7 @@ impl AiService {
                 api_key: cfg.api_key.clone(),
                 messages: messages.clone(),
                 tools: tools.clone(),
+                reasoning_effort: None,
             };
             let result = self
                 .inner
@@ -2637,6 +2666,7 @@ impl AiService {
                 api_key: cfg.api_key.clone(),
                 messages: messages.clone(),
                 tools: tools.clone(),
+                reasoning_effort: None,
             };
             let response = self
                 .inner
@@ -2997,6 +3027,7 @@ impl AiService {
             api_key: cfg.api_key.clone(),
             messages,
             tools: main_tool_definitions(),
+            reasoning_effort: read_reasoning_effort(&self.inner.config_path),
         }
     }
 
@@ -3089,6 +3120,7 @@ impl AiService {
         let memory_injection = self.memory_injection_text(session_id, &keyword_context)?;
         let base = self.build_request(cfg, context, history, &skill, &memory_injection);
         let tools = base.tools;
+        let reasoning_effort = base.reasoning_effort;
         let mut messages = base.messages;
         let mut accumulated = String::new();
         let mut rounds = 0usize;
@@ -3111,6 +3143,7 @@ impl AiService {
                 api_key: cfg.api_key.clone(),
                 messages: messages.clone(),
                 tools: tools.clone(),
+                reasoning_effort: reasoning_effort.clone(),
             };
             let result = self.stream_request(session_id, request_id, request, cancel.clone())?;
             accumulated.push_str(&result.content);
@@ -4758,6 +4791,22 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn reasoning_effort_validates_persists_and_applies_to_main_request() {
+        let env = TempEnv::new("reasoning-effort");
+        let (svc, model, _) = chat_service(&env, vec![Script::Chunks(vec!["回复".into()])]);
+        assert!(svc.set_reasoning_effort("extreme").is_err());
+        let state = svc.set_reasoning_effort("high").unwrap();
+        assert_eq!(state["reasoning_effort"], "high");
+        let (sid, _, _) = seed_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        svc.send_message(sid, "你好", "req-reasoning").unwrap();
+        assert_eq!(model.requests()[0].reasoning_effort.as_deref(), Some("high"));
+        let state = svc.set_reasoning_effort("").unwrap();
+        assert_eq!(state["reasoning_effort"], "");
     }
 
     #[test]

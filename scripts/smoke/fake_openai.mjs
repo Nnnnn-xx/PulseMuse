@@ -150,6 +150,7 @@ export async function startFakeOpenAI(options = {}) {
       path,
       model: body?.model ?? null,
       stream: body?.stream ?? null,
+      reasoning_effort: body?.reasoning_effort ?? null,
       authorization: req.headers.authorization ?? null,
       tools,
       last_user: lastUser,

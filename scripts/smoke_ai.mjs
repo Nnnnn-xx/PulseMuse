@@ -1748,6 +1748,12 @@ async function runPhase2(ctx, ids) {
   await sleep(120);
   eq(await main.evaluate("document.querySelectorAll('#aiMessages .ai-msg').length"), 0, "Shift+Enter does not send");
   assert((await main.evaluate("document.getElementById('aiInput').value")) === sendText, "Shift+Enter keeps input");
+  await main.evaluate(`(() => {
+    const el = document.getElementById('aiReasoningEffort');
+    el.value = 'high';
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await sleep(300);
   const logBeforeNormal = fake.requests.length;
   await pressEnter(main, false);
   await waitExpr(main, `document.querySelector('#aiMessages .ai-msg.is-streaming') !== null`, 4000, "streaming bubble appears after Enter");
@@ -1764,6 +1770,7 @@ async function runPhase2(ctx, ids) {
   assert(duringSend.brCount >= 1, "user newline rendered as <br>");
   await waitChatIdle(main, 2, 12000, "first streamed reply complete");
   await waitExpr(main, `document.querySelector('#aiMessages .ai-msg:last-child .ai-bubble').textContent.includes('原始 HTML')`, 4000, "markdown reply content");
+  eq(fake.requests[logBeforeNormal].reasoning_effort, "high", "reasoning effort sent to main model");
   const renderInfo = await main.evaluate(`(() => {
     const rows = document.querySelectorAll('#aiMessages .ai-msg');
     const assistantRow = rows[rows.length - 1];

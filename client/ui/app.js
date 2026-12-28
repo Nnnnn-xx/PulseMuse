@@ -69,6 +69,7 @@
   const aiMessages = $("aiMessages");
   const aiComposer = $("aiComposer");
   const aiInput = $("aiInput");
+  const aiReasoningEffort = $("aiReasoningEffort");
   const aiSendBtn = $("aiSendBtn");
   const aiStopBtn = $("aiStopBtn");
   const aiRegenerateBtn = $("aiRegenerateBtn");
@@ -239,6 +240,7 @@
     memory_model: { base_url: "", model: "", api_key: "" },
     system_prompt: "",
     default_system_prompt: "",
+    reasoning_effort: "",
     skill: "",
     auto_interval_layers: 2,
     auto_ref_layers: 3,
@@ -635,6 +637,8 @@
       system_prompt: typeof (raw && raw.system_prompt) === "string" ? raw.system_prompt : "",
       default_system_prompt:
         typeof (raw && raw.default_system_prompt) === "string" ? raw.default_system_prompt : "",
+      reasoning_effort:
+        typeof (raw && raw.reasoning_effort) === "string" ? raw.reasoning_effort : "",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
@@ -1478,6 +1482,7 @@
       (aiGeneratingSessionId == null ||
         String(aiGeneratingSessionId) === String(session.id));
     aiInput.disabled = !aiReady || !hasSession;
+    aiReasoningEffort.disabled = !aiReady || !hasSession || generatingHere;
     aiSendBtn.disabled = !aiReady || !hasSession || generatingHere;
     aiStopBtn.hidden = !generatingHere;
     aiStopBtn.disabled = !generatingHere;
@@ -2133,6 +2138,7 @@
   function applyAiState(raw, options = {}) {
     const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
+    aiReasoningEffort.value = aiState.reasoning_effort || "";
     const sessions = aiState.sessions;
     const preferred =
       options.preferSessionId != null
@@ -2983,6 +2989,19 @@
       void refreshUsage();
     }, 250);
   });
+  aiReasoningEffort.addEventListener("change", async () => {
+    if (!api || aiBusy) return;
+    const previous = aiState.reasoning_effort || "";
+    const value = aiReasoningEffort.value;
+    try {
+      const next = await api.ai_set_reasoning_effort(value);
+      if (next) applyAiState(next);
+      hideAiError();
+    } catch (err) {
+      aiReasoningEffort.value = previous;
+      showAiError(errText(err));
+    }
+  });
   aiUsageToggle.addEventListener("click", () => {
     aiUsageExpanded = !aiUsageExpanded;
     aiUsageDetail.hidden = !aiUsageExpanded;
@@ -3274,6 +3293,8 @@
       ai_set_system_prompt: (systemPrompt) =>
         invoke("ai_set_system_prompt", { systemPrompt }),
       ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),
+      ai_set_reasoning_effort: (effort) =>
+        invoke("ai_set_reasoning_effort", { effort }),
       ai_assist_write: (kind, name, content, request) =>
         invoke("ai_assist_write", { kind, name, content, request }),
       ai_set_context_budget: (budget) => invoke("ai_set_context_budget", { budget }),

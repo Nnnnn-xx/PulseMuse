@@ -60,6 +60,8 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     /// OpenAI function calling 工具定义；#3 为空，#4 起使用。
     pub tools: Vec<Value>,
+    /// 可选思考等级：low / medium / high；None 表示不发送，使用服务端默认。
+    pub reasoning_effort: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -141,6 +143,12 @@ pub fn build_request_body(request: &ChatRequest) -> Value {
     });
     if !request.tools.is_empty() {
         body["tools"] = Value::Array(request.tools.clone());
+    }
+    if let Some(effort) = request.reasoning_effort.as_deref() {
+        let effort = effort.trim();
+        if !effort.is_empty() {
+            body["reasoning_effort"] = Value::String(effort.to_string());
+        }
     }
     body
 }
@@ -476,6 +484,7 @@ mod tests {
             api_key: "sk".into(),
             messages: vec![ChatMessage::system("sys"), ChatMessage::new("user", "hi")],
             tools: Vec::new(),
+            reasoning_effort: None,
         }
     }
 
@@ -500,6 +509,12 @@ mod tests {
         assert_eq!(body["messages"][0]["role"], "system");
         assert_eq!(body["messages"][1]["content"], "hi");
         assert!(body.get("tools").is_none());
+        assert!(body.get("reasoning_effort").is_none());
+
+        let mut with_effort = request();
+        with_effort.reasoning_effort = Some("high".into());
+        let body = build_request_body(&with_effort);
+        assert_eq!(body["reasoning_effort"], "high");
 
         let mut with_tools = request();
         with_tools.tools = vec![json!({"type": "function"})];

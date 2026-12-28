@@ -313,6 +313,16 @@
         <div class="ai-composer" id="aiComposer" hidden>
           <label class="sr-only" for="aiInput">输入消息</label>
           <textarea id="aiInput" class="textarea ai-input" rows="2" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
+          <div class="ai-composer-options">
+            <label for="aiReasoningEffort">思考等级</label>
+            <select id="aiReasoningEffort" class="select select-compact" disabled>
+              <option value="">默认</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
+            <span class="form-hint">仅主模型请求生效</span>
+          </div>
           <div class="ai-composer-actions">
             <button type="button" class="btn" id="aiRegenerateBtn" disabled hidden>重新生成</button>
             <button type="button" class="btn btn-danger" id="aiStopBtn" hidden>停止生成</button>
