@@ -1,4 +1,5 @@
     use super::*;
+use super::memory_schedule::ScheduleState;
     use serde_json::json;
     use crate::model_client::ToolFunction;
     use crate::tools::{DeviceCall, RecordingDevice};
@@ -3469,7 +3470,7 @@
         let schedule = svc.schedule_session_arc(sid).unwrap();
         {
             let mut inner = schedule.inner.lock().unwrap();
-            inner.snapshot.state = "running".into();
+            inner.snapshot.state = ScheduleState::Running;
             inner.snapshot.last_request_id = Some("new-run".into());
             inner.snapshot.processed_layers = 1;
             inner.snapshot.last_error = None;
@@ -3488,7 +3489,7 @@
         );
         {
             let inner = schedule.inner.lock().unwrap();
-            assert_eq!(inner.snapshot.state, "running");
+            assert_eq!(inner.snapshot.state, ScheduleState::Running);
             assert_eq!(inner.snapshot.last_request_id.as_deref(), Some("new-run"));
             assert_eq!(inner.snapshot.processed_layers, 1);
             assert_eq!(inner.snapshot.last_error, None);

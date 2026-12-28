@@ -1,8 +1,43 @@
 use super::*;
 
+use crate::util::summary_count;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ScheduleState {
+    Idle,
+    Pending,
+    Running,
+    Failed,
+}
+
+impl ScheduleState {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            ScheduleState::Idle => "idle",
+            ScheduleState::Pending => "pending",
+            ScheduleState::Running => "running",
+            ScheduleState::Failed => "failed",
+        }
+    }
+
+    pub(super) fn parse(raw: &str) -> Self {
+        match raw {
+            "pending" => ScheduleState::Pending,
+            "running" => ScheduleState::Running,
+            "failed" => ScheduleState::Failed,
+            _ => ScheduleState::Idle,
+        }
+    }
+}
+
+enum SyncMemoryMode {
+    Retry,
+    Manual,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct ScheduleSnapshot {
-    pub(super) state: String,
+    pub(super) state: ScheduleState,
     pub(super) processed_layers: usize,
     pub(super) last_error: Option<String>,
     pub(super) last_request_id: Option<String>,
@@ -73,8 +108,8 @@ impl AiService {
         };
         Ok(json!({
             "session_id": session_id,
-            "state": snap.state,
-            "pending": snap.state != "idle",
+            "state": snap.state.as_str(),
+            "pending": snap.state != ScheduleState::Idle,
             "processed_layers": snap.processed_layers,
             "total_layers": total,
             "unprocessed_layers": total.saturating_sub(snap.processed_layers),
@@ -125,7 +160,7 @@ impl AiService {
         let mut map = self.inner.schedules.lock().unwrap();
         map.entry(session_id).or_insert_with(|| {
             Arc::new(ScheduleSession::new(ScheduleSnapshot {
-                state: "idle".into(),
+                state: ScheduleState::Idle,
                 processed_layers: 0,
                 last_error: None,
                 last_request_id: None,
@@ -175,7 +210,7 @@ impl AiService {
                  last_summary = ?5, last_updated_at = ?6, retry_count = ?7, skipped_count = ?8
              WHERE session_id = ?9",
             rusqlite::params![
-                snap.state,
+                snap.state.as_str(),
                 snap.processed_layers as i64,
                 snap.last_error.as_deref(),
                 snap.last_request_id.as_deref(),
@@ -196,21 +231,15 @@ impl AiService {
     }
 
     pub(super) fn emit_memory_update_succeeded(&self, session_id: i64, request_id: &str, summary: &Value) {
-        let count = |key: &str| {
-            summary
-                .get(key)
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize
-        };
         self.inner.events.emit(AiEvent::MemoryUpdateSucceeded {
             session_id,
             request_id: request_id.to_string(),
             summary: summary.clone(),
-            rounds: count("rounds"),
-            tool_calls: count("tool_calls"),
-            inserted: count("inserted"),
-            updated: count("updated"),
-            deleted: count("deleted"),
+            rounds: summary_count(summary, "rounds"),
+            tool_calls: summary_count(summary, "tool_calls"),
+            inserted: summary_count(summary, "inserted"),
+            updated: summary_count(summary, "updated"),
+            deleted: summary_count(summary, "deleted"),
         });
     }
 
@@ -235,12 +264,12 @@ impl AiService {
         let snap = {
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted
-                || inner.snapshot.state != "running"
+                || inner.snapshot.state != ScheduleState::Running
                 || inner.snapshot.last_request_id.as_deref() != Some(request_id)
             {
                 return false;
             }
-            inner.snapshot.state = "idle".into();
+            inner.snapshot.state = ScheduleState::Idle;
             inner.snapshot.processed_layers = layers_at_start;
             inner.snapshot.last_error = None;
             inner.snapshot.last_summary = Some(summary.clone());
@@ -269,14 +298,14 @@ impl AiService {
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted
                 || inner.snapshot.last_request_id.as_deref() != Some(request_id)
-                || !matches!(inner.snapshot.state.as_str(), "pending" | "running")
+                || !matches!(inner.snapshot.state, ScheduleState::Pending | ScheduleState::Running)
             {
                 return false;
             }
             inner.snapshot.state = if keep_failed_state {
-                "failed".into()
+                ScheduleState::Failed
             } else {
-                "idle".into()
+                ScheduleState::Idle
             };
             inner.snapshot.last_error = Some(message.to_string());
             inner.snapshot.last_updated_at = Some(now_ts());
@@ -298,7 +327,7 @@ impl AiService {
             if inner.deleted {
                 return Err("会话不存在".into());
             }
-            if inner.snapshot.state != "pending" || inner.spawned {
+            if inner.snapshot.state != ScheduleState::Pending || inner.spawned {
                 return Ok(());
             }
             inner.spawned = true;
@@ -343,11 +372,11 @@ impl AiService {
             if inner.deleted {
                 return;
             }
-            if inner.snapshot.state != "pending" || inner.cancel_reason.is_some() {
+            if inner.snapshot.state != ScheduleState::Pending || inner.cancel_reason.is_some() {
                 inner.spawned = false;
                 return;
             }
-            inner.snapshot.state = "running".into();
+            inner.snapshot.state = ScheduleState::Running;
             inner.snapshot.last_request_id = Some(request_id.clone());
             inner.snapshot.last_updated_at = Some(now_ts());
             inner.spawned = true;
@@ -388,7 +417,7 @@ impl AiService {
             let inner = schedule.inner.lock().unwrap();
             if inner.deleted
                 || inner.cancel_reason.is_some()
-                || inner.snapshot.state != "running"
+                || inner.snapshot.state != ScheduleState::Running
                 || inner.snapshot.last_request_id.as_deref() != Some(request_id.as_str())
             {
                 drop(inner);
@@ -432,7 +461,7 @@ impl AiService {
         };
         let snap = {
             let mut inner = schedule.inner.lock().unwrap();
-            if inner.deleted || inner.snapshot.state != "idle" {
+            if inner.deleted || inner.snapshot.state != ScheduleState::Idle {
                 return;
             }
             let unprocessed = total.saturating_sub(inner.snapshot.processed_layers);
@@ -440,7 +469,7 @@ impl AiService {
                 return;
             }
             let request_id = self.next_auto_request_id(session_id);
-            inner.snapshot.state = "pending".into();
+            inner.snapshot.state = ScheduleState::Pending;
             inner.snapshot.last_request_id = Some(request_id);
             inner.snapshot.last_error = None;
             inner.snapshot.last_updated_at = Some(now_ts());
@@ -468,7 +497,7 @@ impl AiService {
         };
         let changed = {
             let mut inner = schedule.inner.lock().unwrap();
-            if inner.deleted || inner.snapshot.state != "idle" {
+            if inner.deleted || inner.snapshot.state != ScheduleState::Idle {
                 return;
             }
             let next = inner
@@ -508,30 +537,29 @@ impl AiService {
                 (
                     inner.snapshot.state.clone(),
                     inner.snapshot.last_error.clone(),
-                    inner.snapshot.state == "pending" && !inner.spawned,
+                    inner.snapshot.state == ScheduleState::Pending && !inner.spawned,
                     inner.deleted,
                 )
             };
             if deleted {
                 return Err("会话不存在".into());
             }
-            match state.as_str() {
-                "idle" => return Ok(()),
-                "failed" => {
+            match state {
+                ScheduleState::Idle => return Ok(()),
+                ScheduleState::Failed => {
                     if block_on_failed {
                         let detail = last_error.unwrap_or_else(|| "未知错误".into());
                         return Err(format!("记忆整理失败：{detail}"));
                     }
                     return Ok(());
                 }
-                "pending" => {
+                ScheduleState::Pending => {
                     if need_spawn {
                         self.start_pending_runner(session_id)?;
                         continue;
                     }
                 }
-                "running" => {}
-                _ => return Ok(()),
+                ScheduleState::Running => {}
             }
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted {
@@ -539,14 +567,14 @@ impl AiService {
             }
             let now = Instant::now();
             if now >= deadline {
-                if matches!(inner.snapshot.state.as_str(), "pending" | "running") {
+                if matches!(inner.snapshot.state, ScheduleState::Pending | ScheduleState::Running) {
                     let timeout_msg = "等待记忆整理超时，请重试更新或跳过本次整理".to_string();
                     let req_id = inner
                         .snapshot
                         .last_request_id
                         .clone()
                         .unwrap_or_else(|| request_id.to_string());
-                    inner.snapshot.state = "failed".into();
+                    inner.snapshot.state = ScheduleState::Failed;
                     inner.snapshot.last_error = Some(timeout_msg.clone());
                     inner.snapshot.last_updated_at = Some(now_ts());
                     inner.cancel_reason = Some("timeout".into());
@@ -582,14 +610,14 @@ impl AiService {
             if inner.deleted {
                 return Err("会话不存在".into());
             }
-            match inner.snapshot.state.as_str() {
-                "running" => return Err("记忆整理正在进行，无法跳过".into()),
-                "failed" | "pending" => {
+            match inner.snapshot.state {
+                ScheduleState::Running => return Err("记忆整理正在进行，无法跳过".into()),
+                ScheduleState::Failed | ScheduleState::Pending => {
                     if let Some(flag) = inner.cancel.take() {
                         flag.store(true, Ordering::SeqCst);
                     }
                     inner.cancel_reason = Some("skipped".into());
-                    inner.snapshot.state = "idle".into();
+                    inner.snapshot.state = ScheduleState::Idle;
                     inner.snapshot.processed_layers = total;
                     inner.snapshot.last_error = None;
                     inner.snapshot.last_summary = None;
@@ -598,7 +626,7 @@ impl AiService {
                     inner.spawned = false;
                     Some(inner.snapshot.clone())
                 }
-                _ => None,
+                ScheduleState::Idle => None,
             }
         };
         if let Some(snap) = snap {
@@ -611,72 +639,7 @@ impl AiService {
     /// 重试失败的自动整理（同步执行；成功后更新层基线并清除失败状态）。
     pub fn retry_memory_update(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
-        let schedule = self.schedule_session_arc(session_id)?;
-        // 先取得记忆整理互斥锁，再写入新的运行状态，避免旧后台线程的结果覆盖本次重试。
-        let gate = self.memory_gate(session_id);
-        let _guard = gate.lock().unwrap();
-        let cancel = {
-            let mut inner = schedule.inner.lock().unwrap();
-            if inner.deleted {
-                return Err("会话不存在".into());
-            }
-            match inner.snapshot.state.as_str() {
-                "failed" | "pending" => {}
-                "running" => return Err("该会话正在整理记忆，请稍候再试".into()),
-                _ => return Err("当前没有待重试的记忆整理".into()),
-            }
-            inner.snapshot.retry_count += 1;
-            inner.snapshot.state = "running".into();
-            inner.snapshot.last_request_id = Some(request_id.clone());
-            inner.snapshot.last_error = None;
-            inner.snapshot.last_updated_at = Some(now_ts());
-            inner.cancel = Some(Arc::new(AtomicBool::new(false)));
-            inner.cancel_reason = None;
-            inner.spawned = true;
-            inner.cancel.clone().unwrap()
-        };
-        let snap = schedule.inner.lock().unwrap().snapshot.clone();
-        self.persist_schedule_snapshot(session_id, &snap);
-        self.emit_memory_update_started(session_id, &request_id);
-
-        let owned = {
-            let inner = schedule.inner.lock().unwrap();
-            !inner.deleted
-                && inner.cancel_reason.is_none()
-                && inner.snapshot.last_request_id.as_deref() == Some(request_id.as_str())
-        };
-        let (result, layers_at_start) = if owned {
-            match self.count_layers(session_id) {
-                Ok(layers) => (
-                    self.run_memory_update_guarded(session_id, &request_id, cancel),
-                    layers,
-                ),
-                Err(err) => (Err(err), 0usize),
-            }
-        } else {
-            (Err("会话不存在".into()), 0usize)
-        };
-        match &result {
-            Ok(summary) => {
-                if !self.mark_memory_update_succeeded(
-                    session_id,
-                    &request_id,
-                    layers_at_start,
-                    summary,
-                ) {
-                    return Err("会话不存在".into());
-                }
-                self.emit_memory_update_succeeded(session_id, &request_id, summary);
-                Ok(summary.clone())
-            }
-            Err(message) => {
-                if !self.mark_memory_update_failed(session_id, &request_id, message, true) {
-                    return Err("会话不存在".into());
-                }
-                self.emit_memory_update_failed(session_id, &request_id, message);
-                Err(message.clone())
-            }
-        }
+        self.run_synchronous_memory_update(session_id, &request_id, SyncMemoryMode::Retry)
     }
 
     /// 立即用记忆模型整理某会话的记忆表（手动按钮；与自动整理共用同一管线与互斥）。
@@ -686,42 +649,72 @@ impl AiService {
     /// 成功后同步推进层基线，避免与自动整理重复处理同一批消息。
     pub fn update_memory_now(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
+        self.run_synchronous_memory_update(session_id, &request_id, SyncMemoryMode::Manual)
+    }
+
+    fn run_synchronous_memory_update(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        mode: SyncMemoryMode,
+    ) -> Result<Value, String> {
         let schedule = self.schedule_session_arc(session_id)?;
-        // 先取得记忆整理互斥锁，再写入新的运行状态，避免旧后台线程的结果覆盖本次手动更新。
+        // 先取得记忆整理互斥锁，再写入新的运行状态，避免旧后台线程的结果覆盖本次更新。
         let gate = self.memory_gate(session_id);
         let _guard = gate.lock().unwrap();
-        let (was_failed, cancel) = {
+        let (keep_failed_on_error, cancel) = {
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted {
                 return Err("会话不存在".into());
             }
-            if matches!(inner.snapshot.state.as_str(), "pending" | "running") {
-                return Err("该会话正在整理记忆，请稍候再试".into());
-            }
-            let was_failed = inner.snapshot.state == "failed";
+            let keep_failed_on_error = match mode {
+                SyncMemoryMode::Retry => {
+                    match inner.snapshot.state {
+                        ScheduleState::Failed | ScheduleState::Pending => {}
+                        ScheduleState::Running => {
+                            return Err("该会话正在整理记忆，请稍候再试".into());
+                        }
+                        ScheduleState::Idle => {
+                            return Err("当前没有待重试的记忆整理".into());
+                        }
+                    }
+                    inner.snapshot.retry_count += 1;
+                    inner.snapshot.last_error = None;
+                    true
+                }
+                SyncMemoryMode::Manual => {
+                    if matches!(
+                        inner.snapshot.state,
+                        ScheduleState::Pending | ScheduleState::Running
+                    ) {
+                        return Err("该会话正在整理记忆，请稍候再试".into());
+                    }
+                    inner.snapshot.state == ScheduleState::Failed
+                }
+            };
             let cancel = Arc::new(AtomicBool::new(false));
-            inner.snapshot.state = "running".into();
-            inner.snapshot.last_request_id = Some(request_id.clone());
+            inner.snapshot.state = ScheduleState::Running;
+            inner.snapshot.last_request_id = Some(request_id.to_string());
             inner.snapshot.last_updated_at = Some(now_ts());
             inner.cancel = Some(cancel.clone());
             inner.cancel_reason = None;
             inner.spawned = true;
-            (was_failed, cancel)
+            (keep_failed_on_error, cancel)
         };
         let snap = schedule.inner.lock().unwrap().snapshot.clone();
         self.persist_schedule_snapshot(session_id, &snap);
-        self.emit_memory_update_started(session_id, &request_id);
+        self.emit_memory_update_started(session_id, request_id);
 
         let owned = {
             let inner = schedule.inner.lock().unwrap();
             !inner.deleted
-                && inner.cancel_reason.as_deref() != Some("deleted")
-                && inner.snapshot.last_request_id.as_deref() == Some(request_id.as_str())
+                && inner.cancel_reason.is_none()
+                && inner.snapshot.last_request_id.as_deref() == Some(request_id)
         };
         let (result, layers_at_start) = if owned {
             match self.count_layers(session_id) {
                 Ok(layers) => (
-                    self.run_memory_update_guarded(session_id, &request_id, cancel),
+                    self.run_memory_update_guarded(session_id, request_id, cancel),
                     layers,
                 ),
                 Err(err) => (Err(err), 0usize),
@@ -733,20 +726,25 @@ impl AiService {
             Ok(summary) => {
                 if !self.mark_memory_update_succeeded(
                     session_id,
-                    &request_id,
+                    request_id,
                     layers_at_start,
                     summary,
                 ) {
                     return Err("会话不存在".into());
                 }
-                self.emit_memory_update_succeeded(session_id, &request_id, summary);
+                self.emit_memory_update_succeeded(session_id, request_id, summary);
                 Ok(summary.clone())
             }
             Err(message) => {
-                if !self.mark_memory_update_failed(session_id, &request_id, message, was_failed) {
+                if !self.mark_memory_update_failed(
+                    session_id,
+                    request_id,
+                    message,
+                    keep_failed_on_error,
+                ) {
                     return Err("会话不存在".into());
                 }
-                self.emit_memory_update_failed(session_id, &request_id, message);
+                self.emit_memory_update_failed(session_id, request_id, message);
                 Err(message.clone())
             }
         }
@@ -975,25 +973,27 @@ pub(super) fn init_schedule_row_for_session(conn: &Connection, session_id: i64) 
     Ok(())
 }
 
+fn snapshot_from_row(row: &rusqlite::Row<'_>, offset: usize) -> rusqlite::Result<ScheduleSnapshot> {
+    let summary_text: Option<String> = row.get(offset + 4)?;
+    Ok(ScheduleSnapshot {
+        state: ScheduleState::parse(&row.get::<_, String>(offset)?),
+        processed_layers: row.get::<_, i64>(offset + 1)?.max(0) as usize,
+        last_error: row.get(offset + 2)?,
+        last_request_id: row.get(offset + 3)?,
+        last_summary: summary_text.and_then(|text| serde_json::from_str(&text).ok()),
+        last_updated_at: row.get(offset + 5)?,
+        retry_count: row.get::<_, i64>(offset + 6)?.max(0) as u64,
+        skipped_count: row.get::<_, i64>(offset + 7)?.max(0) as u64,
+    })
+}
+
 pub(super) fn load_schedule_snapshot(conn: &Connection, session_id: i64) -> Result<ScheduleSnapshot, String> {
     conn.query_row(
         "SELECT state, processed_layers, last_error, last_request_id, last_summary,
                 last_updated_at, retry_count, skipped_count
          FROM memory_schedule_state WHERE session_id = ?1",
         [session_id],
-        |row| {
-            let summary_text: Option<String> = row.get(4)?;
-            Ok(ScheduleSnapshot {
-                state: row.get(0)?,
-                processed_layers: row.get::<_, i64>(1)?.max(0) as usize,
-                last_error: row.get(2)?,
-                last_request_id: row.get(3)?,
-                last_summary: summary_text.and_then(|text| serde_json::from_str(&text).ok()),
-                last_updated_at: row.get(5)?,
-                retry_count: row.get::<_, i64>(6)?.max(0) as u64,
-                skipped_count: row.get::<_, i64>(7)?.max(0) as u64,
-            })
-        },
+        |row| snapshot_from_row(row, 0),
     )
     .optional()
     .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?
@@ -1062,20 +1062,7 @@ pub(super) fn load_schedule_runtimes(
     let rows = stmt
         .query_map([], |row| {
             let session_id: i64 = row.get(0)?;
-            let summary_text: Option<String> = row.get(5)?;
-            Ok((
-                session_id,
-                ScheduleSnapshot {
-                    state: row.get(1)?,
-                    processed_layers: row.get::<_, i64>(2)?.max(0) as usize,
-                    last_error: row.get(3)?,
-                    last_request_id: row.get(4)?,
-                    last_summary: summary_text.and_then(|text| serde_json::from_str(&text).ok()),
-                    last_updated_at: row.get(6)?,
-                    retry_count: row.get::<_, i64>(7)?.max(0) as u64,
-                    skipped_count: row.get::<_, i64>(8)?.max(0) as u64,
-                },
-            ))
+            Ok((session_id, snapshot_from_row(row, 1)?))
         })
         .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?;
     let mut map = HashMap::new();

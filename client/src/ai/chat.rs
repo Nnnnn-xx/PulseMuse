@@ -125,6 +125,31 @@ impl AiService {
         }))
     }
 
+    fn emit_generation_error(&self, session_id: i64, request_id: &str, message: &str) {
+        self.inner.events.emit(AiEvent::Error {
+            session_id,
+            request_id: request_id.to_string(),
+            message: message.to_string(),
+        });
+    }
+
+    fn emit_generation_done(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        content: String,
+        cancelled: bool,
+        message_id: Option<i64>,
+    ) {
+        self.inner.events.emit(AiEvent::Done {
+            session_id,
+            request_id: request_id.to_string(),
+            content,
+            cancelled,
+            message_id,
+        });
+    }
+
     pub(super) fn begin_generation(
         &self,
         session_id: i64,
@@ -417,21 +442,13 @@ impl AiService {
             self.wait_for_memory_update_before_send(session_id, &request_id, &cancel, true)
         {
             self.end_generation(session_id, token);
-            self.inner.events.emit(AiEvent::Error {
-                session_id,
-                request_id,
-                message: err.clone(),
-            });
+            self.emit_generation_error(session_id, &request_id, &err);
             return Err(err);
         }
         if cancel.load(Ordering::SeqCst) {
             self.end_generation(session_id, token);
             let err = "已停止生成".to_string();
-            self.inner.events.emit(AiEvent::Error {
-                session_id,
-                request_id,
-                message: err.clone(),
-            });
+            self.emit_generation_error(session_id, &request_id, &err);
             return Err(err);
         }
 
@@ -439,11 +456,7 @@ impl AiService {
             Ok(rows) => rows,
             Err(err) => {
                 self.end_generation(session_id, token);
-                self.inner.events.emit(AiEvent::Error {
-                    session_id,
-                    request_id: request_id.clone(),
-                    message: err.clone(),
-                });
+                self.emit_generation_error(session_id, &request_id, &err);
                 return Err(err);
             }
         };
@@ -461,11 +474,7 @@ impl AiService {
             &cancel,
         ) {
             self.end_generation(session_id, token);
-            self.inner.events.emit(AiEvent::Error {
-                session_id,
-                request_id: request_id.clone(),
-                message: err.clone(),
-            });
+            self.emit_generation_error(session_id, &request_id, &err);
             return Err(err);
         }
 
@@ -484,11 +493,7 @@ impl AiService {
                 Ok(()) => err,
                 Err(rollback_err) => format!("{err}（{rollback_err}）"),
             };
-            self.inner.events.emit(AiEvent::Error {
-                session_id,
-                request_id: request_id.clone(),
-                message: message.clone(),
-            });
+            self.emit_generation_error(session_id, &request_id, &message);
             Err(message)
         };
 
@@ -520,13 +525,13 @@ impl AiService {
                     self.maybe_schedule_auto_update(session_id);
                 }
                 self.end_generation(session_id, token);
-                self.inner.events.emit(AiEvent::Done {
+                self.emit_generation_done(
                     session_id,
-                    request_id,
-                    content: partial,
-                    cancelled: true,
-                    message_id: assistant_id,
-                });
+                    &request_id,
+                    partial,
+                    true,
+                    assistant_id,
+                );
                 self.messages(session_id)
             }
             Ok(outcome) => {
@@ -539,13 +544,13 @@ impl AiService {
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
                 self.maybe_schedule_auto_update(session_id);
                 self.end_generation(session_id, token);
-                self.inner.events.emit(AiEvent::Done {
+                self.emit_generation_done(
                     session_id,
-                    request_id,
-                    content: result.content,
-                    cancelled: false,
-                    message_id: Some(assistant_id),
-                });
+                    &request_id,
+                    result.content,
+                    false,
+                    Some(assistant_id),
+                );
                 self.messages(session_id)
             }
             Err(err) => finish_error(err),
@@ -567,11 +572,7 @@ impl AiService {
 
         let finish_error = |err: String| -> Result<Value, String> {
             self.end_generation(session_id, token);
-            self.inner.events.emit(AiEvent::Error {
-                session_id,
-                request_id: request_id.clone(),
-                message: err.clone(),
-            });
+            self.emit_generation_error(session_id, &request_id, &err);
             Err(err)
         };
         if let Err(err) =
@@ -618,13 +619,13 @@ impl AiService {
                 let partial = outcome.result.content;
                 if partial.is_empty() {
                     self.end_generation(session_id, token);
-                    self.inner.events.emit(AiEvent::Done {
+                    self.emit_generation_done(
                         session_id,
-                        request_id,
-                        content: old_message.content.clone(),
-                        cancelled: true,
-                        message_id: Some(old_message.id),
-                    });
+                        &request_id,
+                        old_message.content.clone(),
+                        true,
+                        Some(old_message.id),
+                    );
                     return self.messages(session_id);
                 }
                 if let Err(err) = self.update_message_content(old_message.id, &partial) {
@@ -632,13 +633,13 @@ impl AiService {
                 }
                 self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
-                self.inner.events.emit(AiEvent::Done {
+                self.emit_generation_done(
                     session_id,
-                    request_id,
-                    content: partial,
-                    cancelled: true,
-                    message_id: Some(old_message.id),
-                });
+                    &request_id,
+                    partial,
+                    true,
+                    Some(old_message.id),
+                );
                 self.messages(session_id)
             }
             Ok(outcome) => {
@@ -649,13 +650,13 @@ impl AiService {
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
                 self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
-                self.inner.events.emit(AiEvent::Done {
+                self.emit_generation_done(
                     session_id,
-                    request_id,
-                    content: result.content,
-                    cancelled: false,
-                    message_id: Some(old_message.id),
-                });
+                    &request_id,
+                    result.content,
+                    false,
+                    Some(old_message.id),
+                );
                 self.messages(session_id)
             }
             Err(err) => finish_error(err),

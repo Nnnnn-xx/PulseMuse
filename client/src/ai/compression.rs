@@ -1,5 +1,8 @@
 use super::*;
 
+use super::memory_schedule::ScheduleState;
+use crate::util::summary_count;
+
 #[derive(Default)]
 pub(super) struct CompressionChunkResult {
     rounds: usize,
@@ -123,22 +126,16 @@ impl AiService {
         attempt: usize,
         summary: &Value,
     ) {
-        let number = |key: &str| {
-            summary
-                .get(key)
-                .and_then(Value::as_u64)
-                .unwrap_or(0) as usize
-        };
         self.inner.events.emit(AiEvent::CompressionSucceeded {
             session_id,
             request_id: request_id.to_string(),
             attempt,
             summary: summary.clone(),
-            merged_rows: number("merged_rows"),
-            deleted_rows: number("deleted_rows"),
-            tokens_before: number("tokens_before"),
-            tokens_after: number("tokens_after"),
-            tokens_reduced: number("tokens_reduced"),
+            merged_rows: summary_count(summary, "merged_rows"),
+            deleted_rows: summary_count(summary, "deleted_rows"),
+            tokens_before: summary_count(summary, "tokens_before"),
+            tokens_after: summary_count(summary, "tokens_after"),
+            tokens_reduced: summary_count(summary, "tokens_reduced"),
         });
     }
 
@@ -166,7 +163,7 @@ impl AiService {
             if inner.deleted {
                 return Err("会话不存在".into());
             }
-            inner.snapshot.state = "idle".into();
+            inner.snapshot.state = ScheduleState::Idle;
             inner.snapshot.processed_layers = total;
             inner.snapshot.last_error = None;
             inner.cancel = None;
