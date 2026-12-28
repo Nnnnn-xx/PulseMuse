@@ -46,6 +46,8 @@
   let selectSeq = 0;
   let mutationChain = Promise.resolve();
   let statusTimer = null;
+  let dragTableId = null;
+  let dropTarget = null;
   function applyTheme(theme) {
     window.PulseMuseTheme.apply(theme);
   }
@@ -91,6 +93,7 @@
       ai_get_theme: () => invoke("ai_get_theme"),
       memory_list_tables: (sessionIdArg) =>
         invoke("memory_list_tables", { sessionId: sessionIdArg }),
+      memory_reorder_tables: (order) => invoke("memory_reorder_tables", { order }),
       memory_describe_table: (sessionIdArg, tableId) =>
         invoke("memory_describe_table", { sessionId: sessionIdArg, tableId }),
       memory_table_rows: (sessionIdArg, tableId) =>
@@ -217,10 +220,33 @@
     return `${col.min != null ? col.min : "—"} ~ ${col.max != null ? col.max : "—"}`;
   }
 
+  function clearDropIndicators() {
+    memoryTableList
+      .querySelectorAll(".memory-table-row")
+      .forEach((row) => row.classList.remove("is-drop-before", "is-drop-after"));
+  }
+
+  async function persistTableOrder() {
+    if (!api) return;
+    try {
+      await api.memory_reorder_tables(tables.map((table) => table.id));
+      succeed("表顺序已保存");
+    } catch (err) {
+      reportError(`保存表顺序失败：${errText(err)}`);
+    }
+  }
+
   function renderTableList() {
     memoryTableList.replaceChildren();
     tables.forEach((table) => {
       const li = document.createElement("li");
+      li.className = "memory-table-row";
+      li.draggable = true;
+      li.dataset.tableId = table.id;
+      const handle = document.createElement("span");
+      handle.className = "memory-drag-handle";
+      handle.setAttribute("aria-hidden", "true");
+      handle.textContent = "⋮⋮";
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "memory-table-item" + (table.id === selectedTableId ? " is-selected" : "");
@@ -257,7 +283,50 @@
         renderTableList();
         void loadSelectedTable();
       });
-      li.appendChild(btn);
+      li.addEventListener("dragstart", (event) => {
+        dragTableId = table.id;
+        li.classList.add("is-dragging");
+        event.dataTransfer.effectAllowed = "move";
+        event.dataTransfer.setData("text/plain", table.id);
+      });
+      li.addEventListener("dragover", (event) => {
+        if (!dragTableId || dragTableId === table.id) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "move";
+        const rect = li.getBoundingClientRect();
+        const before = event.clientY < rect.top + rect.height / 2;
+        clearDropIndicators();
+        li.classList.add(before ? "is-drop-before" : "is-drop-after");
+        dropTarget = { id: table.id, before };
+      });
+      li.addEventListener("dragleave", () => {
+        li.classList.remove("is-drop-before", "is-drop-after");
+      });
+      li.addEventListener("drop", (event) => {
+        event.preventDefault();
+        if (!dragTableId || !dropTarget) return;
+        const fromIndex = tables.findIndex((item) => item.id === dragTableId);
+        if (fromIndex < 0) return;
+        const [moved] = tables.splice(fromIndex, 1);
+        let targetIndex = tables.findIndex((item) => item.id === dropTarget.id);
+        if (targetIndex < 0) {
+          tables.splice(fromIndex, 0, moved);
+          return;
+        }
+        if (!dropTarget.before) targetIndex += 1;
+        tables.splice(targetIndex, 0, moved);
+        dragTableId = null;
+        dropTarget = null;
+        renderTableList();
+        void persistTableOrder();
+      });
+      li.addEventListener("dragend", () => {
+        dragTableId = null;
+        dropTarget = null;
+        li.classList.remove("is-dragging");
+        clearDropIndicators();
+      });
+      li.append(handle, btn);
       memoryTableList.appendChild(li);
     });
   }

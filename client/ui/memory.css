@@ -113,12 +113,48 @@
   overflow-y: auto;
 }
 
+.memory-table-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 9px;
+}
+
+.memory-table-row.is-dragging {
+  opacity: 0.45;
+}
+
+.memory-table-row.is-drop-before {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.memory-table-row.is-drop-after {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.memory-drag-handle {
+  flex: none;
+  width: 16px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+  cursor: grab;
+  user-select: none;
+}
+
+.memory-table-row:active .memory-drag-handle {
+  cursor: grabbing;
+}
+
 .memory-table-item {
   appearance: none;
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
   width: 100%;
+  min-width: 0;
   padding: 8px 8px;
   border: 1px solid transparent;
   border-radius: 9px;

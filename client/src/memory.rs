@@ -657,6 +657,27 @@ const GLOBAL_DATA_RULES: &str = r#"记录当前主角所在地点及时间相关
 fn build_tables() -> Vec<MemoryTableDef> {
     vec![
         MemoryTableDef {
+            id: "global_data",
+            name: "全局数据表",
+            columns: vec![
+                str_col("当前详细地点", 100, true),
+                with_format(str_col("上轮场景时间", 30, false), Format::SceneTime),
+                with_format(str_col("经过的时间", 40, true), Format::ElapsedTime),
+                with_format(str_col("当前时间", 30, true), Format::SceneTime),
+                with_default(
+                    with_format(str_col("是否色色", 2, true), Format::YesNo),
+                    ColumnDefault::Text("否"),
+                ),
+            ],
+            unique_key: UniqueKey::Singleton,
+            single_row: true,
+            default_injection: InjectionMode::Full,
+            index_columns: vec!["当前详细地点", "当前时间"],
+            keyword_columns: vec!["当前详细地点"],
+            ai_normal_delete: false,
+            rules: GLOBAL_DATA_RULES,
+        },
+        MemoryTableDef {
             id: "protagonist_info",
             name: "主角信息表",
             columns: vec![
@@ -872,27 +893,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
             ai_normal_delete: false,
             rules: CHRONICLE_RULES,
         },
-        MemoryTableDef {
-            id: "global_data",
-            name: "全局数据表",
-            columns: vec![
-                str_col("当前详细地点", 100, true),
-                with_format(str_col("上轮场景时间", 30, false), Format::SceneTime),
-                with_format(str_col("经过的时间", 40, true), Format::ElapsedTime),
-                with_format(str_col("当前时间", 30, true), Format::SceneTime),
-                with_default(
-                    with_format(str_col("是否色色", 2, true), Format::YesNo),
-                    ColumnDefault::Text("否"),
-                ),
-            ],
-            unique_key: UniqueKey::Singleton,
-            single_row: true,
-            default_injection: InjectionMode::Full,
-            index_columns: vec!["当前详细地点", "当前时间"],
-            keyword_columns: vec!["当前详细地点"],
-            ai_normal_delete: false,
-            rules: GLOBAL_DATA_RULES,
-        },
     ]
 }
 
@@ -917,20 +917,38 @@ pub fn table_def(table_id: &str) -> Result<&'static MemoryTableDef, String> {
 }
 
 static MEMORY_RULES_PROMPT: LazyLock<String> = LazyLock::new(|| {
-    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：");
-    for def in tables() {
-        out.push_str("\n\n### ");
-        out.push_str(def.name);
-        out.push_str("（");
-        out.push_str(def.id);
-        out.push_str("）\n");
-        out.push_str(def.rules.trim());
-    }
-    out
+    let order: Vec<String> = tables().iter().map(|def| def.id.to_string()).collect();
+    memory_rules_prompt_ordered(&order)
 });
 
 pub fn memory_rules_prompt() -> &'static str {
     &MEMORY_RULES_PROMPT
+}
+
+pub fn memory_rules_prompt_ordered(order: &[String]) -> String {
+    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：");
+    let mut seen = Vec::new();
+    for id in order {
+        if let Ok(def) = table_def(id) {
+            push_table_rules(&mut out, def);
+            seen.push(def.id);
+        }
+    }
+    for def in tables() {
+        if !seen.contains(&def.id) {
+            push_table_rules(&mut out, def);
+        }
+    }
+    out
+}
+
+fn push_table_rules(out: &mut String, def: &MemoryTableDef) {
+    out.push_str("\n\n### ");
+    out.push_str(def.name);
+    out.push_str("（");
+    out.push_str(def.id);
+    out.push_str("）\n");
+    out.push_str(def.rules.trim());
 }
 
 pub const MEMORY_CONFLICT_RULES: &str = "1. 记忆表是阶段性整理的快照，不是实时状态；最近 5 个来回（最多 10 条消息）的对话文本才是当前事实。
@@ -1722,9 +1740,27 @@ fn table_summary_json(
 }
 
 pub fn list_tables_value(conn: &Connection, session_id: i64) -> Result<Value, String> {
+    let order: Vec<String> = tables().iter().map(|def| def.id.to_string()).collect();
+    list_tables_value_ordered(conn, session_id, &order)
+}
+
+pub fn list_tables_value_ordered(
+    conn: &Connection,
+    session_id: i64,
+    order: &[String],
+) -> Result<Value, String> {
     let mut tables_json = Vec::new();
+    let mut seen = Vec::new();
+    for id in order {
+        if let Ok(def) = table_def(id) {
+            tables_json.push(table_summary_json(conn, session_id, def)?);
+            seen.push(def.id);
+        }
+    }
     for def in tables() {
-        tables_json.push(table_summary_json(conn, session_id, def)?);
+        if !seen.contains(&def.id) {
+            tables_json.push(table_summary_json(conn, session_id, def)?);
+        }
     }
     Ok(json!({
         "ok": true,
@@ -2733,6 +2769,7 @@ mod tests {
         assert_eq!(
             ids,
             vec![
+                "global_data",
                 "protagonist_info",
                 "romance_targets",
                 "important_characters",
@@ -2741,14 +2778,14 @@ mod tests {
                 "instant_physiology",
                 "nsfw_info",
                 "romance_diary",
-                "chronicle",
-                "global_data"
+                "chronicle"
             ]
         );
         let names: Vec<&str> = defs.iter().map(|def| def.name).collect();
         assert_eq!(
             names,
             vec![
+                "全局数据表",
                 "主角信息表",
                 "恋爱对象表",
                 "重要角色表",
@@ -2757,8 +2794,7 @@ mod tests {
                 "即时生理反应表",
                 "NSFW信息表",
                 "恋爱日记表",
-                "纪要表",
-                "全局数据表"
+                "纪要表"
             ]
         );
         let rules_all = memory_rules_prompt();

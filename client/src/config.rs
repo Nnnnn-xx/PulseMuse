@@ -609,6 +609,66 @@ pub fn write_chat_reasoning_effort(
     update_config(config_path, &patch)
 }
 
+pub fn read_memory_table_order(config_path: &Path) -> Vec<String> {
+    let default: Vec<String> = crate::memory::tables()
+        .iter()
+        .map(|def| def.id.to_string())
+        .collect();
+    let cfg = load_config(config_path);
+    let mut order = Vec::new();
+    if let Some(items) = cfg
+        .pointer("/ai/memory_table_order")
+        .and_then(Value::as_array)
+    {
+        for item in items {
+            let Some(id) = item.as_str() else {
+                continue;
+            };
+            if default.iter().any(|known| known == id)
+                && !order.iter().any(|existing| existing == id)
+            {
+                order.push(id.to_string());
+            }
+        }
+    }
+    for id in default {
+        if !order.iter().any(|existing| existing == &id) {
+            order.push(id);
+        }
+    }
+    order
+}
+
+pub fn write_memory_table_order(
+    config_path: &Path,
+    order: &[String],
+) -> Result<Vec<String>, String> {
+    let default: Vec<String> = crate::memory::tables()
+        .iter()
+        .map(|def| def.id.to_string())
+        .collect();
+    let mut normalized = Vec::new();
+    for raw in order {
+        let id = raw.trim();
+        if !default.iter().any(|known| known == id) {
+            return Err(format!("未知记忆表“{id}”"));
+        }
+        if !normalized.iter().any(|existing| existing == id) {
+            normalized.push(id.to_string());
+        }
+    }
+    for id in default {
+        if !normalized.iter().any(|existing| existing == &id) {
+            normalized.push(id);
+        }
+    }
+    update_config(
+        config_path,
+        &json!({ "ai": { "memory_table_order": normalized } }),
+    )?;
+    Ok(normalized)
+}
+
 pub fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig {
     let cfg = load_config(config_path);
     model_config_from_value(&cfg, section_name)

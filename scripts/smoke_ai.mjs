@@ -1742,7 +1742,7 @@ async function runPhase2(ctx, ids) {
   step("context usage bar + breakdown", `${usageUi.numbers} ${usageUi.percent}`);
 
   // ---- Chat: Enter/Shift+Enter, streaming markdown/XSS, request contract ----
-  assert((await main.evaluate("document.querySelectorAll('#aiMessages .ai-msg button:not(.ai-copy-btn)').length")) === 0, "no edit/delete controls on messages");
+  assert((await main.evaluate("document.querySelectorAll('#aiMessages .ai-msg button').length")) === 0, "no message action buttons");
   const sendText = "第一行\n第二行";
   await setChatInput(main, sendText);
   await pressEnter(main, true);
@@ -1804,7 +1804,6 @@ async function runPhase2(ctx, ids) {
       text: bubble.textContent,
       xss: window.__xss,
       controls: rows[rows.length - 1].querySelectorAll('button').length,
-      copyLabel: rows[rows.length - 1].querySelector('.ai-copy-btn')?.getAttribute('aria-label'),
     };
   })()`);
   assert(renderInfo.assistantClass && renderInfo.userClass, "assistant/user bubbles distinguishable");
@@ -1828,8 +1827,7 @@ async function runPhase2(ctx, ids) {
   eq(renderInfo.imgCount, 0, "no img elements injected");
   eq(renderInfo.xss, undefined, "raw HTML XSS did not execute");
   includes(renderInfo.text, "<script>", "raw HTML shown escaped as text");
-  eq(renderInfo.controls, 1, "assistant message only has copy button");
-  eq(renderInfo.copyLabel, "复制 AI 消息", "copy button aria label");
+  eq(renderInfo.controls, 0, "assistant message has no action buttons");
   const normalReq = mainRequests(fake, logBeforeNormal).pop();
   eq(normalReq.path, "/main/v1/chat/completions", "main model request path");
   eq(normalReq.authorization, "Bearer sk-main", "main model bearer auth");
@@ -1860,28 +1858,6 @@ async function runPhase2(ctx, ids) {
   eq(normalReq.messages[1].role, "user", "second message user");
   eq(normalReq.messages[1].content, sendText, "user message newline preserved in request");
   step("Enter/Shift+Enter, streaming markdown/XSS-safe bubbles, request contract", "sanitized + ordered prompt");
-
-  // ---- Copy message raw text ----
-  const copyResult = await main.evaluate(`(async () => {
-    const captured = [];
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: async (text) => { captured.push(text); } },
-    });
-    const rows = document.querySelectorAll('#aiMessages .ai-msg');
-    const userBtn = rows[rows.length - 2].querySelector('.ai-copy-btn');
-    const aiBtn = rows[rows.length - 1].querySelector('.ai-copy-btn');
-    userBtn.click();
-    aiBtn.click();
-    await new Promise((r) => setTimeout(r, 120));
-    return { captured, userLabel: userBtn.textContent, aiLabel: aiBtn.textContent };
-  })()`, true);
-  eq(copyResult.captured[0], sendText, "copy user raw text");
-  includes(copyResult.captured[1], "**世界**", "copy assistant raw markdown");
-  includes(copyResult.captured[1], "<img src=x", "copy keeps raw HTML source");
-  eq(copyResult.userLabel, "已复制", "user copy feedback");
-  eq(copyResult.aiLabel, "已复制", "assistant copy feedback");
-  step("copy message raw text", "user + assistant");
 
   // ---- Regenerate last AI reply ----
   await setChatInput(main, "重新生成测试");
@@ -1992,6 +1968,14 @@ async function runPhase2(ctx, ids) {
   eq(ariaData["姓名"], "Aria", "DB romance row 姓名");
   eq(ariaData["一句话介绍"], "转校生", "DB romance row 一句话介绍");
   step("manual memory update tool upsert + DB verification", `row_id=${romanceRows[0].row_id}`);
+  await click(main, "aiControlStatus");
+  await waitExpr(
+    main,
+    `document.getElementById('aiHudTables').textContent.includes('恋爱对象表 1')`,
+    5000,
+    "HUD memory counts refresh after update"
+  );
+  await click(main, "aiControlStatus");
 
   // ---- Independent memory table window (second CDP target) ----
   await click(main, "aiMemoryBtn");
@@ -2006,6 +1990,7 @@ async function runPhase2(ctx, ids) {
   includes(await getText(mem, "memorySession"), "主线剧情", "memory window shows active session name");
   const initialTables = await memoryListInfo(mem);
   const expectedTableNames = [
+    "全局数据表",
     "主角信息表",
     "恋爱对象表",
     "重要角色表",
@@ -2015,9 +2000,14 @@ async function runPhase2(ctx, ids) {
     "NSFW信息表",
     "恋爱日记表",
     "纪要表",
-    "全局数据表",
   ];
   eq(initialTables.map((t) => t.name).join(","), expectedTableNames.join(","), "10 core table names");
+  const firstMemoryRow = await mem.evaluate(`(() => {
+    const row = document.querySelector('#memoryTableList .memory-table-row');
+    return row ? { id: row.dataset.tableId, draggable: row.draggable } : null;
+  })()`);
+  eq(firstMemoryRow?.id, "global_data", "global data table is first in memory window");
+  assert(firstMemoryRow?.draggable === true, "memory table rows are draggable");
   eq(initialTables.find((t) => t.id === "romance_targets").count, "1 行", "romance table row count from manual update");
   eq(initialTables.find((t) => t.id === "romance_targets").mode, "索引+关键词命中", "romance default injection mode label");
   eq(initialTables.find((t) => t.id === "protagonist_info").mode, "整表注入", "protagonist default injection mode label");

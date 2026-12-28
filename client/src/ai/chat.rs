@@ -66,7 +66,7 @@ impl AiService {
         let skill = read_skill(&self.inner.config_path);
         let parts = self.resolve_prompt_parts(&session, &skill);
         let worldbook = parts.worldbook.as_deref().unwrap_or_default();
-        let memory_rules = memory::memory_rules_prompt();
+        let memory_rules = self.memory_rules_prompt();
         let conflict_rules = memory::MEMORY_CONFLICT_RULES;
         let conversation_text = window
             .iter()
@@ -103,7 +103,7 @@ impl AiService {
         push_segment("user_card", "主角卡", &parts.user_card);
         push_segment("persona", "人设", &parts.persona);
         push_segment("worldbook", "世界书", worldbook);
-        push_segment("table_rules", "表规则", memory_rules);
+        push_segment("table_rules", "表规则", &memory_rules);
         push_segment("conflict_rules", "记忆表使用说明", conflict_rules);
         push_segment("memory_injection", "注入记忆表", &memory_injection);
         push_segment("messages", "最近消息", &conversation_text);
@@ -223,6 +223,7 @@ impl AiService {
     ) -> ChatRequest {
         let cfg = &role.config;
         let parts = self.resolve_prompt_parts(context, skill);
+        let memory_rules = self.memory_rules_prompt();
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
                 system_prompt: Some(&parts.system_prompt),
@@ -231,7 +232,7 @@ impl AiService {
                 user_card: Some(&parts.user_card),
                 persona: &parts.persona,
                 worldbook: parts.worldbook.as_deref(),
-                memory_rules: Some(memory::memory_rules_prompt()),
+                memory_rules: Some(&memory_rules),
                 memory_injection: Some(memory_injection),
                 memory_conflict_rules: Some(memory::MEMORY_CONFLICT_RULES),
             },

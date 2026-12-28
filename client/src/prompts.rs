@@ -245,6 +245,8 @@ mod tests {
         assert_eq!(SHARED_CONTROL_SKILL, shared);
         assert_eq!(DEFAULT_SKILL, device);
         assert!(SHARED_CONTROL_SKILL.contains("何时控制"));
+        assert!(SHARED_CONTROL_SKILL.contains("默认不调用"));
+        assert!(SHARED_CONTROL_SKILL.contains("杂鱼"));
         assert!(SHARED_CONTROL_SKILL.contains("人设与世界书"));
         assert!(DEFAULT_SKILL.contains("10–20"));
         assert!(DEFAULT_SKILL.contains("25–35"));

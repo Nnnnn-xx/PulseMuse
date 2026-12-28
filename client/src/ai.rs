@@ -45,11 +45,11 @@ use crate::device::Device;
 use crate::config::{
     ensure_model_registry, model_registry_value, model_section_from_config,
     read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
-    read_auto_ref_layers_raw, read_context_budget, read_model_config, read_model_registry,
-    read_reasoning_effort, read_skill, read_system_prompt, require_role_model_config,
-    substitute_user_placeholders, user_card_prompt, write_chat_reasoning_effort,
-    write_model_registry, AiRole, ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig,
-    RoleSelection,
+    read_auto_ref_layers_raw, read_context_budget, read_memory_table_order, read_model_config,
+    read_model_registry, read_reasoning_effort, read_skill, read_system_prompt,
+    require_role_model_config, substitute_user_placeholders, user_card_prompt,
+    write_chat_reasoning_effort, write_memory_table_order, write_model_registry, AiRole,
+    ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig, RoleSelection,
 };
 fn next_id<T>(items: &[T], id: impl Fn(&T) -> i64) -> i64 {
     items.iter().map(id).max().unwrap_or(0) + 1
@@ -848,9 +848,21 @@ impl AiService {
 
     /// 列出某会话的 10 张核心记忆表（含行数、当前注入方式、列定义与完整规则）。
     pub fn memory_list_tables(&self, session_id: i64) -> Result<Value, String> {
+        let order = read_memory_table_order(&self.inner.config_path);
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
-        memory::list_tables_value(&conn, session_id)
+        memory::list_tables_value_ordered(&conn, session_id, &order)
+    }
+
+    /// 保存记忆表显示/注入顺序；未提供的表按默认顺序补在末尾。
+    pub fn set_memory_table_order(&self, order: &[String]) -> Result<Value, String> {
+        let normalized = write_memory_table_order(&self.inner.config_path, order)?;
+        Ok(json!({ "ok": true, "order": normalized }))
+    }
+
+    pub(super) fn memory_rules_prompt(&self) -> String {
+        let order = read_memory_table_order(&self.inner.config_path);
+        memory::memory_rules_prompt_ordered(&order)
     }
 
     /// 查看单张记忆表的完整定义与当前注入方式。

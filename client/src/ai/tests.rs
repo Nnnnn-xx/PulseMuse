@@ -248,6 +248,43 @@
     }
 
     #[test]
+    fn memory_table_order_persists_and_reorders_list_and_prompt() {
+        let env = TempEnv::new("memory-order");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+        let listed = svc.memory_list_tables(sid).unwrap();
+        let ids: Vec<&str> = listed["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|table| table["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids[0], "global_data");
+        assert_eq!(ids[1], "protagonist_info");
+
+        let order = vec!["chronicle".to_string(), "global_data".to_string()];
+        let result = svc.set_memory_table_order(&order).unwrap();
+        assert_eq!(result["order"][0], "chronicle");
+        assert_eq!(result["order"][1], "global_data");
+        let listed = svc.memory_list_tables(sid).unwrap();
+        let ids: Vec<&str> = listed["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|table| table["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids[0], "chronicle");
+        assert_eq!(ids[1], "global_data");
+        let prompt = svc.memory_rules_prompt();
+        assert!(prompt.find("### 纪要表").unwrap() < prompt.find("### 全局数据表").unwrap());
+
+        let reopened = service(&env);
+        let listed = reopened.memory_list_tables(sid).unwrap();
+        assert_eq!(listed["tables"][0]["id"], "chronicle");
+        assert_eq!(listed["tables"][1]["id"], "global_data");
+    }
+
+    #[test]
     fn save_provider_with_models_adds_selected_models() {
         let env = TempEnv::new("registry-save-models");
         let svc = service(&env);
@@ -2708,6 +2745,7 @@
         assert_eq!(
             ids,
             vec![
+                "global_data",
                 "protagonist_info",
                 "romance_targets",
                 "important_characters",
@@ -2716,8 +2754,7 @@
                 "instant_physiology",
                 "nsfw_info",
                 "romance_diary",
-                "chronicle",
-                "global_data"
+                "chronicle"
             ]
         );
         let romance = list["tables"].as_array().unwrap().iter().find(|t| t["id"] == "romance_targets").unwrap();

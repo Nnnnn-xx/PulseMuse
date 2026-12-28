@@ -466,6 +466,14 @@ fn memory_list_tables(ai: State<'_, AiService>, session_id: i64) -> Result<Value
 }
 
 #[tauri::command]
+fn memory_reorder_tables(
+    ai: State<'_, AiService>,
+    order: Vec<String>,
+) -> Result<Value, String> {
+    ai.set_memory_table_order(&order)
+}
+
+#[tauri::command]
 fn memory_describe_table(
     ai: State<'_, AiService>,
     session_id: i64,
@@ -663,6 +671,7 @@ fn main() {
             memory_open_window,
             memory_current_session,
             memory_list_tables,
+            memory_reorder_tables,
             memory_describe_table,
             memory_table_rows,
             memory_upsert_rows,

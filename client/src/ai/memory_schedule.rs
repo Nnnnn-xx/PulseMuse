@@ -793,8 +793,9 @@ impl AiService {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let memory_rules = self.memory_rules_prompt();
         let (system, user) = build_memory_update_prompt(
-            memory::memory_rules_prompt(),
+            &memory_rules,
             &snapshot,
             &recent_text,
         );

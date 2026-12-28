@@ -1060,21 +1060,9 @@
     bubble.className = "ai-bubble";
     const initialContent = typeof message.content === "string" ? message.content : "";
     bubble.innerHTML = renderMarkdown(initialContent);
-    const actions = document.createElement("div");
-    actions.className = "ai-msg-actions";
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "ai-copy-btn";
-    copyBtn.textContent = "复制";
-    copyBtn.setAttribute("aria-label", role === "user" ? "复制我的消息" : "复制 AI 消息");
-    copyBtn.addEventListener("click", () => {
-      const content = options.getContent ? options.getContent() : initialContent;
-      copyText(content, copyBtn);
-    });
-    actions.appendChild(copyBtn);
-    col.append(bubble, actions);
+    col.appendChild(bubble);
     row.appendChild(col);
-    return { row, bubble, copyBtn };
+    return { row, bubble };
   }
 
   function renderAiMessages(messages, emptyText) {
@@ -1292,9 +1280,14 @@
       ? control.steps
       : null;
     const active = Boolean(wave && wave.active);
+    const soundActive = Boolean(deviceState && deviceState.sound_on);
+    const soundLevel = soundActive
+      ? Math.max(0, Math.min(1, Number(deviceState.level) / 50))
+      : 0;
     const timedVibrate = control && control.action === "vibrate" && Number.isFinite(Number(control.seconds)) && Number(control.seconds) > 0;
     const continuousVibrate = control && control.action === "vibrate" && !timedVibrate;
     const vibrateLevel = control && control.action === "vibrate" ? Math.max(0, Math.min(1, Number(control.level) / 50)) : 0;
+    const phase = performance.now() / 1000;
 
     let sampleStrength = () => 0;
     let playhead = null;
@@ -1314,7 +1307,8 @@
           }
           cursor += duration;
         }
-        const oscillation = Math.sin(t * 16 + x * 0.06) * 0.035 * strength;
+        const oscillation =
+          Math.sin(t * 16 + x * 0.06 + phase * 6) * (0.025 + 0.05 * strength);
         return Math.max(0, Math.min(1, strength + oscillation));
       };
       if (active) {
@@ -1328,8 +1322,26 @@
         elapsed %= total;
         playhead = (elapsed / displayTotal) * w;
       }
+    } else if (soundActive) {
+      sampleStrength = (x) =>
+        Math.max(
+          0,
+          Math.min(
+            1,
+            soundLevel +
+              Math.sin(x * 0.18 + phase * 6) * (0.025 + 0.05 * soundLevel)
+          )
+        );
     } else if ((timedVibrate && active) || continuousVibrate) {
-      sampleStrength = (x) => Math.max(0, Math.min(1, vibrateLevel + Math.sin(x * 0.18) * 0.04 * vibrateLevel));
+      sampleStrength = (x) =>
+        Math.max(
+          0,
+          Math.min(
+            1,
+            vibrateLevel +
+              Math.sin(x * 0.18 + phase * 6) * (0.025 + 0.05 * vibrateLevel)
+          )
+        );
     }
 
     const points = [];
@@ -1337,7 +1349,7 @@
       const strength = sampleStrength(x);
       points.push([x, h - 8 - strength * (h - 24)]);
     }
-    drawHudWavePath(ctx, w, h, points, active || continuousVibrate);
+    drawHudWavePath(ctx, w, h, points, active || continuousVibrate || soundActive);
     drawHudPlayhead(ctx, h, playhead, sampleStrength);
   }
 
@@ -1385,22 +1397,27 @@
     ctx.clearRect(0, 0, w, h);
     const wave = (state && state.wave) || EMPTY_WAVE;
     const vibration = hudVibrationState(state, aiControlState, wave);
-    const mid = h / 2;
+    const baseY = h - 2 - vibration.strength * (h - 4);
     const amp = vibration.active
-      ? Math.max(2.5, vibration.strength * (h / 2 - 3))
-      : 1.5;
+      ? Math.max(2, (0.10 + 0.10 * vibration.strength) * h)
+      : 1;
     const speed = vibration.active ? 5 + vibration.strength * 9 : 0;
     const t = phase * speed;
     const points = [];
     for (let x = 0; x <= w; x += 2) {
       const p = x / w;
       const envelope = Math.sin(Math.PI * p);
-      const y =
-        mid +
-        Math.sin(p * Math.PI * 4 + t) *
-          amp *
-          envelope *
-          (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6));
+      const y = Math.max(
+        1,
+        Math.min(
+          h - 1,
+          baseY +
+            Math.sin(p * Math.PI * 4 + t) *
+              amp *
+              envelope *
+              (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6))
+        )
+      );
       points.push([x, y]);
     }
     if (vibration.active) {
@@ -1447,6 +1464,9 @@
         return;
       }
       drawAiHudMiniWave(now / 1000);
+      if (!aiHudPanel.hidden) {
+        drawAiHudWave(state, aiControlState, (state && state.wave) || EMPTY_WAVE);
+      }
       aiHudMiniRaf = requestAnimationFrame(tick);
     };
     aiHudMiniRaf = requestAnimationFrame(tick);
@@ -1673,7 +1693,10 @@
 
   function renderAiHudMemory() {
     const tables = aiHudMemory.tables || [];
-    aiHudMemoryMeta.textContent = tables.length ? `${tables.length} 张表` : "";
+    const selected = tables.find((table) => table.id === aiHudMemory.selectedId);
+    aiHudMemoryMeta.textContent = tables.length
+      ? `${tables.length} 张表${selected ? ` · ${selected.name}` : ""}`
+      : "";
     aiHudTables.replaceChildren();
     aiHudRows.replaceChildren();
     if (!tables.length) {
@@ -1704,15 +1727,29 @@
       aiHudRows.appendChild(empty);
       return;
     }
-    for (const row of aiHudMemory.rows.slice(0, 4)) {
+    for (const row of aiHudMemory.rows) {
       const div = document.createElement("div");
       div.className = "ai-hud-row";
-      const entries = Object.entries(row)
-        .filter(([key, value]) => key !== "row_id" && value != null && String(value).trim() !== "")
-        .slice(0, 4);
-      div.innerHTML = entries
-        .map(([key, value]) => `<b>${escapeHtml(key)}</b>：${escapeHtml(String(value))}`)
-        .join(" · ");
+      const entries = Object.entries(row).filter(
+        ([key, value]) => key !== "row_id" && value != null && String(value).trim() !== ""
+      );
+      if (!entries.length) {
+        div.textContent = "（空行）";
+      } else {
+        const fields = document.createElement("div");
+        fields.className = "ai-hud-row-fields";
+        for (const [key, value] of entries) {
+          const field = document.createElement("div");
+          field.className = "ai-hud-row-field";
+          const label = document.createElement("b");
+          label.textContent = key;
+          const text = document.createElement("span");
+          text.textContent = String(value);
+          field.append(label, text);
+          fields.appendChild(field);
+        }
+        div.appendChild(fields);
+      }
       aiHudRows.appendChild(div);
     }
   }
@@ -2023,6 +2060,7 @@
     ) {
       void refreshUsage();
       void loadAiHudGlobalData(true);
+      if (aiHudExpanded) void loadAiHudMemory(true);
     }
     updateChatControls();
   }
@@ -3134,7 +3172,7 @@
     aiControlStatus.setAttribute("aria-expanded", String(aiHudExpanded));
     if (aiHudExpanded) {
       renderAiControlStatus(state);
-      void loadAiHudMemory();
+      void loadAiHudMemory(true);
       void loadAiHudGlobalData(true);
     }
   });
@@ -4106,7 +4144,10 @@
   }
 
   window.addEventListener("focus", () => {
-    if (ready && activeAiSessionId != null) void loadAiHudGlobalData(true);
+    if (ready && activeAiSessionId != null) {
+      void loadAiHudGlobalData(true);
+      if (aiHudExpanded) void loadAiHudMemory(true);
+    }
   });
 
   function init() {
