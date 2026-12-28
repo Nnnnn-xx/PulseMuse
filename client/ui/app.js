@@ -4452,9 +4452,9 @@
   }
 
   function setAiHudWidth(value) {
-    const width = clampWidth(value, 48, 120);
+    const width = clampWidth(value, 280, 560);
     aiWorkspace.style.setProperty("--ai-hud-width", `${width}px`);
-    storeWidth("pulsemuse.aiHudWidthV3", width);
+    storeWidth("pulsemuse.aiHudWidthV4", width);
   }
 
   function currentCssWidth(name, fallback) {
@@ -4499,7 +4499,7 @@
   function initAiResizers() {
     if (!aiWorkspace) return;
     setAiSidebarWidth(readStoredWidth("pulsemuse.aiSidebarWidth", 256));
-    setAiHudWidth(readStoredWidth("pulsemuse.aiHudWidthV3", 56));
+    setAiHudWidth(readStoredWidth("pulsemuse.aiHudWidthV4", 380));
     bindAiResizer(aiSidebarResizer, {
       direction: "left",
       get: () => currentCssWidth("--ai-sidebar-width", 256),
@@ -4507,7 +4507,7 @@
     });
     bindAiResizer(aiHudResizer, {
       direction: "right",
-      get: () => currentCssWidth("--ai-hud-width", 56),
+      get: () => currentCssWidth("--ai-hud-width", 380),
       set: setAiHudWidth,
     });
   }

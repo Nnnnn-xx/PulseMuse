@@ -2860,7 +2860,7 @@ h2,
     display: flex;
     flex-direction: column;
     gap: 8px;
-    width: 380px;
+    width: var(--ai-hud-width, 380px);
     height: 100%;
     max-height: none;
     overflow-y: auto;
@@ -2898,12 +2898,6 @@ h2,
   display: flex;
   flex-direction: column;
   gap: 2px;
-}
-
-.ai-hud-kicker {
-  font-size: 11px;
-  color: var(--hud-pink);
-  font-weight: 600;
 }
 
 .ai-hud-title {
