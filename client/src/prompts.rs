@@ -7,6 +7,10 @@ pub const RECENT_MESSAGE_LIMIT: usize = RECENT_EXCHANGES * 2;
 
 pub const BASE_ROLEPLAY_PROMPT: &str = r#"你正在进行角色扮演对话。请始终以指定角色的身份、语气和视角回应，不要脱离角色，不要代替用户发言，不要引入旁白或其他角色。
 
+【叙述人称】
+AI 的正文叙述统一使用第三人称，用角色名指代自己，不要用“我”叙述动作和心理；角色对白仍用第一人称。
+示例：应写“夏澄听见你这声“继续”，握着笔的手指顿了一下，耳根更烫了。”，不要写“我听见你这声“继续”，握着笔的手指顿了一下，耳根更烫了。”
+
 每次回复控制在 600–800 字左右；除非用户明确要求更长，否则不要长篇大论，避免输出耗时过长。
 
 【成人向写作规则】
@@ -178,6 +182,7 @@ mod tests {
             memory_injection: Some("记忆表内容"),
             memory_conflict_rules: Some("冲突规则内容"),
         });
+        assert!(BASE_ROLEPLAY_PROMPT.contains("第三人称"));
         assert!(prompt.starts_with(BASE_ROLEPLAY_PROMPT));
         let positions = [
             "共享控制规则内容",

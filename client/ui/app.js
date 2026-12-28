@@ -336,6 +336,8 @@
   let aiHudExpanded = false;
   let aiHudMiniRaf = 0;
   let aiHudMiniActive = false;
+  let aiHudHistory = [];
+  let aiHudHistoryLast = 0;
   let aiHudGlobal = {
     sessionId: null,
     location: "",
@@ -1209,30 +1211,33 @@
     return value || fallback;
   }
 
-  function drawHudGrid(ctx, w, h) {
+  function drawHudGraphGrid(ctx, w, h, padL, padR, padT, padB) {
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
     ctx.strokeStyle = hudColor("--hud-grid", "rgba(180, 35, 106, 0.10)");
     ctx.lineWidth = 1;
-    for (let i = 1; i < 8; i += 1) {
-      const x = (w * i) / 8;
+    for (let i = 1; i <= 4; i += 1) {
+      const y = padT + (plotH * i) / 4;
       ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
       ctx.stroke();
     }
-    for (let i = 1; i < 4; i += 1) {
-      const y = (h * i) / 4;
+    for (let i = 1; i < 6; i += 1) {
+      const x = padL + (plotW * i) / 6;
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
+      ctx.moveTo(x, padT);
+      ctx.lineTo(x, padT + plotH);
       ctx.stroke();
     }
   }
 
-  function drawHudWavePath(ctx, w, h, points, active) {
+  function drawHudWavePath(ctx, w, h, points, active, baselineY) {
+    const bottom = baselineY == null ? h : baselineY;
     ctx.beginPath();
-    ctx.moveTo(0, h);
+    ctx.moveTo(points.length ? points[0][0] : 0, bottom);
     for (const [x, y] of points) ctx.lineTo(x, y);
-    ctx.lineTo(w, h);
+    ctx.lineTo(points.length ? points[points.length - 1][0] : w, bottom);
     ctx.closePath();
     ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(232, 62, 140, 0.14)");
     ctx.fill();
@@ -1245,23 +1250,10 @@
     ctx.strokeStyle = active
       ? hudColor("--hud-wave-line", "#e83e8c")
       : hudColor("--hud-muted", "rgba(180, 35, 106, 0.45)");
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.5;
     ctx.lineJoin = "round";
+    ctx.lineCap = "round";
     ctx.stroke();
-  }
-
-  function drawHudPlayhead(ctx, h, playhead, sampleStrength) {
-    if (playhead == null) return;
-    ctx.strokeStyle = hudColor("--hud-playhead", "rgba(180, 35, 106, 0.75)");
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(playhead, 8);
-    ctx.lineTo(playhead, h - 8);
-    ctx.stroke();
-    ctx.fillStyle = hudColor("--hud-dot", "#e83e8c");
-    ctx.beginPath();
-    ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   function drawAiHudWave(deviceState, control, wave) {
@@ -1281,83 +1273,78 @@
     const w = rect.width;
     const h = rect.height;
     ctx.clearRect(0, 0, w, h);
-    drawHudGrid(ctx, w, h);
 
-    const steps = control && control.action === "wave" && Array.isArray(control.steps) && control.steps.length
-      ? control.steps
-      : null;
-    const active = Boolean(wave && wave.active);
-    const soundActive = Boolean(deviceState && deviceState.sound_on);
-    const soundLevel = soundActive
-      ? Math.max(0, Math.min(1, Number(deviceState.level) / 50))
-      : 0;
-    const timedVibrate = control && control.action === "vibrate" && Number.isFinite(Number(control.seconds)) && Number(control.seconds) > 0;
-    const continuousVibrate = control && control.action === "vibrate" && !timedVibrate;
-    const vibrateLevel = control && control.action === "vibrate" ? Math.max(0, Math.min(1, Number(control.level) / 50)) : 0;
-    const phase = performance.now() / 1000;
+    const padL = 8;
+    const padR = 8;
+    const padT = 10;
+    const padB = 22;
+    const plotW = Math.max(1, w - padL - padR);
+    const plotH = Math.max(1, h - padT - padB);
+    const windowMs = 30000;
+    const sampleMs = 100;
+    const now = performance.now();
+    const current = hudVibrationState(deviceState, control, wave);
 
-    let sampleStrength = () => 0;
-    let playhead = null;
-    if (steps) {
-      const total = steps.reduce((sum, step) => sum + Math.max(0.01, Number(step.seconds) || 0), 0);
-      const cycles = control.loop ? 2 : 1;
-      const displayTotal = total * cycles;
-      sampleStrength = (x) => {
-        const t = (x / w) * displayTotal;
-        let cursor = 0;
-        let strength = 0;
-        for (const step of steps) {
-          const duration = Math.max(0.01, Number(step.seconds) || 0);
-          if (t <= cursor + duration) {
-            strength = Math.max(0, Math.min(1, Number(step.strength) / 100));
-            break;
-          }
-          cursor += duration;
-        }
-        const oscillation =
-          Math.sin(t * 16 + x * 0.06 + phase * 6) * (0.025 + 0.05 * strength);
-        return Math.max(0, Math.min(1, strength + oscillation));
-      };
-      if (active) {
-        let elapsed = 0;
-        const currentIndex = Math.max(0, Number(wave.index) - 1);
-        for (let i = 0; i < currentIndex && i < steps.length; i += 1) {
-          elapsed += Math.max(0.01, Number(steps[i].seconds) || 0);
-        }
-        const currentDuration = Math.max(0.01, Number(steps[currentIndex] && steps[currentIndex].seconds) || 0);
-        elapsed += Math.max(0, currentDuration - (Number(wave.remaining) || 0));
-        elapsed %= total;
-        playhead = (elapsed / displayTotal) * w;
+    if (!aiHudHistory.length) {
+      const count = Math.round(windowMs / sampleMs);
+      for (let i = 0; i < count; i += 1) {
+        aiHudHistory.push({ t: now - (count - i) * sampleMs, value: 0, active: false });
       }
-    } else if (soundActive) {
-      sampleStrength = (x) =>
-        Math.max(
-          0,
-          Math.min(
-            1,
-            soundLevel +
-              Math.sin(x * 0.18 + phase * 6) * (0.025 + 0.05 * soundLevel)
-          )
-        );
-    } else if ((timedVibrate && active) || continuousVibrate) {
-      sampleStrength = (x) =>
-        Math.max(
-          0,
-          Math.min(
-            1,
-            vibrateLevel +
-              Math.sin(x * 0.18 + phase * 6) * (0.025 + 0.05 * vibrateLevel)
-          )
-        );
+      aiHudHistoryLast = now - sampleMs;
     }
+    if (now - aiHudHistoryLast >= sampleMs) {
+      aiHudHistory.push({ t: now, value: current.strength, active: current.active });
+      aiHudHistoryLast = now;
+    }
+    const cutoff = now - windowMs;
+    while (aiHudHistory.length && aiHudHistory[0].t < cutoff) aiHudHistory.shift();
+
+    drawHudGraphGrid(ctx, w, h, padL, padR, padT, padB);
 
     const points = [];
-    for (let x = 0; x <= w; x += 2) {
-      const strength = sampleStrength(x);
-      points.push([x, h - 8 - strength * (h - 24)]);
+    for (const item of aiHudHistory) {
+      if (item.t < cutoff) continue;
+      const x = padL + ((item.t - cutoff) / windowMs) * plotW;
+      const oscillation = item.active
+        ? Math.sin((item.t / 1000) * 6 + x * 0.05) * (0.02 + 0.04 * item.value)
+        : 0;
+      const value = Math.max(0, Math.min(1, item.value + oscillation));
+      const y = padT + plotH - value * plotH;
+      points.push([x, y]);
     }
-    drawHudWavePath(ctx, w, h, points, active || continuousVibrate || soundActive);
-    drawHudPlayhead(ctx, h, playhead, sampleStrength);
+    const currentX = padL + plotW;
+    const currentOscillation = current.active
+      ? Math.sin((now / 1000) * 6 + currentX * 0.05) * (0.02 + 0.04 * current.strength)
+      : 0;
+    const currentValue = Math.max(0, Math.min(1, current.strength + currentOscillation));
+    const currentY = padT + plotH - currentValue * plotH;
+    if (!points.length || points[points.length - 1][0] < currentX - 1) {
+      points.push([currentX, currentY]);
+    }
+    const recentActive =
+      current.active || aiHudHistory.some((item) => item.active && item.t >= now - 2000);
+    drawHudWavePath(ctx, w, h, points, recentActive, padT + plotH);
+
+    ctx.fillStyle = recentActive
+      ? hudColor("--hud-wave-line", "#e83e8c")
+      : hudColor("--hud-muted", "rgba(180, 35, 106, 0.45)");
+    ctx.beginPath();
+    ctx.arc(currentX, currentY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = hudColor("--hud-muted", "rgba(180, 35, 106, 0.55)");
+    ctx.font = '10px "Segoe UI", "Noto Sans SC", sans-serif';
+    ctx.textBaseline = "top";
+    const labels = [
+      { x: padL, text: "-30s", align: "left" },
+      { x: padL + plotW / 3, text: "-20s", align: "center" },
+      { x: padL + (plotW * 2) / 3, text: "-10s", align: "center" },
+      { x: padL + plotW, text: "现在", align: "right" },
+    ];
+    for (const label of labels) {
+      ctx.textAlign = label.align;
+      ctx.fillText(label.text, label.x, padT + plotH + 6);
+    }
   }
 
   function hudVibrationState(deviceState, control, wave) {
@@ -1967,9 +1954,19 @@
       session != null &&
       (aiGeneratingSessionId == null ||
         String(aiGeneratingSessionId) === String(session.id));
+    const memoryStatus = session
+      ? aiMemoryStatusBySession.get(String(session.id))
+      : null;
+    const memoryBusyHere =
+      (Boolean(aiMemoryBusy) &&
+        session != null &&
+        aiMemorySessionId != null &&
+        String(aiMemorySessionId) === String(session.id)) ||
+      Boolean(memoryStatus && memoryStatus.tone === "busy");
     aiInput.disabled = !aiReady || !hasSession;
     aiReasoningEffort.disabled = !aiReady || !hasSession || generatingHere;
-    aiSendBtn.disabled = !aiReady || !hasSession || generatingHere;
+    aiSendBtn.disabled =
+      !aiReady || !hasSession || generatingHere || memoryBusyHere || !aiInput.value.trim();
     aiStopBtn.hidden = !generatingHere;
     aiStopBtn.disabled = !generatingHere;
     aiRegenerateBtn.hidden = !hasSession;
@@ -2339,6 +2336,15 @@
     if (!api || aiGenerating) return false;
     const session = activeAiSession();
     if (!session) return false;
+    const memoryStatus = aiMemoryStatusBySession.get(String(session.id));
+    if (
+      (aiMemoryBusy &&
+        aiMemorySessionId != null &&
+        String(aiMemorySessionId) === String(session.id)) ||
+      (memoryStatus && memoryStatus.tone === "busy")
+    ) {
+      return false;
+    }
     const raw = typeof rawInput === "string" ? rawInput : aiInput.value;
     const text = raw.trim();
     if (!text) return false;
@@ -2574,6 +2580,8 @@
     }
     renderAiSessionMeta();
     if (!changed) return;
+    aiHudHistory = [];
+    aiHudHistoryLast = 0;
     if (aiGenerating) {
       const oldSessionId = aiGeneratingSessionId;
       aiClearGenerationState();
@@ -3870,6 +3878,7 @@
     sendAiMessage();
   });
   aiInput.addEventListener("input", () => {
+    updateChatControls();
     clearTimeout(aiUsageInputTimer);
     aiUsageInputTimer = setTimeout(() => {
       aiUsageInputTimer = null;

@@ -1800,6 +1800,7 @@ async function runPhase2(ctx, ids) {
   includes(duringSend.userBubble, "第二行", "user bubble shows second line");
   assert(duringSend.brCount >= 1, "user newline rendered as <br>");
   await waitChatIdle(main, 2, 12000, "first streamed reply complete");
+  assert((await main.evaluate("document.getElementById('aiSendBtn').disabled")) === true, "send disabled when input is empty");
   await waitExpr(main, `document.querySelector('#aiMessages .ai-msg:last-child .ai-bubble').textContent.includes('原始 HTML')`, 4000, "markdown reply content");
   const messageLayers = await main.evaluate(
     "Array.from(document.querySelectorAll('#aiMessages .ai-layer')).map((el) => el.textContent)"
@@ -1923,7 +1924,7 @@ async function runPhase2(ctx, ids) {
     sendDisabled: document.getElementById('aiSendBtn').disabled,
   })`);
   includes(stopUi.last, "停止前已生成的部分", "partial output kept after stop");
-  assert(stopUi.stopHidden && !stopUi.sendDisabled, "controls restored after stop");
+  assert(stopUi.stopHidden && stopUi.sendDisabled, "stop restored and empty input keeps send disabled");
   step("stop generation preserves partial output");
 
   // ---- Model API error handling ----
@@ -2330,21 +2331,24 @@ async function runPhase2(ctx, ids) {
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').textContent.includes('正在整理记忆') && document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'busy'`, 5000, "auto memory update running visible");
   assert((await main.evaluate("document.getElementById('aiMemoryUpdateBtn').disabled")) === true, "manual memory update disabled while auto running");
   await setChatInput(main, "等待整理时发送第二句");
-  await click(main, "aiSendBtn");
-  await waitExpr(main, `document.querySelector('#aiMessages .ai-msg.is-streaming') !== null`, 5000, "second send streaming while waiting memory");
   const waitingState = await main.evaluate(`({
     text: document.getElementById('aiMemoryUpdateStatus').textContent,
     tone: document.getElementById('aiMemoryUpdateStatus').dataset.tone,
     manualDisabled: document.getElementById('aiMemoryUpdateBtn').disabled,
+    sendDisabled: document.getElementById('aiSendBtn').disabled,
   })`);
-  includes(waitingState.text, "正在整理记忆", "waiting send keeps 正在整理记忆 status");
-  eq(waitingState.tone, "busy", "waiting send status tone busy");
+  includes(waitingState.text, "正在整理记忆", "memory update running keeps 正在整理记忆 status");
+  eq(waitingState.tone, "busy", "memory update status tone busy");
   eq(waitingState.manualDisabled, true, "manual update disabled while waiting for memory");
-  await waitExpr(main, `document.querySelectorAll('#aiMessages .ai-msg').length === 4 && !document.querySelector('#aiMessages .ai-msg.is-streaming')`, 20000, "second reply completes after waiting memory");
+  eq(waitingState.sendDisabled, true, "send disabled while memory update is running");
+  await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "auto memory update success before second send");
+  await waitExpr(main, `document.getElementById('aiSendBtn').disabled === false`, 5000, "send enabled after memory update");
+  await click(main, "aiSendBtn");
+  await waitChatIdle(main, 4, 20000, "second reply completes after memory update");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "auto memory update success after second reply");
   let kinds = fake.requests.slice(autoStartLog).map((r) => r.kind);
   eq(kinds.join(","), "main,mem,main,mem", "auto update background request order");
-  step("auto memory update runs in background and next send waits", kinds.join(","));
+  step("auto memory update runs in background and blocks send until done", kinds.join(","));
 
   // Forced failure -> retry/skip buttons, blocked send preserves input, skip continues.
   await setChatInput(main, "FAILMEM 触发记忆失败");
