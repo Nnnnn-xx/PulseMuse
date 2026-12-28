@@ -1108,8 +1108,8 @@ async function runPhase1(ctx) {
   );
   eq(
     setTabs.join("/"),
-    "外观/供应商/模型列表/角色分配/上下文与记忆/系统提示词/控制规则/主角卡/人设/世界书/AI 写卡",
-    "11 AI settings tabs"
+    "外观/供应商/模型列表/角色分配/上下文与记忆/系统提示词/共享控制规则/控制规则/主角卡/人设/世界书/AI 写卡",
+    "12 AI settings tabs"
   );
   for (const [tab, panel] of [
     ["providers", "providers"],
@@ -1117,6 +1117,7 @@ async function runPhase1(ctx) {
     ["roles", "roles"],
     ["context", "context"],
     ["system", "system"],
+    ["sharedSkill", "sharedSkill"],
     ["skill", "skill"],
     ["userCards", "userCards"],
     ["personas", "personas"],
@@ -1130,6 +1131,8 @@ async function runPhase1(ctx) {
     );
     eq(visiblePanels.join(","), panel, `only ${tab} settings panel visible`);
   }
+  await switchAiSettingsTab(main, "sharedSkill");
+  includes(await getValue(main, "aiSharedSkill"), "何时控制", "shared skill editor shows default rules");
   await switchAiSettingsTab(main, "appearance");
   eq(await getValue(main, "aiThemeSelect"), "system", "theme defaults to system");
   await setSelect(main, "aiThemeSelect", "dark");
@@ -1139,7 +1142,7 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.documentElement.dataset.theme === 'light'`, 4000, "light theme applied");
   await setSelect(main, "aiThemeSelect", "system");
   await waitExpr(main, `document.documentElement.dataset.theme === (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`, 4000, "system theme applied");
-  step("Settings 11 grouped tabs and theme switching");
+  step("Settings 12 grouped tabs and theme switching");
 
   // Providers, models, roles, budget, and schedule.
   await addProviderModel(main, {
@@ -1737,7 +1740,7 @@ async function runPhase2(ctx, ids) {
   await switchAiSettingsTab(main, "skill");
   eq(await getValue(main, "aiSkill"), ctx.customSkill, "persisted custom skill after restart");
   const skillTabs = await main.evaluate("document.querySelectorAll('[data-ai-settings-tab]').length");
-  eq(skillTabs, 11, "11 settings tabs after restart");
+  eq(skillTabs, 12, "12 settings tabs after restart");
 
   // Set budget to 500000 and schedule interval high for controlled main chat tests.
   await switchAiSettingsTab(main, "context");
@@ -2065,7 +2068,7 @@ async function runPhase2(ctx, ids) {
   await selectMemoryTable(mem, "romance_targets");
   await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "romance row rendered");
   const headers = await mem.evaluate("Array.from(document.querySelectorAll('#memoryGridHead th')).map((th) => th.textContent)");
-  eq(headers[0], "row_id", "grid first header row_id");
+  eq(headers[0], "姓名", "grid first header 姓名");
   assert(headers.includes("姓名") && headers.includes("最近亲密互动") && headers[headers.length - 1] === "操作", "grid headers shown");
   const ariaRowId = Number(
     await mem.evaluate(`document.querySelector('#memoryGridBody tr[data-row-id]').dataset.rowId`)
@@ -2270,7 +2273,7 @@ async function runPhase2(ctx, ids) {
 
   // Still-over-budget blocks send after 2 attempts, keeps input, shows breakdown.
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "roles");
+  await switchAiSettingsTab(main, "context");
   await setField(main, "aiContextBudget", "100");
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "tiny budget saved");
@@ -2308,7 +2311,7 @@ async function runPhase2(ctx, ids) {
 
   // Retry after raising budget succeeds with preserved input.
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "roles");
+  await switchAiSettingsTab(main, "context");
   await setField(main, "aiContextBudget", "500000");
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "budget restored 500000");
@@ -2321,7 +2324,7 @@ async function runPhase2(ctx, ids) {
 
   // ---- Auto memory update (schedule 2/3): background status, waiting send, failure skip/retry ----
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "roles");
+  await switchAiSettingsTab(main, "context");
   await setField(main, "aiMemoryIntervalLayers", "2");
   await setField(main, "aiMemoryRefLayers", "3");
   await click(main, "aiMemoryScheduleSaveBtn");

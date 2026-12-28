@@ -144,15 +144,12 @@
   const aiUsageSegments = $("aiUsageSegments");
   const aiCompressionBar = $("aiCompressionBar");
   const aiCompressionStatus = $("aiCompressionStatus");
-  const aiControlStatus = null;
-  const aiControlText = null;
   const aiHud = $("aiHud");
   const aiHudPanel = $("aiHudPanel");
   const aiHudTitle = $("aiHudTitle");
   const aiHudOpenMemory = $("aiHudOpenMemory");
   const aiHudStopBtn = $("aiHudStopBtn");
   const aiHudCanvas = $("aiHudCanvas");
-  const aiHudMiniCanvas = null;
   const aiHudContext = $("aiHudContext");
   const aiHudCountdown = $("aiHudCountdown");
   const aiHudLevel = $("aiHudLevel");
@@ -199,6 +196,9 @@
   const aiSystemPromptSaveBtn = $("aiSystemPromptSaveBtn");
   const aiSystemPromptResetBtn = $("aiSystemPromptResetBtn");
   const aiSystemPromptSaved = $("aiSystemPromptSaved");
+  const aiSharedSkill = $("aiSharedSkill");
+  const aiSharedSkillSaveBtn = $("aiSharedSkillSaveBtn");
+  const aiSharedSkillSaved = $("aiSharedSkillSaved");
   const aiSkill = $("aiSkill");
   const aiSkillSaveBtn = $("aiSkillSaveBtn");
   const aiSkillSaved = $("aiSkillSaved");
@@ -285,6 +285,7 @@
     default_system_prompt: "",
     reasoning_effort: "low",
     theme: "system",
+    shared_skill: "",
     skill: "",
     auto_interval_layers: 2,
     auto_ref_layers: 3,
@@ -338,9 +339,6 @@
   let aiUsageExpanded = false;
   let aiUsageInputTimer = null;
   let aiControlState = null;
-  let aiHudExpanded = true;
-  let aiHudMiniRaf = 0;
-  let aiHudMiniActive = false;
   let aiHudHistory = [];
   let aiHudHistoryLast = 0;
   let aiHudGlobal = {
@@ -842,6 +840,7 @@
         typeof (raw && raw.theme) === "string" && ["light", "dark", "system"].includes(raw.theme)
           ? raw.theme
           : "system",
+      shared_skill: typeof (raw && raw.shared_skill) === "string" ? raw.shared_skill : "",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
@@ -958,7 +957,7 @@
       "messy",
     ]);
     text = text.replace(
-      /&lt;span class=(?:&quot;|')([a-z]+)(?:&quot;|')&gt;/g,
+      /&lt;span class=(?:&quot;|&#39;|')([a-z]+)(?:&quot;|&#39;|')&gt;/g,
       (match, cls) =>
         allowedMarks.has(cls) ? `<span class="ai-mark ai-mark-${cls}">` : match
     );
@@ -1401,130 +1400,6 @@
       };
     }
     return { strength: 0, active: false };
-  }
-
-  function drawAiHudMiniWave(phase) {
-    if (!aiHudMiniCanvas) return;
-    const rect = aiHudMiniCanvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(1, Math.floor(rect.width * dpr));
-    const height = Math.max(1, Math.floor(rect.height * dpr));
-    if (aiHudMiniCanvas.width !== width || aiHudMiniCanvas.height !== height) {
-      aiHudMiniCanvas.width = width;
-      aiHudMiniCanvas.height = height;
-    }
-    const ctx = aiHudMiniCanvas.getContext("2d");
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const w = rect.width;
-    const h = rect.height;
-    ctx.clearRect(0, 0, w, h);
-    const wave = (state && state.wave) || EMPTY_WAVE;
-    const vibration = hudVibrationState(state, aiControlState, wave);
-    const vertical = h > w * 1.2;
-    const speed = vibration.active ? 5 + vibration.strength * 9 : 0;
-    const t = phase * speed;
-    const points = [];
-    if (vertical) {
-      const centerX = w / 2;
-      const amp = vibration.active
-        ? Math.max(2, (0.10 + 0.10 * vibration.strength) * w)
-        : 1;
-      for (let y = 0; y <= h; y += 2) {
-        const p = y / h;
-        const envelope = Math.sin(Math.PI * p);
-        const x = Math.max(
-          1,
-          Math.min(
-            w - 1,
-            centerX +
-              Math.sin(p * Math.PI * 4 + t) *
-                amp *
-                envelope *
-                (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6))
-          )
-        );
-        points.push([x, y]);
-      }
-    } else {
-      const baseY = h - 2 - vibration.strength * (h - 4);
-      const amp = vibration.active
-        ? Math.max(2, (0.10 + 0.10 * vibration.strength) * h)
-        : 1;
-      for (let x = 0; x <= w; x += 2) {
-        const p = x / w;
-        const envelope = Math.sin(Math.PI * p);
-        const y = Math.max(
-          1,
-          Math.min(
-            h - 1,
-            baseY +
-              Math.sin(p * Math.PI * 4 + t) *
-                amp *
-                envelope *
-                (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6))
-          )
-        );
-        points.push([x, y]);
-      }
-    }
-    if (vibration.active) {
-      ctx.beginPath();
-      if (vertical) {
-        ctx.moveTo(w, 0);
-        points.forEach(([x, y]) => ctx.lineTo(x, y));
-        ctx.lineTo(w, h);
-      } else {
-        ctx.moveTo(0, h);
-        points.forEach(([x, y]) => ctx.lineTo(x, y));
-        ctx.lineTo(w, h);
-      }
-      ctx.closePath();
-      ctx.fillStyle = hudColor("--hud-bar-wave-fill", "rgba(232, 62, 140, 0.14)");
-      ctx.fill();
-    }
-    ctx.beginPath();
-    points.forEach(([x, y], index) => {
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.strokeStyle = vibration.active
-      ? hudColor("--hud-bar-wave-line", "#e83e8c")
-      : hudColor("--hud-bar-wave-muted", "rgba(180, 35, 106, 0.45)");
-    ctx.lineWidth = vibration.active ? 2 : 1.5;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.stroke();
-  }
-
-  function stopAiHudMiniAnimation() {
-    if (aiHudMiniRaf) cancelAnimationFrame(aiHudMiniRaf);
-    aiHudMiniRaf = 0;
-  }
-
-  function syncAiHudMiniAnimation(active) {
-    const reduced =
-      window.matchMedia &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (!active || reduced) {
-      stopAiHudMiniAnimation();
-      drawAiHudMiniWave(0);
-      return;
-    }
-    if (aiHudMiniRaf) return;
-    const tick = (now) => {
-      if (!aiHudMiniActive) {
-        aiHudMiniRaf = 0;
-        return;
-      }
-      drawAiHudMiniWave(now / 1000);
-      if (!aiHudPanel.hidden) {
-        drawAiHudWave(state, aiControlState, (state && state.wave) || EMPTY_WAVE);
-      }
-      aiHudMiniRaf = requestAnimationFrame(tick);
-    };
-    aiHudMiniRaf = requestAnimationFrame(tick);
   }
 
   function deriveAiHudView(deviceState, control, wave) {
@@ -2130,7 +2005,7 @@
     ) {
       void refreshUsage();
       void loadAiHudGlobalData(true);
-      if (aiHudExpanded) void loadAiHudMemory(true);
+      void loadAiHudMemory(true);
     }
     updateChatControls();
   }
@@ -2177,7 +2052,7 @@
             String(sessionId) === String(activeAiSessionId)
           ) {
             void refreshUsage();
-            if (aiHudExpanded) void loadAiHudMemory(true);
+            void loadAiHudMemory(true);
           }
         }),
       ]).catch((err) => {
@@ -3015,7 +2890,7 @@
       aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
       renderAiHudMemory();
       renderAiControlStatus(state);
-      if (aiHudExpanded) void loadAiHudMemory(true);
+      void loadAiHudMemory(true);
       if (aiReady) {
         const targetSid = activeAiSessionId;
         const pendingRequestId = pendingControlRequests.get(String(targetSid));
@@ -3238,6 +3113,8 @@
   }
 
   function fillSkillForm() {
+    aiSharedSkill.value = aiState.shared_skill || "";
+    aiSharedSkillSaved.hidden = true;
     aiSkill.value = aiState.skill || "";
     aiSkillSaved.hidden = true;
   }
@@ -3390,7 +3267,6 @@
     }
   });
 
-  aiHudPanel.hidden = false;
 
   aiHudStopBtn.addEventListener("click", async () => {
     if (!api) return;
@@ -3655,6 +3531,34 @@
     } finally {
       aiBusy = false;
       aiSystemPromptResetBtn.disabled = false;
+    }
+  });
+
+  aiSharedSkill.addEventListener("input", () => {
+    aiSharedSkillSaved.hidden = true;
+    hideAiSettingsError();
+  });
+
+  aiSharedSkillSaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const skill = aiSharedSkill.value.trim();
+    if (!skill) {
+      showAiSettingsError("共享控制规则不能为空。");
+      return;
+    }
+    aiBusy = true;
+    aiSharedSkillSaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_set_shared_skill(skill);
+      if (next) applyAiState(next);
+      aiSharedSkill.value = aiState.shared_skill || "";
+      aiSharedSkillSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiSharedSkillSaveBtn.disabled = false;
     }
   });
 
@@ -4345,10 +4249,9 @@
       ai_provider_delete: (id) => invoke("ai_provider_delete", { id }),
       ai_fetch_models: (baseUrl, apiKey) =>
         invoke("ai_fetch_models", { baseUrl, apiKey }),
-      ai_models_add: (providerId, models) =>
-        invoke("ai_models_add", { providerId, models }),
       ai_model_remove: (id) => invoke("ai_model_remove", { id }),
       ai_set_roles: (roles) => invoke("ai_set_roles", { roles }),
+      ai_set_shared_skill: (skill) => invoke("ai_set_shared_skill", { skill }),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
       ai_set_system_prompt: (systemPrompt) =>
         invoke("ai_set_system_prompt", { systemPrompt }),
@@ -4406,7 +4309,7 @@
   window.addEventListener("focus", () => {
     if (ready && activeAiSessionId != null) {
       void loadAiHudGlobalData(true);
-      if (aiHudExpanded) void loadAiHudMemory(true);
+      void loadAiHudMemory(true);
     }
   });
 

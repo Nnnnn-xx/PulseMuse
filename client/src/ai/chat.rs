@@ -26,7 +26,12 @@ impl AiService {
         self.build_context_usage_value(session_id, &window, pending)
     }
 
-    pub(super) fn resolve_prompt_parts(&self, context: &SessionContext, skill: &str) -> ResolvedPromptParts {
+    pub(super) fn resolve_prompt_parts(
+        &self,
+        context: &SessionContext,
+        shared_skill: &str,
+        skill: &str,
+    ) -> ResolvedPromptParts {
         let user_name = context.user_card_name.as_deref().unwrap_or("");
         let user_card = substitute_user_placeholders(
             &user_card_prompt(
@@ -39,7 +44,7 @@ impl AiService {
             &read_system_prompt(&self.inner.config_path),
             user_name,
         );
-        let shared_skill = substitute_user_placeholders(SHARED_CONTROL_SKILL, user_name);
+        let shared_skill = substitute_user_placeholders(shared_skill, user_name);
         let skill = substitute_user_placeholders(skill, user_name);
         let persona = substitute_user_placeholders(&context.persona, user_name);
         let worldbook = context
@@ -63,8 +68,9 @@ impl AiService {
         keyword_input: Option<&str>,
     ) -> Result<Value, String> {
         let session = self.session_context(session_id)?;
+        let shared_skill = read_shared_skill(&self.inner.config_path);
         let skill = read_skill(&self.inner.config_path);
-        let parts = self.resolve_prompt_parts(&session, &skill);
+        let parts = self.resolve_prompt_parts(&session, &shared_skill, &skill);
         let worldbook = parts.worldbook.as_deref().unwrap_or_default();
         let memory_rules = self.memory_rules_prompt();
         let conflict_rules = memory::MEMORY_CONFLICT_RULES;
@@ -81,9 +87,10 @@ impl AiService {
             keyword_context.push_str(input);
         }
         let memory_injection = {
+            let order = read_memory_table_order(&self.inner.config_path);
             let conn = self.inner.conn.lock().unwrap();
             ensure_session_exists(&conn, session_id)?;
-            memory::injection_text_for_session(&conn, session_id, &keyword_context)?
+            memory::injection_text_for_session(&conn, session_id, &keyword_context, &order)?
         };
         let tools = main_tool_definitions();
         let tools_text = serde_json::to_string(&tools).unwrap_or_default();
@@ -222,7 +229,8 @@ impl AiService {
         memory_injection: &str,
     ) -> ChatRequest {
         let cfg = &role.config;
-        let parts = self.resolve_prompt_parts(context, skill);
+        let shared_skill = read_shared_skill(&self.inner.config_path);
+        let parts = self.resolve_prompt_parts(context, &shared_skill, skill);
         let memory_rules = self.memory_rules_prompt();
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {

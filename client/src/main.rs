@@ -151,15 +151,6 @@ async fn ai_fetch_models(base_url: String, api_key: String) -> Result<Vec<String
 }
 
 #[tauri::command]
-fn ai_models_add(
-    ai: State<'_, AiService>,
-    provider_id: i64,
-    models: Vec<String>,
-) -> Result<Value, String> {
-    ai.add_models(provider_id, &models)
-}
-
-#[tauri::command]
 fn ai_model_remove(ai: State<'_, AiService>, id: i64) -> Result<Value, String> {
     ai.remove_model(id)
 }
@@ -167,6 +158,11 @@ fn ai_model_remove(ai: State<'_, AiService>, id: i64) -> Result<Value, String> {
 #[tauri::command]
 fn ai_set_roles(ai: State<'_, AiService>, roles: Value) -> Result<Value, String> {
     ai.set_roles(&roles)
+}
+
+#[tauri::command]
+fn ai_set_shared_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String> {
+    ai.set_shared_skill(&skill)
 }
 
 #[tauri::command]
@@ -635,9 +631,9 @@ fn main() {
             ai_provider_save,
             ai_provider_delete,
             ai_fetch_models,
-            ai_models_add,
             ai_model_remove,
             ai_set_roles,
+            ai_set_shared_skill,
             ai_set_skill,
             ai_set_system_prompt,
             ai_reset_system_prompt,

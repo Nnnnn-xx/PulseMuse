@@ -322,7 +322,7 @@ mod tests {
         SetHeat(bool),
     }
 
-    /// 测试用记录型假后端：同时实现普通接口所需的 `ServiceBackend` 与共享工具层的 `DeviceControl`。
+    /// 测试用记录型假后端：实现普通接口所需的 `ServiceBackend`。
     struct RecordingBackend {
         key: String,
         connected: AtomicBool,

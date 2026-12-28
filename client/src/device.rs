@@ -23,11 +23,6 @@ impl DeviceKind {
         }
     }
 
-    pub fn label(self) -> &'static str {
-        match self {
-            DeviceKind::TfRock => "TF-ROCK",
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

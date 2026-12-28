@@ -707,20 +707,17 @@ impl Worker {
             st.error = None;
         });
         let selection = self.ctrl.selected_device();
-        if selection.kind != DeviceKind::TfRock {
-            self.ctrl.update_state(|st| {
-                st.phase = "disconnected".into();
-                st.error = Some(format!("暂不支持设备类型：{}", selection.kind.label()));
-            });
-            return false;
-        }
-        match Toy::connect(
-            selection.address.as_deref(),
-            &selection.name,
-            SCAN_TIMEOUT_SECS,
-        )
-        .await
-        {
+        let result = match selection.kind {
+            DeviceKind::TfRock => {
+                Toy::connect(
+                    selection.address.as_deref(),
+                    &selection.name,
+                    SCAN_TIMEOUT_SECS,
+                )
+                .await
+            }
+        };
+        match result {
             Ok((toy, status)) => {
                 self.toy = Some(toy);
                 self.connected = true;
@@ -906,6 +903,9 @@ impl Worker {
             Command::Reconnect => {
                 self.wave.stop();
                 if let Some(toy) = self.toy.as_mut() {
+                    if self.connected {
+                        let _ = toy.stop().await;
+                    }
                     toy.disconnect().await;
                 }
                 self.toy = None;

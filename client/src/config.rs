@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::context::DEFAULT_CONTEXT_BUDGET;
-use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL};
+use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL, SHARED_CONTROL_SKILL};
 use crate::settings::{load_config, update_config};
 
 pub const DEFAULT_AUTO_INTERVAL_LAYERS: u64 = 2;
@@ -117,6 +117,20 @@ pub struct ModelRegistry {
     pub providers: Vec<ProviderEntry>,
     pub models: Vec<ModelEntry>,
     pub roles: RoleSelections,
+}
+
+impl ModelRegistry {
+    pub fn clear_role_models(&mut self, removed_ids: &[i64]) {
+        for selection in self.roles.selections_mut() {
+            if selection
+                .model_id
+                .map(|model_id| removed_ids.contains(&model_id))
+                .unwrap_or(false)
+            {
+                selection.model_id = None;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -345,9 +359,9 @@ fn derive_legacy_registry(cfg: &Value) -> ModelRegistry {
         });
         id
     };
-    let main_model_id = ensure_provider("主模型", &main).map(|pid| ensure_model(pid, &main.model));
+    let main_model_id = ensure_provider("主对话", &main).map(|pid| ensure_model(pid, &main.model));
     let memory_model_id =
-        ensure_provider("记忆模型", &memory).map(|pid| ensure_model(pid, &memory.model));
+        ensure_provider("记忆整理", &memory).map(|pid| ensure_model(pid, &memory.model));
     ModelRegistry {
         providers,
         models,
@@ -579,6 +593,11 @@ pub fn read_skill(config_path: &Path) -> String {
     read_text_or_default(config_path, "skill", DEFAULT_SKILL)
 }
 
+/// 当前生效的共享控制规则：配置中存储的值；缺失或空白时回退到内置默认内容。
+pub fn read_shared_skill(config_path: &Path) -> String {
+    read_text_or_default(config_path, "shared_skill", SHARED_CONTROL_SKILL)
+}
+
 /// 当前生效的系统提示词：配置中存储的值；缺失或空白时回退到内置默认内容。
 pub fn read_system_prompt(config_path: &Path) -> String {
     read_text_or_default(config_path, "system_prompt", BASE_ROLEPLAY_PROMPT)
@@ -609,59 +628,54 @@ pub fn write_chat_reasoning_effort(
     update_config(config_path, &patch)
 }
 
-pub fn read_memory_table_order(config_path: &Path) -> Vec<String> {
-    let default: Vec<String> = crate::memory::tables()
+fn default_memory_table_ids() -> Vec<String> {
+    crate::memory::tables()
         .iter()
         .map(|def| def.id.to_string())
-        .collect();
-    let cfg = load_config(config_path);
-    let mut order = Vec::new();
-    if let Some(items) = cfg
-        .pointer("/ai/memory_table_order")
-        .and_then(Value::as_array)
-    {
-        for item in items {
-            let Some(id) = item.as_str() else {
-                continue;
-            };
-            if default.iter().any(|known| known == id)
-                && !order.iter().any(|existing| existing == id)
-            {
-                order.push(id.to_string());
+        .collect()
+}
+
+fn normalize_memory_table_order<'a>(
+    ids: impl IntoIterator<Item = &'a str>,
+    reject_unknown: bool,
+) -> Result<Vec<String>, String> {
+    let default = default_memory_table_ids();
+    let mut out = Vec::new();
+    for raw in ids {
+        let id = raw.trim();
+        if !default.iter().any(|known| known == id) {
+            if reject_unknown {
+                return Err(format!("未知记忆表“{id}”"));
             }
+            continue;
+        }
+        if !out.iter().any(|existing| existing == id) {
+            out.push(id.to_string());
         }
     }
     for id in default {
-        if !order.iter().any(|existing| existing == &id) {
-            order.push(id);
+        if !out.iter().any(|existing| existing == &id) {
+            out.push(id);
         }
     }
-    order
+    Ok(out)
+}
+
+pub fn read_memory_table_order(config_path: &Path) -> Vec<String> {
+    let cfg = load_config(config_path);
+    let ids: Vec<&str> = cfg
+        .pointer("/ai/memory_table_order")
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    normalize_memory_table_order(ids, false).unwrap_or_else(|_| default_memory_table_ids())
 }
 
 pub fn write_memory_table_order(
     config_path: &Path,
     order: &[String],
 ) -> Result<Vec<String>, String> {
-    let default: Vec<String> = crate::memory::tables()
-        .iter()
-        .map(|def| def.id.to_string())
-        .collect();
-    let mut normalized = Vec::new();
-    for raw in order {
-        let id = raw.trim();
-        if !default.iter().any(|known| known == id) {
-            return Err(format!("未知记忆表“{id}”"));
-        }
-        if !normalized.iter().any(|existing| existing == id) {
-            normalized.push(id.to_string());
-        }
-    }
-    for id in default {
-        if !normalized.iter().any(|existing| existing == &id) {
-            normalized.push(id);
-        }
-    }
+    let normalized = normalize_memory_table_order(order.iter().map(String::as_str), true)?;
     update_config(
         config_path,
         &json!({ "ai": { "memory_table_order": normalized } }),

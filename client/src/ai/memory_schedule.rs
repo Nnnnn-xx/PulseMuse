@@ -443,9 +443,22 @@ impl AiService {
         schedule.notify_all();
     }
 
+    fn last_message_is_assistant(&self, session_id: i64) -> bool {
+        let Ok(messages) = self.load_messages(session_id) else {
+            return false;
+        };
+        matches!(
+            messages.last(),
+            Some(row) if row.role == "assistant" && !row.is_opening
+        )
+    }
+
     /// AI 回复持久化后检查累计层数是否达到自动整理间隔并触发后台整理。
     pub(super) fn maybe_schedule_auto_update(&self, session_id: i64) {
         if require_role_model_config(&self.inner.config_path, AiRole::Memory).is_err() {
+            return;
+        }
+        if !self.last_message_is_assistant(session_id) {
             return;
         }
         let interval = read_auto_interval_layers(&self.inner.config_path);
@@ -453,9 +466,6 @@ impl AiService {
             Ok(total) => total,
             Err(_) => return,
         };
-        if total % 2 != 0 {
-            return;
-        }
         let schedule = match self.schedule_session_arc(session_id) {
             Ok(schedule) => schedule,
             Err(_) => return,
@@ -782,8 +792,9 @@ impl AiService {
             .collect::<Vec<_>>()
             .join("\n");
         let snapshot = {
+            let order = read_memory_table_order(&self.inner.config_path);
             let conn = self.inner.conn.lock().unwrap();
-            memory::injection_text_for_session(&conn, session_id, &keyword_context)?
+            memory::injection_text_for_session(&conn, session_id, &keyword_context, &order)?
         };
         let recent_text = recent
             .iter()
@@ -1059,6 +1070,9 @@ pub(super) fn recover_schedule_rows(conn: &Connection, config_path: &Path) -> Re
                     "SELECT s.id FROM sessions s
                      JOIN memory_schedule_state ms ON ms.session_id = s.id
                      WHERE ms.state = 'idle'
+                       AND (
+                         (SELECT role FROM messages m WHERE m.session_id = s.id AND m.is_opening = 0 ORDER BY m.id DESC LIMIT 1) = 'assistant'
+                       )
                        AND (
                          (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.is_opening = 0)
                          - ms.processed_layers

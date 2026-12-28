@@ -348,12 +348,6 @@
     const tr = document.createElement("tr");
     tr.dataset.rowId = String(row.row_id);
 
-    const idTd = document.createElement("td");
-    idTd.className = "memory-row-id";
-    idTd.textContent = String(row.row_id);
-    idTd.title = "系统行号（只读）";
-    tr.appendChild(idTd);
-
     def.columns.forEach((col) => {
       const td = document.createElement("td");
       const el = createCellInput(col, row[col.name]);
@@ -390,11 +384,6 @@
     if (!def) return;
     memoryGridHead.replaceChildren();
     const headRow = document.createElement("tr");
-    const idTh = document.createElement("th");
-    idTh.className = "col-row-id";
-    idTh.textContent = "row_id";
-    idTh.title = "系统行号（只读，自动分配，不复用）";
-    headRow.appendChild(idTh);
     def.columns.forEach((col) => {
       const th = document.createElement("th");
       th.textContent = col.name;
@@ -568,11 +557,6 @@
     const tableId = selectedTableId;
     const tr = document.createElement("tr");
     tr.className = "is-draft";
-    const idTd = document.createElement("td");
-    idTd.className = "memory-row-id";
-    idTd.textContent = "新行";
-    tr.appendChild(idTd);
-
     const inputs = [];
     tableDef.columns.forEach((col) => {
       const td = document.createElement("td");

@@ -18,7 +18,6 @@ use crate::prompts::{
     build_memory_compression_prompt, build_memory_update_prompt, build_system_prompt,
     conversation_window, SystemPromptParts, BASE_ROLEPLAY_PROMPT, COMPRESSION_CHUNK_MAX_CHARS,
     COMPRESSION_REQUEST_MAX_CHARS, MEMORY_COMPRESSION_FIXED_RULES, RECENT_MESSAGE_LIMIT,
-    SHARED_CONTROL_SKILL,
 };
 use crate::sessions::{self, ensure_session_exists, MessageRow, SessionContext};
 use crate::util::{now_ts, required};
@@ -45,8 +44,8 @@ use crate::device::Device;
 use crate::config::{
     ensure_model_registry, model_registry_value, model_section_from_config,
     read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
-    read_auto_ref_layers_raw, read_context_budget, read_memory_table_order, read_model_config,
-    read_model_registry, read_reasoning_effort, read_skill, read_system_prompt,
+    read_auto_ref_layers_raw, read_context_budget, read_memory_table_order,
+    read_model_registry, read_reasoning_effort, read_shared_skill, read_skill, read_system_prompt,
     require_role_model_config, substitute_user_placeholders, user_card_prompt,
     write_chat_reasoning_effort, write_memory_table_order, write_model_registry, AiRole,
     ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig, RoleSelection,
@@ -363,6 +362,7 @@ impl AiService {
             "reasoning_effort": read_reasoning_effort(&self.inner.config_path)
                 .unwrap_or_else(|| "none".to_string()),
             "theme": self.get_theme(),
+            "shared_skill": read_shared_skill(&self.inner.config_path),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
@@ -374,7 +374,7 @@ impl AiService {
         }))
     }
 
-    #[allow(dead_code)] // 旧版配置 API，保留给测试与旧配置兼容路径
+    #[cfg(test)]
     pub fn set_main_model(
         &self,
         base_url: &str,
@@ -395,7 +395,7 @@ impl AiService {
     }
 
     /// 保存独立记忆模型配置（trim；调用前要求 Base URL 与模型名称，API Key 可为空）。
-    #[allow(dead_code)] // 旧版配置 API，保留给测试与旧配置兼容路径
+    #[cfg(test)]
     pub fn set_memory_model(
         &self,
         base_url: &str,
@@ -416,9 +416,9 @@ impl AiService {
     }
 
     /// 一键把当前主模型配置复制到记忆模型配置并持久化。
-    #[allow(dead_code)] // 旧版配置 API，保留给测试与旧配置兼容路径
+    #[cfg(test)]
     pub fn copy_main_model_to_memory(&self) -> Result<Value, String> {
-        let cfg = read_model_config(&self.inner.config_path, "main_model");
+        let cfg = crate::config::read_model_config(&self.inner.config_path, "main_model");
         self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
     }
 
@@ -509,15 +509,7 @@ impl AiService {
             .map(|model| model.id)
             .collect();
         registry.models.retain(|model| model.provider_id != id);
-        for selection in registry.roles.selections_mut() {
-            if selection
-                .model_id
-                .map(|model_id| removed_models.contains(&model_id))
-                .unwrap_or(false)
-            {
-                selection.model_id = None;
-            }
-        }
+        registry.clear_role_models(&removed_models);
         write_model_registry(&self.inner.config_path, &registry)?;
         self.get_state()
     }
@@ -565,11 +557,7 @@ impl AiService {
         if registry.models.len() == before {
             return Err("模型不存在".into());
         }
-        for selection in registry.roles.selections_mut() {
-            if selection.model_id == Some(id) {
-                selection.model_id = None;
-            }
-        }
+        registry.clear_role_models(&[id]);
         write_model_registry(&self.inner.config_path, &registry)?;
         self.get_state()
     }
@@ -676,6 +664,13 @@ impl AiService {
         self.get_state()
     }
 
+    pub fn set_shared_skill(&self, skill: &str) -> Result<Value, String> {
+        let skill = required(skill, "共享控制规则不能为空")?;
+        let patch = json!({ "ai": { "shared_skill": skill } });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
     pub fn set_skill(&self, skill: &str) -> Result<Value, String> {
         let skill = required(skill, "控制规则不能为空")?;
         let patch = json!({ "ai": { "skill": skill } });
@@ -715,7 +710,7 @@ impl AiService {
         self.get_state()
     }
 
-    #[allow(dead_code)] // 旧版人设 API，保留给测试与无开场白调用
+    #[cfg(test)]
     pub fn create_persona(&self, name: &str, content: &str) -> Result<Value, String> {
         self.create_persona_with_opening(name, content, "")
     }
@@ -733,7 +728,7 @@ impl AiService {
         self.get_state()
     }
 
-    #[allow(dead_code)] // 旧版人设 API，保留给测试与无开场白调用
+    #[cfg(test)]
     pub fn update_persona(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
         self.update_persona_with_opening(id, name, content, "")
     }
@@ -967,9 +962,10 @@ impl AiService {
         session_id: i64,
         keyword_context: &str,
     ) -> Result<String, String> {
+        let order = read_memory_table_order(&self.inner.config_path);
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
-        memory::injection_text_for_session(&conn, session_id, keyword_context)
+        memory::injection_text_for_session(&conn, session_id, keyword_context, &order)
     }
 
     pub fn messages(&self, session_id: i64) -> Result<Value, String> {

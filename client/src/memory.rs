@@ -101,7 +101,7 @@ impl Format {
             Format::ChronicleCode => "格式 AMxxxx（AM0001 起递增）",
             Format::TimeSpan => "格式 YYYY-MM-DD HH:MM ~ YYYY-MM-DD HH:MM",
             Format::DiaryTime => "格式 YYYY-MM-DD HH:MM",
-            Format::DiaryContent => "可见正文≤400字（不含特殊标记标签），原始长度≤1000字；仅允许白名单特殊标记",
+            Format::DiaryContent => "正文≤400字，纯文本，不含 HTML 标签或 Markdown 标记；原始长度≤1000字",
             Format::SceneTime => "格式 YYYY-MM-DD HH:MM 周几（周一至周日）",
             Format::ElapsedTime => "格式 {数值}{单位}，多单位用空格连接；单位：纪元、千年、百年、年、月、周、天、小时、分",
             Format::YesNo => "枚举：是、否",
@@ -122,16 +122,6 @@ pub const DIARY_EVENT_TYPES: &[&str] = &[
     "里程碑",
     "特殊事件",
 ];
-pub const DIARY_MARKERS: &[&str] = &[
-    "strikethrough",
-    "highlight",
-    "underline",
-    "emphasis",
-    "handwritten",
-    "messy",
-    "censored",
-];
-
 #[derive(Clone, Copy, Debug)]
 pub struct ColumnDef {
     pub name: &'static str,
@@ -907,28 +897,40 @@ pub fn table_def(table_id: &str) -> Result<&'static MemoryTableDef, String> {
     ))
 }
 
+#[cfg(test)]
 static MEMORY_RULES_PROMPT: LazyLock<String> = LazyLock::new(|| {
     let order: Vec<String> = tables().iter().map(|def| def.id.to_string()).collect();
     memory_rules_prompt_ordered(&order)
 });
 
+#[cfg(test)]
 pub fn memory_rules_prompt() -> &'static str {
     &MEMORY_RULES_PROMPT
 }
 
-pub fn memory_rules_prompt_ordered(order: &[String]) -> String {
-    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：\n所有字段只写纯文本，禁止 HTML 标签（如 <span>）、Markdown 标记或 CSS 类名；需要强调时用普通文字。");
+fn ordered_tables(order: &[String]) -> Vec<&'static MemoryTableDef> {
+    let mut out = Vec::new();
     let mut seen = Vec::new();
     for id in order {
         if let Ok(def) = table_def(id) {
-            push_table_rules(&mut out, def);
-            seen.push(def.id);
+            if !seen.contains(&def.id) {
+                seen.push(def.id);
+                out.push(def);
+            }
         }
     }
     for def in tables() {
         if !seen.contains(&def.id) {
-            push_table_rules(&mut out, def);
+            out.push(def);
         }
+    }
+    out
+}
+
+pub fn memory_rules_prompt_ordered(order: &[String]) -> String {
+    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：\n所有字段只写纯文本，禁止 HTML 标签（如 <span>）、Markdown 标记或 CSS 类名；需要强调时用普通文字。");
+    for def in ordered_tables(order) {
+        push_table_rules(&mut out, def);
     }
     out
 }
@@ -1190,56 +1192,17 @@ fn parse_elapsed_time(text: &str) -> bool {
 }
 
 fn validate_diary_content(text: &str, column: &str) -> Result<(), String> {
-    let mut visible = 0usize;
-    let mut pending: Option<(&str, usize)> = None;
-    let mut rest = text;
-    while let Some(lt) = rest.find('<') {
-        let before = &rest[..lt];
-        visible += before.chars().count();
-        rest = &rest[lt..];
-        let Some(gt) = rest.find('>') else {
-            return Err(format!(
-                "{column} 包含未闭合的标签；仅允许白名单 <span class=\"...\"> 特殊标记"
-            ));
-        };
-        let tag = &rest[..=gt];
-        if tag == "</span>" {
-            let Some((class, start)) = pending.take() else {
-                return Err(format!("{column} 的 </span> 没有对应的开始标记"));
-            };
-            let inner_len = visible.saturating_sub(start);
-            if class == "censored" && !(2..=5).contains(&inner_len) {
-                return Err(format!(
-                    "{column} 的 censored 内容必须为 2-5 个字（实际 {inner_len} 字）"
-                ));
+    let chars: Vec<char> = text.chars().collect();
+    for (index, ch) in chars.iter().enumerate() {
+        if *ch == '<' {
+            if let Some(next) = chars.get(index + 1) {
+                if next.is_ascii_alphabetic() || *next == '/' {
+                    return Err(format!("{column} 不允许 HTML 标签"));
+                }
             }
-        } else if let Some(inner) = tag
-            .strip_prefix("<span class=\"")
-            .and_then(|value| value.strip_suffix("\">"))
-        {
-            if pending.is_some() {
-                return Err(format!("{column} 的特殊标记不能嵌套"));
-            }
-            if !DIARY_MARKERS.contains(&inner) {
-                return Err(format!(
-                    "{column} 包含不支持的特殊标记“{inner}”；可用标记：{}",
-                    DIARY_MARKERS.join("、")
-                ));
-            }
-            pending = Some((inner, visible));
-        } else {
-            return Err(format!(
-                "{column} 包含不允许的标签；仅允许白名单 <span class=\"...\"> 特殊标记"
-            ));
         }
-        rest = &rest[gt + 1..];
     }
-    visible += rest.chars().count();
-    if let Some((class, _)) = pending {
-        return Err(format!(
-            "{column} 的特殊标记 <span class=\"{class}\"> 未闭合"
-        ));
-    }
+    let visible = text.chars().count();
     if visible > 400 {
         return Err(format!(
             "{column} 超长（可见上限 400 字，实际 {visible} 字）"
@@ -1254,13 +1217,17 @@ fn strip_html_tags(text: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '<' {
-            let next = chars.get(i + 1).copied();
-            if next
-                .map(|c| c.is_ascii_alphabetic() || c == '/' || c == '!' || c == '?')
-                .unwrap_or(false)
-            {
-                if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '>') {
-                    i += rel + 2;
+            if let Some(rel) = chars[i + 1..].iter().position(|&c| c == '>') {
+                let end = i + 1 + rel;
+                let inner: String = chars[i + 1..end].iter().collect();
+                let trimmed = inner.trim_start_matches('/').trim();
+                let name: String = trimmed
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric())
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                if matches!(name.as_str(), "span" | "br" | "script" | "style") {
+                    i = end + 1;
                     continue;
                 }
             }
@@ -1275,6 +1242,9 @@ fn validate_column_value(col: &ColumnDef, value: &Value) -> Result<Value, String
     match col.kind {
         ColumnType::String | ColumnType::Text => {
             let Some(text) = value.as_str() else {
+                if value.is_null() && !col.required {
+                    return Ok(Value::String(String::new()));
+                }
                 return Err(format!(
                     "列“{}”类型错误：需要文本字符串，实际为 {}",
                     col.name,
@@ -1722,7 +1692,6 @@ fn column_json(col: &ColumnDef) -> Value {
     let enum_values = match col.format {
         Some(Format::Emotion) => Some(EMOTIONS),
         Some(Format::DiaryEventType) => Some(DIARY_EVENT_TYPES),
-        Some(Format::DiaryContent) => Some(DIARY_MARKERS),
         _ => None,
     };
     json!({
@@ -1771,17 +1740,8 @@ pub fn list_tables_value_ordered(
     order: &[String],
 ) -> Result<Value, String> {
     let mut tables_json = Vec::new();
-    let mut seen = Vec::new();
-    for id in order {
-        if let Ok(def) = table_def(id) {
-            tables_json.push(table_summary_json(conn, session_id, def)?);
-            seen.push(def.id);
-        }
-    }
-    for def in tables() {
-        if !seen.contains(&def.id) {
-            tables_json.push(table_summary_json(conn, session_id, def)?);
-        }
+    for def in ordered_tables(order) {
+        tables_json.push(table_summary_json(conn, session_id, def)?);
     }
     Ok(json!({
         "ok": true,
@@ -2333,9 +2293,10 @@ pub fn injection_text_for_session(
     conn: &Connection,
     session_id: i64,
     keyword_context: &str,
+    order: &[String],
 ) -> Result<String, String> {
     let mut blocks = Vec::new();
-    for def in tables() {
+    for def in ordered_tables(order) {
         let mode = effective_injection_mode(conn, session_id, def)?;
         if mode == InjectionMode::ToolOnly {
             continue;
@@ -2769,6 +2730,7 @@ mod tests {
             "谁要听他的感想啊。可手指没停"
         );
         assert_eq!(strip_html_tags("1 < 2 且 3 > 2"), "1 < 2 且 3 > 2");
+        assert_eq!(strip_html_tags("a<b>c"), "a<b>c");
     }
 
     #[test]
@@ -3027,14 +2989,15 @@ mod tests {
             json!("<span class=\"unknown\">内容</span>"),
         );
         let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("不支持的特殊标记"), "{err}");
+        assert!(err.contains("标签"), "{err}");
         let mut raw = valid_diary_fields();
         raw.insert("日记内容".into(), json!("普通内容<span class=\"censored\">单</span>"));
         let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("censored") && err.contains("2-5"), "{err}");
+        assert!(err.contains("标签"), "{err}");
         let mut raw = valid_diary_fields();
         raw.insert("日记内容".into(), json!("前<span class=\"highlight\">重点</span>后"));
-        assert!(parse_row_input(diary, &Value::Object(raw)).is_ok());
+        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
+        assert!(err.contains("标签"), "{err}");
         let mut raw = valid_diary_fields();
         raw.insert("日记内容".into(), json!("字".repeat(401)));
         let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
