@@ -1494,7 +1494,9 @@
           mode: "波形",
           levelText: `${Math.round(Number(wave.strength) || 0)}%`,
           remainingText: `${remaining} 秒`,
-          durationText: `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
+          durationText: wave.loop
+            ? `${Math.floor(Number(wave.elapsed) || 0)}/∞`
+            : `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
           loopText,
           countdown: formatHudTime(remaining),
         };

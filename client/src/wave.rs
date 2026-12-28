@@ -142,8 +142,8 @@ impl WaveSequencer {
             return 0.0;
         };
         let elapsed = now.saturating_duration_since(started).as_secs_f64();
-        if self.loop_ && self.total_seconds > 0.0 {
-            elapsed % self.total_seconds
+        if self.loop_ {
+            elapsed
         } else {
             elapsed.min(self.total_seconds)
         }
@@ -224,7 +224,7 @@ mod tests {
         assert_eq!(step.unwrap().level(), 15);
         assert!(alive && looped.active());
         assert_eq!(looped.index(), 0);
-        assert_eq!(looped.elapsed(now + Duration::from_secs_f64(40.0)), 5.0);
+        assert_eq!(looped.elapsed(now + Duration::from_secs_f64(40.0)), 40.0);
 
         let one = parse_steps(&json!({"strength": 30, "seconds": 10})).unwrap();
         let mut single = WaveSequencer::default();
