@@ -1570,7 +1570,7 @@
     const parts = [];
     parts.push(location ? `地点 ${location}` : "地点 --");
     parts.push(curTime ? `时间 ${curTime}` : "时间 --");
-    aiHudContext.textContent = parts.join(" · ");
+    aiHudContext.textContent = parts.join("\n");
   }
 
   async function loadAiHudGlobalData(force = false) {
