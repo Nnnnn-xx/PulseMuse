@@ -69,6 +69,8 @@
   --hud-dot: #2563eb;
   --chat-dialogue: #1d4ed8;
   --chat-action: #9a3412;
+  --chat-control: #e83e8c;
+  --chat-control-soft: rgba(232, 62, 140, 0.14);
   --chat-user-dialogue: #fff3b0;
   --chat-user-action: #dbeafe;
   font-family: "Segoe UI Variable Text", "Segoe UI", "Noto Sans SC",
@@ -145,6 +147,8 @@
   --hud-dot: #60a5fa;
   --chat-dialogue: #8bb9ff;
   --chat-action: #fbbf24;
+  --chat-control: #ff7ab0;
+  --chat-control-soft: rgba(255, 122, 176, 0.16);
   --chat-user-dialogue: #0b1220;
   --chat-user-action: #3b1d00;
 }
@@ -2267,6 +2271,11 @@ h2,
 
 .ai-msg.assistant .ai-action {
   color: var(--chat-action);
+}
+
+.ai-msg.assistant.is-control .ai-bubble {
+  border-color: var(--chat-control);
+  box-shadow: 0 0 0 1px var(--chat-control-soft), 0 0 0 4px var(--chat-control-soft);
 }
 
 .ai-msg.user .ai-dialogue {

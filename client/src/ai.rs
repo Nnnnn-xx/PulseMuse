@@ -23,8 +23,8 @@ use crate::sessions::{self, ensure_session_exists, MessageRow, SessionContext};
 use crate::util::{now_ts, required};
 use crate::settings::{self, update_config};
 use crate::tools::{
-    execute_toy_tool, is_deferred_control_tool, parse_tool_arguments, toy_tool_definitions,
-    validate_toy_tool, UnavailableDevice, TOOL_VIBRATE, TOOL_WAVE,
+    execute_toy_tool, is_control_tool, parse_tool_arguments, toy_tool_definitions,
+    UnavailableDevice,
 };
 
 /// 每条用户消息最多允许的工具调用轮数。
@@ -90,6 +90,7 @@ struct PendingControls {
 struct ToolLoopOutcome {
     result: ChatResult,
     pending_controls: Vec<PendingControl>,
+    control_triggered: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -294,6 +295,7 @@ impl AiService {
                  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
                  content TEXT NOT NULL,
                  is_opening INTEGER NOT NULL DEFAULT 0,
+                 has_control INTEGER NOT NULL DEFAULT 0,
                  created_at INTEGER NOT NULL,
                  updated_at INTEGER NOT NULL
              );
@@ -317,6 +319,12 @@ impl AiService {
             "messages",
             "is_opening",
             "is_opening INTEGER NOT NULL DEFAULT 0",
+        )?;
+        ensure_column(
+            &conn,
+            "messages",
+            "has_control",
+            "has_control INTEGER NOT NULL DEFAULT 0",
         )?;
         seed_builtin_persona(&conn)?;
         seed_builtin_persona_opening(&conn)?;
@@ -1023,6 +1031,17 @@ impl AiService {
         sessions::insert_message(&conn, session_id, role, content)
     }
 
+    fn insert_message_with_control(
+        &self,
+        session_id: i64,
+        role: &str,
+        content: &str,
+        has_control: bool,
+    ) -> Result<i64, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        sessions::insert_message_with_control(&conn, session_id, role, content, has_control)
+    }
+
     fn delete_message(&self, message_id: i64) -> Result<(), String> {
         let conn = self.inner.conn.lock().unwrap();
         sessions::delete_message(&conn, message_id)
@@ -1031,6 +1050,11 @@ impl AiService {
     fn update_message_content(&self, message_id: i64, content: &str) -> Result<(), String> {
         let conn = self.inner.conn.lock().unwrap();
         sessions::update_message_content(&conn, message_id, content)
+    }
+
+    fn update_message_control(&self, message_id: i64, has_control: bool) -> Result<(), String> {
+        let conn = self.inner.conn.lock().unwrap();
+        sessions::update_message_control(&conn, message_id, has_control)
     }
 }
 

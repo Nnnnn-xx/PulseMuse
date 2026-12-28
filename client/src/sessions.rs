@@ -8,6 +8,7 @@ pub struct MessageRow {
     pub role: String,
     pub content: String,
     pub is_opening: bool,
+    pub has_control: bool,
     pub created_at: i64,
 }
 
@@ -18,6 +19,7 @@ impl MessageRow {
             "role": self.role,
             "content": self.content,
             "is_opening": self.is_opening,
+            "has_control": self.has_control,
             "created_at": self.created_at,
         })
     }
@@ -198,7 +200,7 @@ pub fn session_context(conn: &Connection, session_id: i64) -> Result<SessionCont
 
 pub fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageRow>, String> {
     conn.prepare(
-        "SELECT id, role, content, is_opening, created_at
+        "SELECT id, role, content, is_opening, has_control, created_at
          FROM messages WHERE session_id = ?1 ORDER BY id ASC",
     )
     .and_then(|mut stmt| {
@@ -208,7 +210,8 @@ pub fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageRo
                 role: row.get(1)?,
                 content: row.get(2)?,
                 is_opening: row.get::<_, i64>(3)? != 0,
-                created_at: row.get(4)?,
+                has_control: row.get::<_, i64>(4)? != 0,
+                created_at: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -222,7 +225,17 @@ pub fn insert_message(
     role: &str,
     content: &str,
 ) -> Result<i64, String> {
-    insert_message_with_kind(conn, session_id, role, content, false)
+    insert_message_with_kind(conn, session_id, role, content, false, false)
+}
+
+pub fn insert_message_with_control(
+    conn: &Connection,
+    session_id: i64,
+    role: &str,
+    content: &str,
+    has_control: bool,
+) -> Result<i64, String> {
+    insert_message_with_kind(conn, session_id, role, content, false, has_control)
 }
 
 pub fn insert_opening_message(
@@ -230,7 +243,7 @@ pub fn insert_opening_message(
     session_id: i64,
     content: &str,
 ) -> Result<i64, String> {
-    insert_message_with_kind(conn, session_id, "assistant", content, true)
+    insert_message_with_kind(conn, session_id, "assistant", content, true, false)
 }
 
 fn insert_message_with_kind(
@@ -239,12 +252,20 @@ fn insert_message_with_kind(
     role: &str,
     content: &str,
     is_opening: bool,
+    has_control: bool,
 ) -> Result<i64, String> {
     let ts = now_ts();
     conn.execute(
-        "INSERT INTO messages (session_id, role, content, is_opening, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        rusqlite::params![session_id, role, content, if is_opening { 1 } else { 0 }, ts],
+        "INSERT INTO messages (session_id, role, content, is_opening, has_control, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        rusqlite::params![
+            session_id,
+            role,
+            content,
+            if is_opening { 1 } else { 0 },
+            if has_control { 1 } else { 0 },
+            ts
+        ],
     )
     .map_err(|e| format!("保存消息失败：{e}"))?;
     Ok(conn.last_insert_rowid())
@@ -265,6 +286,23 @@ pub fn update_message_content(
         .execute(
             "UPDATE messages SET content = ?1, updated_at = ?2 WHERE id = ?3",
             rusqlite::params![content, now_ts(), message_id],
+        )
+        .map_err(|e| format!("更新消息失败：{e}"))?;
+    if changed == 0 {
+        return Err("消息不存在".into());
+    }
+    Ok(())
+}
+
+pub fn update_message_control(
+    conn: &Connection,
+    message_id: i64,
+    has_control: bool,
+) -> Result<(), String> {
+    let changed = conn
+        .execute(
+            "UPDATE messages SET has_control = ?1, updated_at = ?2 WHERE id = ?3",
+            rusqlite::params![if has_control { 1 } else { 0 }, now_ts(), message_id],
         )
         .map_err(|e| format!("更新消息失败：{e}"))?;
     if changed == 0 {

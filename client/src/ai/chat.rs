@@ -285,30 +285,24 @@ impl AiService {
     pub(super) fn execute_tool_call(
         &self,
         session_id: i64,
+        request_id: &str,
         call: &ToolCall,
-        pending_controls: &mut Vec<PendingControl>,
+        control_triggered: &mut bool,
     ) -> String {
         let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
             if memory::is_memory_read_tool(&call.function.name) {
                 let conn = self.inner.conn.lock().unwrap();
                 memory::execute_memory_read_tool(&conn, session_id, &call.function.name, &args)
-            } else if is_deferred_control_tool(&call.function.name) {
-                validate_toy_tool(&call.function.name, &args)?;
-                if matches!(call.function.name.as_str(), TOOL_VIBRATE | TOOL_WAVE)
-                    && !self.inner.device.is_connected()
-                {
-                    return Err(format!("设备未连接，无法执行 {}", call.function.name));
-                }
-                pending_controls.push(PendingControl {
-                    name: call.function.name.clone(),
-                    args,
+            } else if is_control_tool(&call.function.name) {
+                let value = execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)?;
+                *control_triggered = true;
+                self.inner.events.emit(AiEvent::ControlApplied {
+                    session_id,
+                    request_id: request_id.to_string(),
+                    action: call.function.name.clone(),
+                    result: value.clone(),
                 });
-                Ok(json!({
-                    "ok": true,
-                    "queued": true,
-                    "action": call.function.name,
-                    "note": "将在回复显示后执行"
-                }))
+                Ok(value)
             } else {
                 execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)
             }
@@ -354,7 +348,7 @@ impl AiService {
         let mut messages = base.messages;
         let mut accumulated = String::new();
         let mut rounds = 0usize;
-        let mut pending_controls = Vec::new();
+        let mut control_triggered = false;
 
         loop {
             if cancel.load(Ordering::SeqCst) {
@@ -365,6 +359,7 @@ impl AiService {
                         ..Default::default()
                     },
                     pending_controls: Vec::new(),
+                    control_triggered,
                 });
             }
             let request = ChatRequest {
@@ -387,6 +382,7 @@ impl AiService {
                         tool_calls: Vec::new(),
                     },
                     pending_controls: Vec::new(),
+                    control_triggered,
                 });
             }
             if result.tool_calls.is_empty() {
@@ -397,7 +393,8 @@ impl AiService {
                         finish_reason: result.finish_reason,
                         tool_calls: Vec::new(),
                     },
-                    pending_controls,
+                    pending_controls: Vec::new(),
+                    control_triggered,
                 });
             }
             rounds += 1;
@@ -414,6 +411,7 @@ impl AiService {
                         ..Default::default()
                     },
                     pending_controls: Vec::new(),
+                    control_triggered,
                 });
             }
             messages.push(ChatMessage {
@@ -431,10 +429,11 @@ impl AiService {
                             ..Default::default()
                         },
                         pending_controls: Vec::new(),
+                        control_triggered,
                     });
                 }
                 let tool_content =
-                    self.execute_tool_call(session_id, call, &mut pending_controls);
+                    self.execute_tool_call(session_id, request_id, call, &mut control_triggered);
                 messages.push(ChatMessage {
                     role: "tool".into(),
                     content: tool_content,
@@ -537,7 +536,12 @@ impl AiService {
                 let assistant_id = if partial.is_empty() {
                     None
                 } else {
-                    match self.insert_message(session_id, "assistant", &partial) {
+                    match self.insert_message_with_control(
+                        session_id,
+                        "assistant",
+                        &partial,
+                        outcome.control_triggered,
+                    ) {
                         Ok(id) => Some(id),
                         Err(err) => return finish_error(err),
                     }
@@ -557,11 +561,15 @@ impl AiService {
             }
             Ok(outcome) => {
                 let result = outcome.result;
-                let assistant_id =
-                    match self.insert_message(session_id, "assistant", &result.content) {
-                        Ok(id) => id,
-                        Err(err) => return finish_error(err),
-                    };
+                let assistant_id = match self.insert_message_with_control(
+                    session_id,
+                    "assistant",
+                    &result.content,
+                    outcome.control_triggered,
+                ) {
+                    Ok(id) => id,
+                    Err(err) => return finish_error(err),
+                };
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
                 self.maybe_schedule_auto_update(session_id);
                 self.end_generation(session_id, token);
@@ -652,6 +660,11 @@ impl AiService {
                 if let Err(err) = self.update_message_content(old_message.id, &partial) {
                     return finish_error(err);
                 }
+                if let Err(err) =
+                    self.update_message_control(old_message.id, outcome.control_triggered)
+                {
+                    return finish_error(err);
+                }
                 self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
                 self.emit_generation_done(
@@ -666,6 +679,11 @@ impl AiService {
             Ok(outcome) => {
                 let result = outcome.result;
                 if let Err(err) = self.update_message_content(old_message.id, &result.content) {
+                    return finish_error(err);
+                }
+                if let Err(err) =
+                    self.update_message_control(old_message.id, outcome.control_triggered)
+                {
                     return finish_error(err);
                 }
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);

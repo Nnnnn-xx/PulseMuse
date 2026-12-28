@@ -262,8 +262,8 @@ fn tool_get_status(device: &dyn Device) -> Result<Value, String> {
     Ok(status)
 }
 
-/// 主模型在回复显示前只校验并排队这些会产生震动的工具；`get_status` 仍立即执行。
-pub fn is_deferred_control_tool(name: &str) -> bool {
+/// 主模型在流式剧情中遇到这些控制工具时立即执行。
+pub fn is_control_tool(name: &str) -> bool {
     matches!(name, TOOL_VIBRATE | TOOL_WAVE | TOOL_STOP)
 }
 
@@ -596,10 +596,10 @@ mod tests {
 
         assert!(validate_toy_tool("vibrate", &json!({"level": 30, "seconds": 15})).is_ok());
         assert!(validate_toy_tool("wave", &json!({"steps": [{"strength": 30, "seconds": 5}], "loop": false})).is_ok());
-        assert!(is_deferred_control_tool("vibrate"));
-        assert!(is_deferred_control_tool("wave"));
-        assert!(is_deferred_control_tool("stop"));
-        assert!(!is_deferred_control_tool("get_status"));
+        assert!(is_control_tool("vibrate"));
+        assert!(is_control_tool("wave"));
+        assert!(is_control_tool("stop"));
+        assert!(!is_control_tool("get_status"));
     }
 
     #[test]

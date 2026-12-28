@@ -1967,6 +1967,7 @@ async function runPhase2(ctx, ids) {
   await click(main, "aiSendBtn");
   await waitChatIdle(main, 8, 12000, "tool-call exchange complete");
   await waitExpr(main, `document.querySelector('#aiMessages .ai-msg:last-child .ai-bubble').textContent.includes('工具调用完成')`, 4000, "tool-call final reply");
+  assert(await main.evaluate("document.querySelector('#aiMessages .ai-msg:last-child').classList.contains('is-control')"), "control-triggered assistant bubble marked");
   assert((await main.evaluate("document.getElementById('aiAlert').hidden")) === true, "successful send clears API error alert");
   const toolMainReqs = mainRequests(fake, logBeforeTool);
   assert(toolMainReqs.length === 2, `tool call loop made 2 main requests, got ${toolMainReqs.length}`);
@@ -1974,7 +1975,7 @@ async function runPhase2(ctx, ids) {
   assert(toolMainReqs[1].tool_results.length === 3, "second main request carries 3 tool results");
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("设备未连接")), "vibrate tool result readable 设备未连接");
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("tables")), "table_list read-only tool result returned tables");
-  assert(toolMainReqs[1].tool_results.some((t) => t.includes("\"queued\":true")), "stop tool result queued until reply display");
+  assert(toolMainReqs[1].tool_results.some((t) => t.includes("\"ok\":true")), "stop tool result executed immediately");
   assert(toolMainReqs[1].tools.join(",") === "vibrate,wave,stop,get_status,table_list,table_describe,table_read", "main tools remain read-only on followup");
   await waitExpr(main, `!document.getElementById('aiHudPanel').hidden && document.getElementById('aiHudTitle').textContent.includes('已停止')`, 5000, "AI control status panel shows applied stop after reply");
   const hudPanel = await main.evaluate(`(() => {

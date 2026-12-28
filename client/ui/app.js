@@ -1085,6 +1085,7 @@
     row.className = `ai-msg ${role}`;
     if (message.id != null) row.dataset.id = String(message.id);
     if (options.streaming) row.classList.add("is-streaming");
+    if (message.has_control) row.classList.add("is-control");
     const col = document.createElement("div");
     col.className = "ai-bubble-col";
     if (Number.isInteger(options.layer)) {

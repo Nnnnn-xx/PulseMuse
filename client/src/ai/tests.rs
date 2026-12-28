@@ -1360,7 +1360,13 @@
         svc.send_message(sid, "你好", "req-default").unwrap();
         let default_system = model.requests()[0].messages[0].content.clone();
         assert!(default_system.contains(crate::prompts::DEFAULT_SKILL.trim()));
-        assert!(default_system.contains(crate::prompts::SHARED_CONTROL_SKILL.trim()));
+        assert!(default_system.contains(
+            crate::config::substitute_user_placeholders(
+                crate::prompts::SHARED_CONTROL_SKILL,
+                "主角"
+            )
+            .trim()
+        ));
         let default_skill_pos = default_system.find("TF-ROCK 控制规则").unwrap();
         let persona_pos = default_system.find("你是女仆").unwrap();
         assert!(default_skill_pos < persona_pos, "{default_system}");
@@ -1434,9 +1440,15 @@
         assert_eq!(count, 2, "tool messages must stay transient");
         assert_eq!(
             device.calls(),
-            vec![DeviceCall::Status],
-            "device controls must wait until the reply is displayed"
+            vec![
+                DeviceCall::Vibrate(30),
+                DeviceCall::Wave(vec![(40.0, 2.0)], true),
+                DeviceCall::Status,
+                DeviceCall::Stop,
+            ],
+            "control tools execute immediately when the model calls them"
         );
+        assert_eq!(snapshot["messages"][1]["has_control"], true);
 
         let requests = model.requests();
         assert_eq!(requests.len(), 3);
@@ -1460,9 +1472,9 @@
         );
         assert_eq!(second.messages[3].role, "tool");
         assert_eq!(second.messages[3].tool_call_id.as_deref(), Some("call_1"));
-        assert!(second.messages[3].content.contains("\"queued\":true"));
+        assert!(second.messages[3].content.contains("\"ok\":true"));
         assert_eq!(second.messages[4].tool_call_id.as_deref(), Some("call_2"));
-        assert!(second.messages[4].content.contains("\"queued\":true"));
+        assert!(second.messages[4].content.contains("\"ok\":true"));
         assert_eq!(requests[2].messages.len(), 8);
         assert_eq!(requests[2].messages[5].role, "assistant");
         assert_eq!(requests[2].messages[5].content, "然后");
@@ -1484,22 +1496,15 @@
             Some(AiEvent::Done { content, cancelled: false, .. }) if content == "先这样然后完成。"
         ));
 
-        let applied = svc.apply_pending_controls(sid, "req-tools").unwrap();
-        assert_eq!(applied["applied"], 3);
         assert_eq!(
             device.calls(),
             vec![
-                DeviceCall::Status,
                 DeviceCall::Vibrate(30),
                 DeviceCall::Wave(vec![(40.0, 2.0)], true),
+                DeviceCall::Status,
                 DeviceCall::Stop,
             ]
         );
-        assert!(sink.events().iter().any(|event| matches!(
-            event,
-            AiEvent::ControlApplied { action, result, .. }
-                if action == "vibrate" && result["ok"] == true
-        )));
 
         // 重新打开后仍只有用户与最终 AI 消息。
         let reopened = service(&env);
@@ -1598,7 +1603,7 @@
                 ("assistant".into(), "我继续陪你说话".into())
             ]
         );
-        assert!(device.calls().is_empty(), "queued stop must wait for reply display");
+        assert_eq!(device.calls(), vec![DeviceCall::Stop]);
         let second = &model.requests()[1];
         let tool_messages: Vec<&ChatMessage> = second
             .messages
@@ -1613,10 +1618,7 @@
         assert_eq!(status["connected"], false);
         let stopped: Value = serde_json::from_str(&tool_messages[3].content).unwrap();
         assert_eq!(stopped["ok"], true);
-        assert_eq!(stopped["queued"], true);
-        let applied = svc.apply_pending_controls(sid, "req-disconnected").unwrap();
-        assert_eq!(applied["applied"], 1);
-        assert_eq!(device.calls(), vec![DeviceCall::Stop]);
+        assert_eq!(snapshot["messages"][1]["has_control"], true);
     }
 
     #[test]
@@ -1634,7 +1636,7 @@
             },
             Script::Chunks(vec!["设备有点问题，但不影响剧情".into()]),
         ];
-        let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
+        let (svc, model, _) = chat_service_with_device(&env, scripts, device.clone());
         let (sid, _, _) = seed_session(&svc);
 
         let snapshot = svc.send_message(sid, "继续", "req-ble-fail").unwrap();
@@ -1653,7 +1655,7 @@
             .collect();
         assert_eq!(tool_messages.len(), 2);
         assert!(
-            tool_messages[0].content.contains("\"queued\":true"),
+            tool_messages[0].content.contains("BLE 写入失败"),
             "{}",
             tool_messages[0].content
         );
@@ -1662,15 +1664,10 @@
             "{}",
             tool_messages[1].content
         );
-        let applied = svc.apply_pending_controls(sid, "req-ble-fail").unwrap();
-        assert_eq!(applied["applied"], 1);
-        assert!(sink.events().iter().any(|event| matches!(
-            event,
-            AiEvent::ControlApplied { action, result, .. }
-                if action == "vibrate"
-                    && result["ok"] == false
-                    && result["error"].as_str().unwrap_or("").contains("BLE 写入失败")
-        )));
+        assert_eq!(
+            device.calls(),
+            vec![DeviceCall::Vibrate(20), DeviceCall::Status]
+        );
     }
 
     #[test]
@@ -1695,9 +1692,6 @@
             ]
         );
         assert_eq!(model.requests().len(), 21);
-        assert!(device.calls().is_empty(), "queued controls wait for reply display");
-        let applied = svc.apply_pending_controls(sid, "req-20-ok").unwrap();
-        assert_eq!(applied["applied"], 20);
         assert_eq!(device.calls().len(), 20);
 
         let env = TempEnv::new("tools-cap-fail");
@@ -1713,7 +1707,7 @@
         let err = svc.send_message(sid, "开始", "req-21-fail").unwrap_err();
         assert!(err.contains("20") && err.contains("工具调用"), "{err}");
         assert_eq!(model.requests().len(), 21);
-        assert!(device.calls().is_empty(), "failed generation must discard queued controls");
+        assert_eq!(device.calls().len(), 20);
         assert!(contents(&svc.messages(sid).unwrap()).is_empty());
         assert!(matches!(
             sink.events().last(),
@@ -1736,11 +1730,14 @@
             },
             Script::Chunks(vec!["回复".into()]),
         ];
-        let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
+        let (svc, model, _) = chat_service_with_device(&env, scripts, device.clone());
         let (sid, _, _) = seed_session(&svc);
 
         svc.send_message(sid, "开始", "req-vib-sec").unwrap();
-        assert!(device.calls().is_empty());
+        assert_eq!(
+            device.calls(),
+            vec![DeviceCall::Wave(vec![(60.0, 15.0)], false)]
+        );
         let second = &model.requests()[1];
         let tool_messages: Vec<&ChatMessage> = second
             .messages
@@ -1748,21 +1745,9 @@
             .filter(|message| message.role == "tool")
             .collect();
         assert_eq!(tool_messages.len(), 2);
-        assert!(tool_messages[0].content.contains("\"queued\":true"));
+        assert!(tool_messages[0].content.contains("\"ok\":true"));
         assert!(tool_messages[1].content.contains("seconds"));
         assert!(tool_messages[1].content.contains("10"));
-
-        let applied = svc.apply_pending_controls(sid, "req-vib-sec").unwrap();
-        assert_eq!(applied["applied"], 1);
-        assert_eq!(
-            device.calls(),
-            vec![DeviceCall::Wave(vec![(60.0, 15.0)], false)]
-        );
-        assert!(sink.events().iter().any(|event| matches!(
-            event,
-            AiEvent::ControlApplied { action, result, .. }
-                if action == "vibrate" && result["seconds"].as_f64() == Some(15.0)
-        )));
     }
 
     #[test]
