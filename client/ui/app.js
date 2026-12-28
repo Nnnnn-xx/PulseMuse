@@ -1413,6 +1413,7 @@
       mode: "待机",
       levelText: "--",
       remainingText: "--",
+      durationText: "--",
       loopText: "关",
       countdown: "--",
     };
@@ -1426,6 +1427,7 @@
         mode: "声音共鸣",
         levelText: `${level} / 100`,
         remainingText: "持续",
+        durationText: "持续",
         countdown: "∞",
       };
     }
@@ -1449,6 +1451,7 @@
           mode: "手动",
           levelText: `${level} / 100`,
           remainingText: `${remaining} 秒`,
+          durationText: `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
           countdown: formatHudTime(remaining),
         };
       }
@@ -1461,6 +1464,7 @@
           mode: "手动",
           levelText: `${level} / 100`,
           remainingText: "0 秒",
+          durationText: "已结束",
           countdown: "00:00",
         };
       }
@@ -1472,6 +1476,7 @@
         mode: "手动 · 持续",
         levelText: `${level} / 100`,
         remainingText: "持续",
+        durationText: "持续",
         countdown: "∞",
       };
     }
@@ -1488,6 +1493,7 @@
           mode: "波形",
           levelText: `${Math.round(Number(wave.strength) || 0)}%`,
           remainingText: `${remaining} 秒`,
+          durationText: `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
           loopText,
           countdown: formatHudTime(remaining),
         };
@@ -1499,6 +1505,7 @@
         title: "波形已结束",
         mode: "波形",
         remainingText: "0 秒",
+        durationText: "已结束",
         loopText,
         countdown: "00:00",
       };
@@ -1592,7 +1599,7 @@
     aiHudTitle.textContent = view.title;
     aiHudMode.textContent = view.mode;
     aiHudLevel.textContent = view.levelText;
-    aiHudRemaining.textContent = view.remainingText;
+    aiHudRemaining.textContent = view.durationText;
     aiHudLoop.textContent = view.loopText;
     aiHudCountdown.textContent = view.countdown;
     aiHudCountdown.hidden = view.countdown === "--";

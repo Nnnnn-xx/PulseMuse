@@ -61,6 +61,8 @@ pub struct WaveSequencer {
     loop_: bool,
     index: Option<usize>,
     deadline: Option<Instant>,
+    started_at: Option<Instant>,
+    total_seconds: f64,
 }
 
 impl WaveSequencer {
@@ -87,6 +89,8 @@ impl WaveSequencer {
     pub fn start(&mut self, steps: Vec<WaveStep>, loop_: bool, now: Instant) -> WaveStep {
         let first = steps[0].clone();
         self.deadline = Some(now + Duration::from_secs_f64(first.seconds));
+        self.started_at = Some(now);
+        self.total_seconds = steps.iter().map(|step| step.seconds).sum();
         self.steps = steps;
         self.loop_ = loop_;
         self.index = Some(0);
@@ -129,10 +133,28 @@ impl WaveSequencer {
             .unwrap_or(0.0)
     }
 
+    pub fn total_seconds(&self) -> f64 {
+        self.total_seconds
+    }
+
+    pub fn elapsed(&self, now: Instant) -> f64 {
+        let Some(started) = self.started_at else {
+            return 0.0;
+        };
+        let elapsed = now.saturating_duration_since(started).as_secs_f64();
+        if self.loop_ && self.total_seconds > 0.0 {
+            elapsed % self.total_seconds
+        } else {
+            elapsed.min(self.total_seconds)
+        }
+    }
+
     pub fn stop(&mut self) {
         self.steps.clear();
         self.index = None;
         self.deadline = None;
+        self.started_at = None;
+        self.total_seconds = 0.0;
     }
 }
 
@@ -176,6 +198,8 @@ mod tests {
         let mut seq = WaveSequencer::default();
         let first = seq.start(s.clone(), false, now);
         assert_eq!(first.level(), 15);
+        assert_eq!(seq.total_seconds(), 35.0);
+        assert_eq!(seq.elapsed(now + Duration::from_secs_f64(5.0)), 5.0);
         assert!(seq.tick(now + Duration::from_secs_f64(4.99)).0.is_none());
         let (step, alive) = seq.tick(now + Duration::from_secs_f64(5.0));
         assert_eq!(step.unwrap().level(), 25);
@@ -184,6 +208,7 @@ mod tests {
         assert!(seq.tick(now + Duration::from_secs_f64(34.99)).1);
         let (none, alive) = seq.tick(now + Duration::from_secs_f64(35.0));
         assert!(none.is_none() && !alive && !seq.active());
+        assert_eq!(seq.total_seconds(), 0.0);
 
         let mut looped = WaveSequencer::default();
         looped.start(s.clone(), true, now);
@@ -199,6 +224,7 @@ mod tests {
         assert_eq!(step.unwrap().level(), 15);
         assert!(alive && looped.active());
         assert_eq!(looped.index(), 0);
+        assert_eq!(looped.elapsed(now + Duration::from_secs_f64(40.0)), 5.0);
 
         let one = parse_steps(&json!({"strength": 30, "seconds": 10})).unwrap();
         let mut single = WaveSequencer::default();

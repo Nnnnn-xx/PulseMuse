@@ -31,6 +31,8 @@ pub struct WaveInfo {
     pub total: usize,
     pub strength: f64,
     pub remaining: f64,
+    pub elapsed: f64,
+    pub duration: f64,
 }
 
 impl Default for WaveInfo {
@@ -42,6 +44,8 @@ impl Default for WaveInfo {
             total: 0,
             strength: 0.0,
             remaining: 0.0,
+            elapsed: 0.0,
+            duration: 0.0,
         }
     }
 }
@@ -798,6 +802,8 @@ impl Worker {
                 total: self.wave.len(),
                 strength: step.strength,
                 remaining: (self.wave.remaining(now) * 100.0).round() / 100.0,
+                elapsed: (self.wave.elapsed(now) * 100.0).round() / 100.0,
+                duration: (self.wave.total_seconds() * 100.0).round() / 100.0,
             },
             None => WaveInfo::default(),
         };
