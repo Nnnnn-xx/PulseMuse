@@ -254,21 +254,14 @@
   };
   let aiState = EMPTY_AI_STATE;
   let currentThemePreference = "system";
-  const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 
   function applyTheme(theme) {
-    const preference = ["light", "dark", "system"].includes(theme) ? theme : "system";
-    currentThemePreference = preference;
-    const resolved = preference === "dark" || (preference === "system" && systemDarkQuery.matches) ? "dark" : "light";
-    document.documentElement.dataset.theme = resolved;
+    currentThemePreference = window.PulseMuseTheme.apply(theme);
   }
 
   applyTheme("system");
-  systemDarkQuery.addEventListener("change", () => {
-    if (currentThemePreference === "system") {
-      applyTheme("system");
-      if (aiHudCanvas) renderAiControlStatus(state);
-    }
+  window.PulseMuseTheme.onChange(() => {
+    if (aiHudCanvas) renderAiControlStatus(state);
   });
 
   let aiReady = false;
@@ -302,7 +295,7 @@
   let aiHudExpanded = false;
   let aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
   const pendingControlRequests = new Map();
-  let aiHudMemoryLoading = false;
+  let aiHudMemoryRequestSeq = 0;
   const aiMemoryStatusBySession = new Map();
   const aiCompressionStatusBySession = new Map();
 
@@ -1157,9 +1150,7 @@
         elapsed %= total;
         playhead = (elapsed / displayTotal) * w;
       }
-    } else if (timedVibrate && active) {
-      sampleStrength = (x) => Math.max(0, Math.min(1, vibrateLevel + Math.sin(x * 0.18) * 0.04 * vibrateLevel));
-    } else if (continuousVibrate) {
+    } else if ((timedVibrate && active) || continuousVibrate) {
       sampleStrength = (x) => Math.max(0, Math.min(1, vibrateLevel + Math.sin(x * 0.18) * 0.04 * vibrateLevel));
     }
 
@@ -1353,11 +1344,10 @@
       renderAiHudMemory();
       return;
     }
-    if (aiHudMemoryLoading) return;
-    aiHudMemoryLoading = true;
+    const seq = ++aiHudMemoryRequestSeq;
     try {
       const list = await api.memory_list_tables(sid);
-      if (Number(activeAiSessionId) !== sid) return;
+      if (seq !== aiHudMemoryRequestSeq || Number(activeAiSessionId) !== sid) return;
       const tables = Array.isArray(list.tables) ? list.tables : [];
       let selectedId = aiHudMemory.sessionId === sid ? aiHudMemory.selectedId : null;
       if (!selectedId || !tables.some((table) => table.id === selectedId)) {
@@ -1367,9 +1357,7 @@
       renderAiHudMemory();
       if (selectedId) await loadAiHudRows(selectedId);
     } catch (err) {
-      aiHudMemoryMeta.textContent = "读取失败";
-    } finally {
-      aiHudMemoryLoading = false;
+      if (seq === aiHudMemoryRequestSeq) aiHudMemoryMeta.textContent = "读取失败";
     }
   }
 
@@ -2055,13 +2043,15 @@
       aiClearGenerationState();
       if (snapshot && String(snapshot.session_id) === String(activeAiSessionId)) {
         renderAiMessages(snapshot.messages);
+        applyPendingControls(session.id, requestId);
       } else if (String(activeAiSessionId) === String(session.id)) {
         await loadAiMessages();
+        applyPendingControls(session.id, requestId);
       } else {
+        pendingControlRequests.set(String(session.id), requestId);
         updateChatControls();
       }
       void refreshUsage();
-      applyPendingControls(session.id, requestId);
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return;
       aiClearGenerationState();
@@ -2277,11 +2267,11 @@
         const targetSid = activeAiSessionId;
         const pendingRequestId = pendingControlRequests.get(String(targetSid));
         if (pendingRequestId) {
-          pendingControlRequests.delete(String(targetSid));
           void loadAiMessages()
             .then(() => {
               if (String(activeAiSessionId) === String(targetSid)) {
-                return api.ai_apply_pending_controls(targetSid, pendingRequestId);
+                pendingControlRequests.delete(String(targetSid));
+                applyPendingControls(targetSid, pendingRequestId);
               }
             })
             .catch((err) => {

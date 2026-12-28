@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ use crate::prompts::{
     COMPRESSION_REQUEST_MAX_CHARS, MEMORY_COMPRESSION_FIXED_RULES, RECENT_MESSAGE_LIMIT,
 };
 use crate::sessions::{self, ensure_session_exists, MessageRow, SessionContext};
+use crate::util::{now_ts, required};
 use crate::settings::{self, update_config};
 use crate::tools::{
     execute_toy_tool, is_deferred_control_tool, parse_tool_arguments, toy_tool_definitions,
@@ -39,7 +40,7 @@ pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与{{U
 
 说话风格：称呼{{Username}}“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶——”；不要真正恶意伤害，不要破坏角色扮演。公共场合注意隐蔽，不让旁人察觉异常；不描写真实未成年人或真实人物。"#;
 
-pub use crate::config::{
+use crate::config::{
     model_section_from_config, read_auto_interval_layers, read_auto_interval_layers_raw,
     read_auto_ref_layers, read_auto_ref_layers_raw, read_context_budget, read_model_config,
     read_reasoning_effort, read_skill, read_system_prompt, require_model_config,
@@ -50,7 +51,8 @@ pub const DEFAULT_MEMORY_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// 自动整理后台任务的请求标识前缀，用于前端区分自动与手动整理。
 pub const AUTO_REQUEST_PREFIX: &str = "auto-";
 
-pub use crate::events::{AiEvent, EventSink, NoopEventSink, TauriEventSink};
+use crate::events::{AiEvent, EventSink, NoopEventSink};
+pub use crate::events::TauriEventSink;
 
 struct ActiveGeneration {
     cancel: Arc<AtomicBool>,
@@ -157,13 +159,6 @@ fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("记录内置人设状态失败：{e}"))?;
     Ok(())
-}
-
-fn now_ts() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
 }
 
 impl AiService {
@@ -292,45 +287,9 @@ impl AiService {
     pub fn get_state(&self) -> Result<Value, String> {
         let (personas, worldbooks, user_cards, mut sessions) = {
         let conn = self.inner.conn.lock().unwrap();
-        let personas = conn
-            .prepare("SELECT id, name, content FROM personas ORDER BY id ASC")
-            .and_then(|mut stmt| {
-                stmt.query_map([], |row| {
-                    Ok(json!({
-                        "id": row.get::<_, i64>(0)?,
-                        "name": row.get::<_, String>(1)?,
-                        "content": row.get::<_, String>(2)?,
-                    }))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .map_err(|e| format!("读取人设失败：{e}"))?;
-        let worldbooks = conn
-            .prepare("SELECT id, name, content FROM worldbooks ORDER BY id ASC")
-            .and_then(|mut stmt| {
-                stmt.query_map([], |row| {
-                    Ok(json!({
-                        "id": row.get::<_, i64>(0)?,
-                        "name": row.get::<_, String>(1)?,
-                        "content": row.get::<_, String>(2)?,
-                    }))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .map_err(|e| format!("读取世界书失败：{e}"))?;
-        let user_cards = conn
-            .prepare("SELECT id, name, content FROM user_cards ORDER BY id ASC")
-            .and_then(|mut stmt| {
-                stmt.query_map([], |row| {
-                    Ok(json!({
-                        "id": row.get::<_, i64>(0)?,
-                        "name": row.get::<_, String>(1)?,
-                        "content": row.get::<_, String>(2)?,
-                    }))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .map_err(|e| format!("读取主角卡失败：{e}"))?;
+        let personas = list_cards(&conn, "personas", "人设")?;
+        let worldbooks = list_cards(&conn, "worldbooks", "世界书")?;
+        let user_cards = list_cards(&conn, "user_cards", "主角卡")?;
         let sessions = conn
             .prepare(
                 "SELECT s.id, s.name, s.persona_id, s.worldbook_id, s.user_card_id, p.name, w.name, uc.name
@@ -756,11 +715,6 @@ impl AiService {
         memory::injection_text_for_session(&conn, session_id, keyword_context)
     }
 
-    /// 估算指定会话下一次主模型请求的上下文用量：返回 used / budget / percent / 分段明细。
-    ///
-    /// `pending_input` 是尚未持久化的下一条用户输入（用于发送前检查与输入中实时刷新）；
-    /// 非空时会作为下一条 user 消息进入最近消息窗口。工具定义计入总分。
-
     pub fn messages(&self, session_id: i64) -> Result<Value, String> {
         let conn = self.inner.conn.lock().unwrap();
         sessions::messages(&conn, session_id)
@@ -792,13 +746,21 @@ impl AiService {
     }
 }
 
-fn required(value: &str, message: &str) -> Result<String, String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        Err(message.into())
-    } else {
-        Ok(trimmed.to_string())
-    }
+fn list_cards(conn: &Connection, table: &str, label: &str) -> Result<Vec<Value>, String> {
+    conn.prepare(&format!(
+        "SELECT id, name, content FROM {table} ORDER BY id ASC"
+    ))
+    .and_then(|mut stmt| {
+        stmt.query_map([], |row| {
+            Ok(json!({
+                "id": row.get::<_, i64>(0)?,
+                "name": row.get::<_, String>(1)?,
+                "content": row.get::<_, String>(2)?,
+            }))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()
+    })
+    .map_err(|e| format!("读取{label}失败：{e}"))
 }
 
 #[cfg(test)]

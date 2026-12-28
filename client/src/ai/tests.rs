@@ -196,7 +196,10 @@
         assert!(svc.update_user_card(999_999, "x", "y").is_err());
 
         let state = svc
-            .create_persona("测试人设", "你是测试人设，与{{Username}}是青梅竹马。")
+            .create_persona(
+                "测试人设",
+                "你是测试人设，与{{Username}}是青梅竹马，{{uSeR}}的朋友。",
+            )
             .unwrap();
         let pid = persona_id(&state, "测试人设");
         let state = svc
@@ -210,7 +213,9 @@
         let system = &model.requests()[0].messages[0].content;
         assert!(system.contains("【主角卡】\n用户的名字：小明改\n外貌：黑发，性格：安静"));
         assert!(system.contains("与小明改是青梅竹马"), "{system}");
+        assert!(system.contains("小明改的朋友"), "{system}");
         assert!(!system.contains("{{Username}}"));
+        assert!(!system.contains("{{uSeR}}"));
         let usage = svc.context_usage(sid, None).unwrap();
         assert!(usage["segments"]
             .as_array()

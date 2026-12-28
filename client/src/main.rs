@@ -18,6 +18,7 @@ mod service;
 mod sessions;
 mod sound;
 mod tools;
+mod util;
 mod wave;
 
 use std::sync::{Arc, Mutex};

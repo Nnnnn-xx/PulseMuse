@@ -1,6 +1,7 @@
 use super::*;
 
 impl AiService {
+    /// 估算指定会话下一次主模型请求的上下文用量：返回 used / budget / percent / 分段明细。
     pub fn context_usage(
         &self,
         session_id: i64,
@@ -123,8 +124,6 @@ impl AiService {
             },
         }))
     }
-
-    /// 读取某会话的自动记忆整理调度状态（层计数、待处理/失败、上次摘要与参数）。
 
     pub(super) fn begin_generation(
         &self,

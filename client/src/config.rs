@@ -40,17 +40,23 @@ pub fn substitute_user_placeholders(text: &str, user_name: &str) -> String {
     } else {
         user_name.trim()
     };
-    let mut out = text.to_string();
-    for placeholder in [
-        "{{Username}}",
-        "{{username}}",
-        "{{USERNAME}}",
-        "{{User}}",
-        "{{user}}",
-        "{{USER}}",
-    ] {
-        out = out.replace(placeholder, name);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find("}}") {
+            let token = &after[..end];
+            if token.eq_ignore_ascii_case("user") || token.eq_ignore_ascii_case("username") {
+                out.push_str(name);
+                rest = &after[end + 2..];
+                continue;
+            }
+        }
+        out.push_str("{{");
+        rest = after;
     }
+    out.push_str(rest);
     out
 }
 

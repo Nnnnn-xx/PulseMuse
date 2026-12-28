@@ -1,7 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
+
+use crate::util::{now_ts, required};
 
 pub struct MessageRow {
     pub id: i64,
@@ -26,22 +26,6 @@ pub struct SessionContext {
     pub worldbook: Option<String>,
     pub user_card_name: Option<String>,
     pub user_card: Option<String>,
-}
-
-fn now_ts() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
-
-fn required<'a>(value: &'a str, message: &str) -> Result<&'a str, String> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        Err(message.into())
-    } else {
-        Ok(trimmed)
-    }
 }
 
 pub fn ensure_session_exists(conn: &Connection, session_id: i64) -> Result<(), String> {

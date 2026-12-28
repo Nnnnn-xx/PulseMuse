@@ -46,17 +46,8 @@
   let selectSeq = 0;
   let mutationChain = Promise.resolve();
   let statusTimer = null;
-  let themePreference = "system";
-  const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
-
   function applyTheme(theme) {
-    const preference = ["light", "dark", "system"].includes(theme) ? theme : "system";
-    themePreference = preference;
-    const resolved =
-      preference === "dark" || (preference === "system" && darkQuery.matches)
-        ? "dark"
-        : "light";
-    document.documentElement.dataset.theme = resolved;
+    window.PulseMuseTheme.apply(theme);
   }
 
   async function setupTheme() {
@@ -74,9 +65,7 @@
         console.error(err);
       }
     }
-    darkQuery.addEventListener("change", () => {
-      if (themePreference === "system") applyTheme("system");
-    });
+    window.PulseMuseTheme.onChange(() => {});
   }
 
   function parseSessionId() {

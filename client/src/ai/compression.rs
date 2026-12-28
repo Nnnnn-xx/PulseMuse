@@ -107,8 +107,6 @@ impl CompressionChunkBuilder {
     }
 }
 
-/// 每会话自动记忆整理调度状态（持久化到 `memory_schedule_state`）。
-
 impl AiService {
     pub(super) fn emit_compression_started(&self, session_id: i64, request_id: &str, attempt: usize) {
         self.inner.events.emit(AiEvent::CompressionStarted {
