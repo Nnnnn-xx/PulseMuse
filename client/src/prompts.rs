@@ -255,6 +255,7 @@ mod tests {
         assert!(SHARED_CONTROL_SKILL.contains("只要人设/世界书赋予的能力"));
         assert!(SHARED_CONTROL_SKILL.contains("桌下"));
         assert!(SHARED_CONTROL_SKILL.contains("人设与世界书"));
+        assert!(SHARED_CONTROL_SKILL.contains("输出前自检"));
         assert!(DEFAULT_SKILL.contains("10–20"));
         assert!(DEFAULT_SKILL.contains("25–35"));
         assert!(DEFAULT_SKILL.contains("40–50"));
