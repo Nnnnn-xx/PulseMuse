@@ -1005,6 +1005,62 @@ h2,
   margin-top: 12px;
 }
 
+.device-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.device-form .service-field {
+  flex: 1;
+}
+
+.device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.device-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--card);
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.device-item:hover {
+  background: var(--surface-2);
+}
+
+.device-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.device-item-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.device-item-meta {
+  font-size: 11px;
+  color: var(--muted);
+  font-family: "Cascadia Mono", Consolas, monospace;
+}
+
 .field-label {
   display: block;
   margin-bottom: 4px;

@@ -44,6 +44,28 @@
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
       <div class="control-grid">
         <div class="control-col">
+          <section class="card" aria-labelledby="deviceTitle">
+            <div class="card-head">
+              <h2 id="deviceTitle">设备连接</h2>
+              <span class="hint" id="deviceSelectedSummary">TF-ROCK</span>
+            </div>
+            <p class="card-desc">选择要连接的蓝牙设备与类型；扫描后点击设备再连接。</p>
+            <div class="device-form">
+              <div class="service-field">
+                <label class="field-label" for="deviceKind">设备类型</label>
+                <select id="deviceKind" class="select">
+                  <option value="tfrock">TF-ROCK</option>
+                </select>
+              </div>
+              <button type="button" class="btn btn-ghost" id="deviceScanBtn">扫描设备</button>
+            </div>
+            <div class="device-list" id="deviceList" hidden></div>
+            <div class="modal-actions">
+              <span class="form-hint" id="deviceScanHint"></span>
+              <button type="button" class="btn btn-primary" id="deviceConnectBtn" disabled>连接所选设备</button>
+            </div>
+          </section>
+
           <section class="card" aria-labelledby="manualTitle">
             <div class="card-head">
               <h2 id="manualTitle">手动强度</h2>

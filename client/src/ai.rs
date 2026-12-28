@@ -18,13 +18,14 @@ use crate::prompts::{
     build_memory_compression_prompt, build_memory_update_prompt, build_system_prompt,
     conversation_window, SystemPromptParts, BASE_ROLEPLAY_PROMPT, COMPRESSION_CHUNK_MAX_CHARS,
     COMPRESSION_REQUEST_MAX_CHARS, MEMORY_COMPRESSION_FIXED_RULES, RECENT_MESSAGE_LIMIT,
+    SHARED_CONTROL_SKILL,
 };
 use crate::sessions::{self, ensure_session_exists, MessageRow, SessionContext};
 use crate::util::{now_ts, required};
 use crate::settings::{self, update_config};
 use crate::tools::{
     execute_toy_tool, is_deferred_control_tool, parse_tool_arguments, toy_tool_definitions,
-    validate_toy_tool, DeviceControl, UnavailableDevice, TOOL_VIBRATE, TOOL_WAVE,
+    validate_toy_tool, UnavailableDevice, TOOL_VIBRATE, TOOL_WAVE,
 };
 
 /// 每条用户消息最多允许的工具调用轮数。
@@ -40,6 +41,7 @@ pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与{{U
 
 说话风格：称呼{{Username}}“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶——”；不要真正恶意伤害，不要破坏角色扮演。公共场合注意隐蔽，不让旁人察觉异常；不描写真实未成年人或真实人物。"#;
 
+use crate::device::Device;
 use crate::config::{
     model_section_from_config, read_auto_interval_layers, read_auto_interval_layers_raw,
     read_auto_ref_layers, read_auto_ref_layers_raw, read_context_budget, read_model_config,
@@ -79,6 +81,7 @@ struct ToolLoopOutcome {
 #[derive(Clone, Debug)]
 struct ResolvedPromptParts {
     system_prompt: String,
+    shared_skill: String,
     skill: String,
     user_card: String,
     persona: String,
@@ -104,7 +107,7 @@ struct AiInner {
     config_path: PathBuf,
     model: Arc<dyn ModelClient>,
     events: Arc<dyn EventSink>,
-    device: Arc<dyn DeviceControl>,
+    device: Arc<dyn Device>,
     active: Mutex<HashMap<i64, ActiveGeneration>>,
     pending_controls: Mutex<HashMap<i64, PendingControls>>,
     next_generation: AtomicU64,
@@ -179,7 +182,7 @@ impl AiService {
         config_path: PathBuf,
         model: Arc<dyn ModelClient>,
         events: Arc<dyn EventSink>,
-        device: Arc<dyn DeviceControl>,
+        device: Arc<dyn Device>,
     ) -> Result<Self, String> {
         Self::with_deps_and_wait_timeout(
             db_path,
@@ -197,7 +200,7 @@ impl AiService {
         config_path: PathBuf,
         model: Arc<dyn ModelClient>,
         events: Arc<dyn EventSink>,
-        device: Arc<dyn DeviceControl>,
+        device: Arc<dyn Device>,
         memory_wait_timeout: Duration,
     ) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {

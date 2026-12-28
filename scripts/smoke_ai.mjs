@@ -1288,7 +1288,7 @@ async function runPhase1(ctx) {
   const defaultSkillFile = fs.readFileSync(SKILL_FILE, "utf8").replace(/\r\n/g, "\n");
   const defaultSkillUi = await getValue(main, "aiSkill");
   eq(defaultSkillUi, defaultSkillFile, "skill editor prefilled with repo default Skill file");
-  includes(defaultSkillUi, "何时控制", "default skill contains guidance");
+  includes(defaultSkillUi, "可用工具", "default skill contains device tools");
   const CUSTOM_SKILL = "CUSTOM-SKILL-MARKER：仅在 SMOKE 测试剧情需要时使用控制工具。";
   await setField(main, "aiSkill", CUSTOM_SKILL);
   await click(main, "aiSkillSaveBtn");
@@ -1570,6 +1570,12 @@ async function runPhase2(ctx, ids) {
   // Service defaults off after restart, port/key persisted.
   assert(!(await canConnect(servicePort)), "service port closed after restart (switches default off)");
   await openTab(main, "tab-service");
+  await waitExpr(
+    main,
+    `document.getElementById('servicePort').value === ${JSON.stringify(String(servicePort))} && document.getElementById('serviceKey').value === ${JSON.stringify(serviceKey)}`,
+    8000,
+    "service fields restored after restart"
+  );
   const serviceAfter = await main.evaluate(`({
     enabled: document.getElementById('serviceToggle').checked,
     liveHidden: document.getElementById('serviceLive').hidden,
@@ -1648,7 +1654,7 @@ async function runPhase2(ctx, ids) {
   const segments = await main.evaluate(
     "Array.from(document.querySelectorAll('#aiUsageSegments .ai-usage-segment')).map((row) => ({ label: row.querySelector('.ai-usage-segment-label').textContent, tokens: row.querySelector('.ai-usage-segment-tokens').textContent }))"
   );
-  for (const label of ["系统提示词", "控制规则(Skill)", "主角卡", "人设", "世界书", "表规则", "记忆表使用说明", "注入记忆表", "最近消息", "工具定义"]) {
+  for (const label of ["系统提示词", "共享控制规则", "控制规则(Skill)", "主角卡", "人设", "世界书", "表规则", "记忆表使用说明", "注入记忆表", "最近消息", "工具定义"]) {
     assert(segments.some((s) => s.label === label), `usage breakdown includes ${label}: ${JSON.stringify(segments.map((s) => s.label))}`);
   }
   assert(segments.every((s) => /tokens$/.test(s.tokens)), "usage segment token labels");
@@ -1752,6 +1758,7 @@ async function runPhase2(ctx, ids) {
   for (const needle of [
     ctx.customSystem,
     ctx.customSkill,
+    "【共享控制规则】",
     "【控制规则】",
     "【人设】\n你是女仆小春",
     "【世界书】\n故事发生在海边的魔法学园",
@@ -1761,9 +1768,9 @@ async function runPhase2(ctx, ids) {
     includes(sys, needle, "main system prompt content");
   }
   assert(!sys.includes("【记忆表内容】"), "empty memory tables omit 记忆表内容 section");
-  const order = ["【控制规则】", "【人设】", "【世界书】", "【记忆表规则】", "【记忆表使用说明】"].map((h) => sys.indexOf(h));
+  const order = ["【共享控制规则】", "【控制规则】", "【人设】", "【世界书】", "【记忆表规则】", "【记忆表使用说明】"].map((h) => sys.indexOf(h));
   assert(order.every((v, i) => i === 0 || order[i - 1] < v), `system prompt section order: ${order}`);
-  assert(!sys.includes("本规则指导你在角色扮演过程中何时以及如何控制 TF-ROCK 玩具"), "custom skill replaced default skill");
+  assert(!sys.includes("TF-ROCK 控制规则"), "custom skill replaced default device skill");
   eq(normalReq.messages.length, 2, "first main request has system + user");
   eq(normalReq.messages[0].role, "system", "first message system");
   eq(normalReq.messages[1].role, "user", "second message user");
@@ -2361,6 +2368,12 @@ async function runPhase3(ctx, ids, expected) {
   assert(cfg.enabled === undefined, "final config has no persisted switch");
 
   await openTab(main, "tab-service");
+  await waitExpr(
+    main,
+    `document.getElementById('servicePort').value === ${JSON.stringify(String(servicePort))} && document.getElementById('serviceKey').value === ${JSON.stringify(serviceKey)}`,
+    8000,
+    "service fields restored after final restart"
+  );
   const serviceFinal = await main.evaluate(`({
     enabled: document.getElementById('serviceToggle').checked,
     liveHidden: document.getElementById('serviceLive').hidden,

@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::controller::Controller;
+use crate::device::{Device, DeviceAction};
 use crate::mcp;
-use crate::tools::DeviceControl;
 use crate::wave;
 
 #[derive(Default)]
@@ -19,19 +19,12 @@ pub struct ServiceRuntime {
     pub port: Option<u16>,
 }
 
-/// 普通接口（/status、/vibrate、/mode、/wave、/stop、/heat）与共享工具层所需的设备接缝。
+/// 接口服务所需的设备接缝：鉴权密钥 + 通用设备控制。
 ///
-/// 生产使用 `Controller`，测试使用记录型假后端；MCP 工具调用通过 `device()` 走共享工具层。
+/// 普通接口与 MCP 都通过 `device()` 执行 [`DeviceAction`]，不再依赖具体设备协议。
 pub trait ServiceBackend: Send + Sync {
     fn api_key(&self) -> String;
-    fn is_connected(&self) -> bool;
-    fn vibrate(&self, level: i64) -> Result<Value, String>;
-    fn set_mode(&self, mode: i64) -> Result<Value, String>;
-    fn set_heat(&self, on: bool) -> Result<Value, String>;
-    fn wave(&self, steps: Vec<wave::WaveStep>, loop_flag: bool) -> Result<Value, String>;
-    fn stop(&self) -> Result<Value, String>;
-    fn api_status(&self) -> Result<Value, String>;
-    fn device(&self) -> &dyn DeviceControl;
+    fn device(&self) -> &dyn Device;
 }
 
 impl ServiceBackend for Controller {
@@ -39,35 +32,7 @@ impl ServiceBackend for Controller {
         self.service_key()
     }
 
-    fn is_connected(&self) -> bool {
-        Controller::is_connected(self)
-    }
-
-    fn vibrate(&self, level: i64) -> Result<Value, String> {
-        Controller::vibrate(self, level)
-    }
-
-    fn set_mode(&self, mode: i64) -> Result<Value, String> {
-        Controller::set_mode(self, mode)
-    }
-
-    fn set_heat(&self, on: bool) -> Result<Value, String> {
-        Controller::set_heat(self, on)
-    }
-
-    fn wave(&self, steps: Vec<wave::WaveStep>, loop_flag: bool) -> Result<Value, String> {
-        Controller::start_wave_steps(self, steps, loop_flag)
-    }
-
-    fn stop(&self) -> Result<Value, String> {
-        Controller::stop(self)
-    }
-
-    fn api_status(&self) -> Result<Value, String> {
-        Controller::api_status(self)
-    }
-
-    fn device(&self) -> &dyn DeviceControl {
+    fn device(&self) -> &dyn Device {
         self
     }
 }
@@ -160,14 +125,6 @@ fn read_body(request: &mut Request) -> Result<Value, String> {
     Ok(value)
 }
 
-enum Action {
-    Vibrate(i64),
-    Mode(i64),
-    Heat(bool),
-    Wave(Vec<wave::WaveStep>, bool),
-    Stop,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
     Status,
@@ -207,18 +164,22 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
 
     let action = match path.as_str() {
         "/vibrate" => match crate::tools::parse_vibrate_args(&body) {
-            Ok((level, Some(seconds))) => Action::Wave(
-                vec![crate::tools::timed_vibrate_step(level, seconds)],
-                false,
-            ),
-            Ok((level, None)) => Action::Vibrate(level),
+            Ok((level, Some(seconds))) => DeviceAction::Wave {
+                steps: vec![crate::tools::timed_vibrate_step(level, seconds)],
+                loop_: false,
+            },
+            Ok((level, None)) => DeviceAction::Vibrate {
+                level: level as u8,
+            },
             Err(error) => {
                 respond(request, 400, json!({"ok": false, "error": error}));
                 return;
             }
         },
         "/mode" => match body.get("mode").and_then(Value::as_i64) {
-            Some(mode) if (1..=10).contains(&mode) => Action::Mode(mode),
+            Some(mode) if (1..=10).contains(&mode) => DeviceAction::SetPreset {
+                mode: mode as u8,
+            },
             _ => {
                 respond(
                     request,
@@ -229,7 +190,7 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
             }
         },
         "/heat" => match body.get("on").and_then(Value::as_bool) {
-            Some(on) => Action::Heat(on),
+            Some(on) => DeviceAction::SetHeat { on },
             None => {
                 respond(
                     request,
@@ -264,27 +225,24 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
                     return;
                 }
             };
-            Action::Wave(steps, loop_flag)
+            DeviceAction::Wave {
+                steps,
+                loop_: loop_flag,
+            }
         }
-        _ => Action::Stop,
+        _ => DeviceAction::Stop,
     };
 
-    if !backend.is_connected() {
+    let device = backend.device();
+    if !device.is_connected() {
         respond(request, 503, json!({"ok": false, "error": "设备未连接"}));
         return;
     }
-    let result = match action {
-        Action::Vibrate(level) => backend.vibrate(level).map(|_| ()),
-        Action::Mode(mode) => backend.set_mode(mode).map(|_| ()),
-        Action::Heat(on) => backend.set_heat(on).map(|_| ()),
-        Action::Wave(steps, loop_flag) => backend.wave(steps, loop_flag).map(|_| ()),
-        Action::Stop => backend.stop().map(|_| ()),
-    };
-    if let Err(e) = result {
+    if let Err(e) = device.execute(action) {
         respond(request, 400, json!({"ok": false, "error": e}));
         return;
     }
-    match backend.api_status() {
+    match device.status() {
         Ok(status) => respond(request, 200, ok_status(status)),
         Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
     }
@@ -337,7 +295,7 @@ fn handle(request: Request, backend: &dyn ServiceBackend) {
     }
 
     match route {
-        Route::Status => match backend.api_status() {
+        Route::Status => match backend.device().status() {
             Ok(status) => respond(request, 200, ok_status(status)),
             Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
         },
@@ -417,27 +375,36 @@ mod tests {
         }
     }
 
-    impl DeviceControl for RecordingBackend {
+    impl Device for RecordingBackend {
+        fn capabilities(&self) -> crate::device::DeviceCapabilities {
+            crate::device::DeviceCapabilities::tfrock()
+        }
+
         fn is_connected(&self) -> bool {
             self.connected.load(Ordering::SeqCst)
         }
 
-        fn vibrate(&self, level: i64) -> Result<(), String> {
-            self.record(BackendCall::Vibrate(level))
-        }
-
-        fn wave(&self, steps: Vec<wave::WaveStep>, loop_flag: bool) -> Result<(), String> {
-            self.record(BackendCall::Wave(
-                steps.iter().map(|step| (step.strength, step.seconds)).collect(),
-                loop_flag,
-            ))
-        }
-
-        fn stop(&self) -> Result<(), String> {
-            self.record(BackendCall::Stop)
+        fn execute(&self, action: DeviceAction) -> Result<(), String> {
+            match action {
+                DeviceAction::Vibrate { level } => {
+                    self.record(BackendCall::Vibrate(level as i64))
+                }
+                DeviceAction::Wave { steps, loop_ } => self.record(BackendCall::Wave(
+                    steps.iter().map(|step| (step.strength, step.seconds)).collect(),
+                    loop_,
+                )),
+                DeviceAction::Stop => self.record(BackendCall::Stop),
+                DeviceAction::SetPreset { mode } => {
+                    self.record(BackendCall::SetMode(mode as i64))
+                }
+                DeviceAction::SetHeat { on } => self.record(BackendCall::SetHeat(on)),
+            }
         }
 
         fn status(&self) -> Result<Value, String> {
+            if !self.connected.load(Ordering::SeqCst) {
+                return Err("设备未连接".into());
+            }
             self.record(BackendCall::Status)?;
             Ok(self.current_status())
         }
@@ -448,51 +415,7 @@ mod tests {
             self.key.clone()
         }
 
-        fn is_connected(&self) -> bool {
-            self.connected.load(Ordering::SeqCst)
-        }
-
-        fn vibrate(&self, level: i64) -> Result<Value, String> {
-            self.record(BackendCall::Vibrate(level))?;
-            Ok(self.current_status())
-        }
-
-        fn set_mode(&self, mode: i64) -> Result<Value, String> {
-            self.record(BackendCall::SetMode(mode))?;
-            Ok(self.current_status())
-        }
-
-        fn set_heat(&self, on: bool) -> Result<Value, String> {
-            self.record(BackendCall::SetHeat(on))?;
-            Ok(self.current_status())
-        }
-
-        fn wave(
-            &self,
-            steps: Vec<wave::WaveStep>,
-            loop_flag: bool,
-        ) -> Result<Value, String> {
-            self.record(BackendCall::Wave(
-                steps.iter().map(|step| (step.strength, step.seconds)).collect(),
-                loop_flag,
-            ))?;
-            Ok(self.current_status())
-        }
-
-        fn stop(&self) -> Result<Value, String> {
-            self.record(BackendCall::Stop)?;
-            Ok(self.current_status())
-        }
-
-        fn api_status(&self) -> Result<Value, String> {
-            if !self.connected.load(Ordering::SeqCst) {
-                return Err("设备未连接".into());
-            }
-            self.record(BackendCall::Status)?;
-            Ok(self.current_status())
-        }
-
-        fn device(&self) -> &dyn DeviceControl {
+        fn device(&self) -> &dyn Device {
             self
         }
     }

@@ -21,17 +21,21 @@ pub const BASE_ROLEPLAY_PROMPT: &str = r#"你正在进行角色扮演对话。�
 9. 怀孕态度按关系与角色性格决定：未托付终生时要求避孕或体外/避孕药；托付终生时可希望怀孕。
 10. 日常与性场景都保持生活感；性相关对白可夹杂吐槽、打闹、玩笑、dirty talk，但符合角色性格与当前情境。"#;
 
-/// 内置默认控制规则（Skill）：与仓库中的外部 Skill 文件为同一份内容。
+/// 所有设备共享的角色扮演控制规则。
+pub const SHARED_CONTROL_SKILL: &str = include_str!("../../skills/roleplay-control/SKILL.md");
+
+/// 内置默认设备控制规则（TF-ROCK Skill）：与仓库中的外部 Skill 文件为同一份内容。
 pub const DEFAULT_SKILL: &str = include_str!("../../skills/tfrock-control/SKILL.md");
 
 /// 主模型系统提示的各个片段。
 ///
-/// 顺序固定为：系统提示词 → 控制规则（Skill）→ 主角卡（可选）→ 人设 → 世界书（可选）→
-/// 记忆表规则 → 注入的记忆表内容 → 记忆表使用/冲突规则。
+/// 顺序固定为：系统提示词 → 共享控制规则 → 设备控制规则（Skill）→ 主角卡（可选）→
+/// 人设 → 世界书（可选）→ 记忆表规则 → 注入的记忆表内容 → 记忆表使用/冲突规则。
 /// 后续功能只需填充对应字段，不需要改动组装顺序。
 #[derive(Clone, Debug, Default)]
 pub struct SystemPromptParts<'a> {
     pub system_prompt: Option<&'a str>,
+    pub shared_skill: Option<&'a str>,
     pub skill: Option<&'a str>,
     pub user_card: Option<&'a str>,
     pub persona: &'a str,
@@ -57,6 +61,7 @@ fn push_section(out: &mut String, title: &str, body: &str) {
 
 pub fn build_system_prompt(parts: &SystemPromptParts) -> String {
     let mut out = String::from(parts.system_prompt.unwrap_or(BASE_ROLEPLAY_PROMPT));
+    push_section(&mut out, "共享控制规则", parts.shared_skill.unwrap_or(""));
     push_section(&mut out, "控制规则", parts.skill.unwrap_or(""));
     push_section(&mut out, "主角卡", parts.user_card.unwrap_or(""));
     push_section(&mut out, "人设", parts.persona);
@@ -164,6 +169,7 @@ mod tests {
     fn system_prompt_orders_base_skill_persona_worldbook_then_memory_sections() {
         let prompt = build_system_prompt(&SystemPromptParts {
             system_prompt: None,
+            shared_skill: Some("共享控制规则内容"),
             skill: Some("控制规则内容"),
             user_card: Some("主角卡内容"),
             persona: "  人设内容  ",
@@ -174,6 +180,7 @@ mod tests {
         });
         assert!(prompt.starts_with(BASE_ROLEPLAY_PROMPT));
         let positions = [
+            "共享控制规则内容",
             "控制规则内容",
             "主角卡内容",
             "人设内容",
@@ -231,12 +238,14 @@ mod tests {
     }
 
     #[test]
-    fn default_skill_constant_equals_repository_skill_file() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../skills/tfrock-control/SKILL.md");
-        let file = std::fs::read_to_string(path).unwrap();
-        assert_eq!(DEFAULT_SKILL, file);
-        assert!(DEFAULT_SKILL.contains("性爱"));
+    fn default_skill_constants_equal_repository_skill_files() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills");
+        let shared = std::fs::read_to_string(root.join("roleplay-control/SKILL.md")).unwrap();
+        let device = std::fs::read_to_string(root.join("tfrock-control/SKILL.md")).unwrap();
+        assert_eq!(SHARED_CONTROL_SKILL, shared);
+        assert_eq!(DEFAULT_SKILL, device);
+        assert!(SHARED_CONTROL_SKILL.contains("何时控制"));
+        assert!(SHARED_CONTROL_SKILL.contains("人设与世界书"));
         assert!(DEFAULT_SKILL.contains("10–20"));
         assert!(DEFAULT_SKILL.contains("25–35"));
         assert!(DEFAULT_SKILL.contains("40–50"));

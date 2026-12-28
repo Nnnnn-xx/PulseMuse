@@ -5,7 +5,8 @@
 
 use serde_json::{json, Value};
 
-use crate::tools::{toy_tool_registry, DeviceControl};
+use crate::device::Device;
+use crate::tools::toy_tool_registry;
 
 pub const SERVER_NAME: &str = "tfrock-control";
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -167,7 +168,7 @@ fn handle_tools_list() -> Value {
     json!({"tools": toy_tool_registry().mcp_tools()})
 }
 
-fn handle_tools_call(device: &dyn DeviceControl, params: &Value) -> Result<Value, RpcError> {
+fn handle_tools_call(device: &dyn Device, params: &Value) -> Result<Value, RpcError> {
     let params = params_object(params, "tools/call")?;
     let Some(name) = params
         .get("name")
@@ -206,7 +207,7 @@ fn handle_tools_call(device: &dyn DeviceControl, params: &Value) -> Result<Value
     }))
 }
 
-fn handle_request(device: &dyn DeviceControl, request: &RpcRequest) -> McpReply {
+fn handle_request(device: &dyn Device, request: &RpcRequest) -> McpReply {
     match request.method.as_str() {
         "initialize" => match handle_initialize(&request.params) {
             Ok(result) => McpReply::result(request.id.clone(), result),
@@ -227,7 +228,7 @@ fn handle_request(device: &dyn DeviceControl, request: &RpcRequest) -> McpReply 
 }
 
 /// 处理一条已解析的 JSON-RPC 消息。
-pub fn handle_mcp_request(device: &dyn DeviceControl, payload: &Value) -> McpReply {
+pub fn handle_mcp_request(device: &dyn Device, payload: &Value) -> McpReply {
     match decode_request(payload) {
         DecodeOutcome::Notification => McpReply::notification(),
         DecodeOutcome::Invalid { id, error } => McpReply::error(id, error.code, &error.message),

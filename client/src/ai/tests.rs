@@ -1119,7 +1119,8 @@
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
         svc.send_message(sid, "你好", "req-default").unwrap();
         let default_system = model.requests()[0].messages[0].content.clone();
-        assert!(default_system.contains(crate::prompts::DEFAULT_SKILL));
+        assert!(default_system.contains(crate::prompts::DEFAULT_SKILL.trim()));
+        assert!(default_system.contains(crate::prompts::SHARED_CONTROL_SKILL.trim()));
         let default_skill_pos = default_system.find("TF-ROCK 控制规则").unwrap();
         let persona_pos = default_system.find("你是女仆").unwrap();
         assert!(default_skill_pos < persona_pos, "{default_system}");
@@ -4327,6 +4328,7 @@
             .map(|segment| segment["label"].as_str().unwrap())
             .collect();
         for required in [
+            "共享控制规则",
             "控制规则(Skill)",
             "人设",
             "世界书",

@@ -22,6 +22,12 @@
   const waveError = $("waveError");
   const tabControl = $("tab-control");
   const tabService = $("tab-service");
+  const deviceKind = $("deviceKind");
+  const deviceScanBtn = $("deviceScanBtn");
+  const deviceList = $("deviceList");
+  const deviceScanHint = $("deviceScanHint");
+  const deviceConnectBtn = $("deviceConnectBtn");
+  const deviceSelectedSummary = $("deviceSelectedSummary");
   const serviceToggle = $("serviceToggle");
   const servicePort = $("servicePort");
   const serviceKey = $("serviceKey");
@@ -216,6 +222,9 @@
   let serviceBusy = false;
   let serviceLocalError = "";
   let serviceFormInit = false;
+  let deviceScanning = false;
+  let discoveredDevices = [];
+  let selectedDiscoveredAddress = null;
   let waveSteps = [
     { strength: 30, seconds: 5 },
     { strength: 50, seconds: 10 },
@@ -613,6 +622,85 @@
     }
   }
   serviceToggle.addEventListener("change", applyServiceSwitches);
+
+  function renderDeviceList() {
+    deviceList.innerHTML = "";
+    if (!discoveredDevices.length) {
+      deviceList.hidden = true;
+      deviceConnectBtn.disabled = true;
+      return;
+    }
+    deviceList.hidden = false;
+    for (const device of discoveredDevices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className =
+        "device-item" + (device.address === selectedDiscoveredAddress ? " is-selected" : "");
+      const name = document.createElement("span");
+      name.className = "device-item-name";
+      name.textContent = device.name;
+      const meta = document.createElement("span");
+      meta.className = "device-item-meta";
+      meta.textContent = `${device.address}${device.rssi != null ? ` · ${device.rssi} dBm` : ""}`;
+      button.append(name, meta);
+      button.addEventListener("click", () => {
+        selectedDiscoveredAddress = device.address;
+        renderDeviceList();
+      });
+      deviceList.appendChild(button);
+    }
+    deviceConnectBtn.disabled = !selectedDiscoveredAddress;
+  }
+
+  async function scanDevices() {
+    if (!api || deviceScanning) return;
+    deviceScanning = true;
+    deviceScanBtn.disabled = true;
+    deviceConnectBtn.disabled = true;
+    deviceScanHint.textContent = "正在扫描…";
+    discoveredDevices = [];
+    selectedDiscoveredAddress = null;
+    renderDeviceList();
+    try {
+      const list = await api.scan_devices(deviceKind.value, 5);
+      discoveredDevices = Array.isArray(list) ? list : [];
+      deviceScanHint.textContent = discoveredDevices.length
+        ? `发现 ${discoveredDevices.length} 个设备`
+        : "未发现设备";
+      renderDeviceList();
+    } catch (err) {
+      deviceScanHint.textContent = errText(err);
+    } finally {
+      deviceScanning = false;
+      deviceScanBtn.disabled = false;
+    }
+  }
+
+  async function connectSelectedDevice() {
+    if (!api || !selectedDiscoveredAddress) return;
+    const device = discoveredDevices.find((item) => item.address === selectedDiscoveredAddress);
+    if (!device) return;
+    deviceConnectBtn.disabled = true;
+    deviceScanHint.textContent = "正在连接…";
+    try {
+      const next = await api.connect_device(device.address, device.name, deviceKind.value);
+      if (next) applyState(next);
+      deviceScanHint.textContent = "已选择设备，正在连接";
+    } catch (err) {
+      deviceScanHint.textContent = errText(err);
+    } finally {
+      deviceConnectBtn.disabled = !selectedDiscoveredAddress;
+    }
+  }
+
+  deviceScanBtn.addEventListener("click", scanDevices);
+  deviceConnectBtn.addEventListener("click", connectSelectedDevice);
+  deviceKind.addEventListener("change", () => {
+    discoveredDevices = [];
+    selectedDiscoveredAddress = null;
+    deviceScanHint.textContent = "";
+    renderDeviceList();
+  });
 
   function buildServicePrompt() {
     const service = state.service || EMPTY_SERVICE;
@@ -3061,6 +3149,7 @@
     }
     hideAiError();
     loadAiMessages();
+    void refreshUsage();
   });
 
   aiSendBtn.addEventListener("click", () => {
@@ -3235,6 +3324,13 @@
 
   function applyState(s) {
     state = s;
+    const selectedDevice = s.selected_device || { name: "TF-ROCK", kind: "tfrock", address: null };
+    deviceSelectedSummary.textContent = selectedDevice.address
+      ? `${selectedDevice.name} · ${selectedDevice.address}`
+      : selectedDevice.name;
+    if (document.activeElement !== deviceKind) {
+      deviceKind.value = selectedDevice.kind || "tfrock";
+    }
 
     let tone = "disconnected";
     let label = "未连接";
@@ -3405,6 +3501,10 @@
       stop_wave: () => invoke("stop_wave"),
       set_service: (enabled, port, apiKey) =>
         invoke("set_service", { enabled, port, apiKey }),
+      scan_devices: (kind, timeoutSecs) =>
+        invoke("scan_devices", { kind, timeoutSecs }),
+      connect_device: (address, name, kind) =>
+        invoke("connect_device", { address, name, kind }),
       ai_get_state: () => invoke("ai_get_state"),
       ai_set_main_model: (baseUrl, model, apiKey) =>
         invoke("ai_set_main_model", { baseUrl, model, apiKey }),

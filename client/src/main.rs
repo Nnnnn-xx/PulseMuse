@@ -2,18 +2,18 @@
 
 mod ai;
 mod assist;
-mod ble;
 mod cards;
 mod config;
 mod context;
 mod controller;
+mod device;
+mod devices;
 mod events;
 mod memory;
 mod mcp;
 mod model_client;
 mod prompts;
 mod settings;
-mod protocol;
 mod service;
 mod sessions;
 mod sound;
@@ -65,6 +65,26 @@ fn set_heat(controller: State<'_, Controller>, on: bool) -> Result<Value, String
 #[tauri::command]
 fn reconnect(controller: State<'_, Controller>) -> Value {
     controller.reconnect()
+}
+
+#[tauri::command]
+async fn scan_devices(
+    kind: Option<String>,
+    timeout_secs: Option<u64>,
+) -> Result<Vec<device::DiscoveredDevice>, String> {
+    let kind = kind.unwrap_or_else(|| "tfrock".into());
+    let timeout = timeout_secs.unwrap_or(5).clamp(1, 15);
+    controller::scan_devices(&kind, timeout).await
+}
+
+#[tauri::command]
+fn connect_device(
+    controller: State<'_, Controller>,
+    address: Option<String>,
+    name: String,
+    kind: String,
+) -> Result<Value, String> {
+    controller.connect_device(address, name, kind)
 }
 
 #[tauri::command]
@@ -551,7 +571,7 @@ fn main() {
     let (address, name) = parse_args();
     let controller = Controller::new(address, name);
     let managed = controller.clone();
-    let device: Arc<dyn tools::DeviceControl> = Arc::new(controller.clone());
+    let device: Arc<dyn device::Device> = Arc::new(controller.clone());
     let db_path = default_ai_db_path();
     let config_path = default_config_path();
     tauri::Builder::default()
@@ -572,6 +592,8 @@ fn main() {
             set_mode,
             set_heat,
             reconnect,
+            scan_devices,
+            connect_device,
             set_sound,
             set_sensitivity,
             start_wave,

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::sync::{Arc, Mutex};
@@ -9,8 +9,10 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::ble::Toy;
-use crate::protocol::Status;
+use crate::device::{
+    Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceSelection, DiscoveredDevice,
+};
+use crate::devices::tfrock::{Status, Toy};
 use crate::service::{self, ServiceBackend, ServiceRuntime};
 use crate::settings::{default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
@@ -66,6 +68,7 @@ struct State {
 
 pub enum Command {
     Connect,
+    Reconnect,
     Vibrate(u8),
     Stop,
     SetMode(u8),
@@ -86,8 +89,7 @@ struct Inner {
     service_op: Mutex<()>,
     config_path: PathBuf,
     closing: AtomicBool,
-    address: Option<String>,
-    name: String,
+    selection: Mutex<DeviceSelection>,
 }
 
 #[derive(Clone)]
@@ -127,6 +129,39 @@ fn check_api_key(value: Option<String>) -> Result<String, String> {
         return Err("鉴权密钥不能包含空白字符".into());
     }
     Ok(key)
+}
+
+fn load_device_selection(config_path: &Path) -> DeviceSelection {
+    let cfg = load_config(config_path);
+    let device = cfg.get("device");
+    let address = device
+        .and_then(|d| d.get("address"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let name = device
+        .and_then(|d| d.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("TF-ROCK")
+        .to_string();
+    let kind = device
+        .and_then(|d| d.get("kind"))
+        .and_then(Value::as_str)
+        .and_then(|raw| DeviceKind::parse(raw).ok())
+        .unwrap_or(DeviceKind::TfRock);
+    DeviceSelection { address, name, kind }
+}
+
+pub async fn scan_devices(
+    kind: &str,
+    timeout_secs: u64,
+) -> Result<Vec<DiscoveredDevice>, String> {
+    match DeviceKind::parse(kind)? {
+        DeviceKind::TfRock => crate::devices::tfrock::ble::scan_devices(timeout_secs).await,
+    }
 }
 
 fn local_urls(port: u16) -> Vec<String> {
@@ -172,6 +207,13 @@ impl Controller {
 
         let monitor = Arc::new(SoundMonitor::new());
         let (tx, rx) = unbounded_channel();
+        let mut selection = load_device_selection(&config_path);
+        if let Some(address) = address {
+            selection.address = Some(address);
+        }
+        if let Some(name) = name {
+            selection.name = name;
+        }
         let state = Mutex::new(State {
             phase: "connecting".into(),
             error: None,
@@ -199,8 +241,7 @@ impl Controller {
             service_op: Mutex::new(()),
             config_path,
             closing: AtomicBool::new(false),
-            address,
-            name: name.unwrap_or_else(|| "TF-ROCK".into()),
+            selection: Mutex::new(selection),
         });
         let controller = Controller { inner };
         if spawn_worker {
@@ -252,6 +293,8 @@ impl Controller {
             "running": running,
             "wave": wave,
             "service": service,
+            "selected_device": self.selected_device(),
+            "capabilities": self.capabilities(),
             "sound_on": sound_on,
             "sound_error": sound_error,
             "level": snap.level,
@@ -302,6 +345,43 @@ impl Controller {
         if self.is_connected() {
             self.send(Command::SetHeat(on));
         }
+        Ok(self.get_state())
+    }
+
+    pub fn selected_device(&self) -> DeviceSelection {
+        self.inner.selection.lock().unwrap().clone()
+    }
+
+    pub fn connect_device(
+        &self,
+        address: Option<String>,
+        name: String,
+        kind: String,
+    ) -> Result<Value, String> {
+        let kind = DeviceKind::parse(&kind)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("设备名称不能为空".into());
+        }
+        let selection = DeviceSelection {
+            address: address
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            name: name.to_string(),
+            kind,
+        };
+        *self.inner.selection.lock().unwrap() = selection.clone();
+        let _ = update_config(
+            &self.inner.config_path,
+            &json!({
+                "device": {
+                    "address": selection.address,
+                    "name": selection.name,
+                    "kind": selection.kind.as_str(),
+                }
+            }),
+        );
+        self.send(Command::Reconnect);
         Ok(self.get_state())
     }
 
@@ -372,6 +452,7 @@ impl Controller {
             "heating": st.heating,
             "wave": st.wave.clone(),
             "sound_on": sound_on,
+            "capabilities": self.capabilities(),
         }))
     }
 
@@ -546,6 +627,36 @@ impl Controller {
     }
 }
 
+impl Device for Controller {
+    fn capabilities(&self) -> DeviceCapabilities {
+        DeviceCapabilities::tfrock()
+    }
+
+    fn is_connected(&self) -> bool {
+        Controller::is_connected(self)
+    }
+
+    fn execute(&self, action: DeviceAction) -> Result<(), String> {
+        match action {
+            DeviceAction::Vibrate { level } => {
+                Controller::vibrate(self, level as i64).map(|_| ())
+            }
+            DeviceAction::Wave { steps, loop_ } => {
+                Controller::start_wave_steps(self, steps, loop_).map(|_| ())
+            }
+            DeviceAction::Stop => Controller::stop(self).map(|_| ()),
+            DeviceAction::SetPreset { mode } => {
+                Controller::set_mode(self, mode as i64).map(|_| ())
+            }
+            DeviceAction::SetHeat { on } => Controller::set_heat(self, on).map(|_| ()),
+        }
+    }
+
+    fn status(&self) -> Result<Value, String> {
+        self.api_status()
+    }
+}
+
 async fn worker_loop(ctrl: Controller, mut rx: UnboundedReceiver<Command>) {
     let mut worker = Worker {
         ctrl: ctrl.clone(),
@@ -595,9 +706,21 @@ impl Worker {
             st.phase = "connecting".into();
             st.error = None;
         });
-        let address = self.ctrl.inner.address.clone();
-        let name = self.ctrl.inner.name.clone();
-        match Toy::connect(address.as_deref(), &name, SCAN_TIMEOUT_SECS).await {
+        let selection = self.ctrl.selected_device();
+        if selection.kind != DeviceKind::TfRock {
+            self.ctrl.update_state(|st| {
+                st.phase = "disconnected".into();
+                st.error = Some(format!("暂不支持设备类型：{}", selection.kind.label()));
+            });
+            return false;
+        }
+        match Toy::connect(
+            selection.address.as_deref(),
+            &selection.name,
+            SCAN_TIMEOUT_SECS,
+        )
+        .await
+        {
             Ok((toy, status)) => {
                 self.toy = Some(toy);
                 self.connected = true;
@@ -779,6 +902,21 @@ impl Worker {
                         Instant::now() + RECONNECT_DELAY
                     };
                 }
+            }
+            Command::Reconnect => {
+                self.wave.stop();
+                if let Some(toy) = self.toy.as_mut() {
+                    toy.disconnect().await;
+                }
+                self.toy = None;
+                self.connected = false;
+                self.last_sent = None;
+                let ok = self.connect().await;
+                self.retry_after = if ok {
+                    Instant::now()
+                } else {
+                    Instant::now() + RECONNECT_DELAY
+                };
             }
             Command::Vibrate(level) => {
                 if self.connected {

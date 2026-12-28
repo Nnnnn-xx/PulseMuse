@@ -1,62 +1,31 @@
 use serde_json::{json, Value};
 
-use crate::controller::Controller;
+use crate::device::{Device, DeviceAction, DeviceCapabilities};
 use crate::wave::{self, WaveStep};
-
-/// 主模型与 MCP 共用的设备控制接缝。
-///
-/// 生产使用 `Controller` 适配器，测试使用记录型假设备。
-/// 方法语义与现有手动控制保持一致：`vibrate` 会取消正在播放的波形，
-/// `wave` 会关闭声音共鸣模式，`stop` 停止波形/关闭声音共鸣模式。
-pub trait DeviceControl: Send + Sync {
-    fn is_connected(&self) -> bool;
-    fn vibrate(&self, level: i64) -> Result<(), String>;
-    fn wave(&self, steps: Vec<WaveStep>, loop_flag: bool) -> Result<(), String>;
-    fn stop(&self) -> Result<(), String>;
-    fn status(&self) -> Result<Value, String>;
-}
-
-/// 生产适配器：把工具层调用委托给现有设备控制器。
-impl DeviceControl for Controller {
-    fn is_connected(&self) -> bool {
-        Controller::is_connected(self)
-    }
-
-    fn vibrate(&self, level: i64) -> Result<(), String> {
-        Controller::vibrate(self, level).map(|_| ())
-    }
-
-    fn wave(&self, steps: Vec<WaveStep>, loop_flag: bool) -> Result<(), String> {
-        Controller::start_wave_steps(self, steps, loop_flag).map(|_| ())
-    }
-
-    fn stop(&self) -> Result<(), String> {
-        Controller::stop(self).map(|_| ())
-    }
-
-    fn status(&self) -> Result<Value, String> {
-        self.api_status()
-    }
-}
 
 /// 没有注入设备时的占位实现（仅用于不触碰设备的构造路径）。
 pub struct UnavailableDevice;
 
-impl DeviceControl for UnavailableDevice {
+impl Device for UnavailableDevice {
+    fn capabilities(&self) -> DeviceCapabilities {
+        DeviceCapabilities {
+            vibration: false,
+            presets: false,
+            heat: false,
+            wave: false,
+            sound_mapping: false,
+        }
+    }
+
     fn is_connected(&self) -> bool {
         false
     }
 
-    fn vibrate(&self, _level: i64) -> Result<(), String> {
-        Err("设备未连接".into())
-    }
-
-    fn wave(&self, _steps: Vec<WaveStep>, _loop_flag: bool) -> Result<(), String> {
-        Err("设备未连接".into())
-    }
-
-    fn stop(&self) -> Result<(), String> {
-        Ok(())
+    fn execute(&self, action: DeviceAction) -> Result<(), String> {
+        match action {
+            DeviceAction::Stop => Ok(()),
+            _ => Err("设备未连接".into()),
+        }
     }
 
     fn status(&self) -> Result<Value, String> {
@@ -185,7 +154,7 @@ fn object<'a>(args: &'a Value, tool: &str) -> Result<&'a serde_json::Map<String,
         .ok_or_else(|| format!("{tool} 的工具参数必须是 JSON 对象"))
 }
 
-fn require_connected(device: &dyn DeviceControl, tool: &str) -> Result<(), String> {
+fn require_connected(device: &dyn Device, tool: &str) -> Result<(), String> {
     if device.is_connected() {
         Ok(())
     } else {
@@ -235,12 +204,15 @@ fn parse_wave_args(args: &Value) -> Result<(Vec<WaveStep>, bool), String> {
     Ok((steps, loop_flag))
 }
 
-fn tool_vibrate(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> {
+fn tool_vibrate(device: &dyn Device, args: &Value) -> Result<Value, String> {
     let (level, seconds) = parse_vibrate_args(args)?;
     require_connected(device, TOOL_VIBRATE)?;
     if let Some(seconds) = seconds {
         // 定时震动复用波形单步：level 0..50 映射到 strength 0..100，结束后自动停止。
-        device.wave(vec![timed_vibrate_step(level, seconds)], false)?;
+        device.execute(DeviceAction::Wave {
+            steps: vec![timed_vibrate_step(level, seconds)],
+            loop_: false,
+        })?;
         Ok(json!({
             "ok": true,
             "action": TOOL_VIBRATE,
@@ -248,15 +220,20 @@ fn tool_vibrate(device: &dyn DeviceControl, args: &Value) -> Result<Value, Strin
             "seconds": seconds
         }))
     } else {
-        device.vibrate(level)?;
+        device.execute(DeviceAction::Vibrate {
+            level: level as u8,
+        })?;
         Ok(json!({"ok": true, "action": TOOL_VIBRATE, "level": level}))
     }
 }
 
-fn tool_wave(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> {
+fn tool_wave(device: &dyn Device, args: &Value) -> Result<Value, String> {
     let (steps, loop_flag) = parse_wave_args(args)?;
     require_connected(device, TOOL_WAVE)?;
-    device.wave(steps.clone(), loop_flag)?;
+    device.execute(DeviceAction::Wave {
+        steps: steps.clone(),
+        loop_: loop_flag,
+    })?;
     Ok(json!({
         "ok": true,
         "action": TOOL_WAVE,
@@ -269,14 +246,14 @@ fn tool_wave(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> 
     }))
 }
 
-fn tool_stop(device: &dyn DeviceControl) -> Result<Value, String> {
+fn tool_stop(device: &dyn Device) -> Result<Value, String> {
     // stop 是幂等的安全操作：设备未连接时也调用控制器停止（控制器本身会安全处理），
     // 与“场景结束务必停止”的要求一致。
-    device.stop()?;
+    device.execute(DeviceAction::Stop)?;
     Ok(json!({"ok": true, "action": TOOL_STOP}))
 }
 
-fn tool_get_status(device: &dyn DeviceControl) -> Result<Value, String> {
+fn tool_get_status(device: &dyn Device) -> Result<Value, String> {
     // get_status 的用途就是查看连接状态，未连接时返回 connected=false 而不是工具错误。
     if !device.is_connected() {
         return Ok(json!({"connected": false}));
@@ -302,7 +279,7 @@ pub fn validate_toy_tool(name: &str, args: &Value) -> Result<(), String> {
 
 /// 执行一个玩具控制工具；返回模型可读的成功结果或错误文本。
 pub fn execute_toy_tool(
-    device: &dyn DeviceControl,
+    device: &dyn Device,
     name: &str,
     args: &Value,
 ) -> Result<Value, String> {
@@ -364,7 +341,7 @@ impl ToyToolRegistry {
 
     pub fn execute(
         &self,
-        device: &dyn DeviceControl,
+        device: &dyn Device,
         name: &str,
         args: &Value,
     ) -> Result<Value, String> {
@@ -441,29 +418,36 @@ mod test_support {
         }
     }
 
-    impl DeviceControl for RecordingDevice {
+    impl Device for RecordingDevice {
+        fn capabilities(&self) -> DeviceCapabilities {
+            DeviceCapabilities::tfrock()
+        }
+
         fn is_connected(&self) -> bool {
             self.connected.load(Ordering::SeqCst)
         }
 
-        fn vibrate(&self, level: i64) -> Result<(), String> {
-            self.calls.lock().unwrap().push(DeviceCall::Vibrate(level));
-            self.maybe_fail()
-        }
-
-        fn wave(&self, steps: Vec<WaveStep>, loop_flag: bool) -> Result<(), String> {
-            self.calls.lock().unwrap().push(DeviceCall::Wave(
-                steps
-                    .iter()
-                    .map(|step| (step.strength, step.seconds))
-                    .collect(),
-                loop_flag,
-            ));
-            self.maybe_fail()
-        }
-
-        fn stop(&self) -> Result<(), String> {
-            self.calls.lock().unwrap().push(DeviceCall::Stop);
+        fn execute(&self, action: DeviceAction) -> Result<(), String> {
+            match action {
+                DeviceAction::Vibrate { level } => {
+                    self.calls.lock().unwrap().push(DeviceCall::Vibrate(level as i64));
+                }
+                DeviceAction::Wave { steps, loop_ } => {
+                    self.calls.lock().unwrap().push(DeviceCall::Wave(
+                        steps
+                            .iter()
+                            .map(|step| (step.strength, step.seconds))
+                            .collect(),
+                        loop_,
+                    ));
+                }
+                DeviceAction::Stop => {
+                    self.calls.lock().unwrap().push(DeviceCall::Stop);
+                }
+                DeviceAction::SetPreset { .. } | DeviceAction::SetHeat { .. } => {
+                    return Err("RecordingDevice 不支持该动作".into());
+                }
+            }
             self.maybe_fail()
         }
 

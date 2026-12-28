@@ -39,6 +39,7 @@ impl AiService {
             &read_system_prompt(&self.inner.config_path),
             user_name,
         );
+        let shared_skill = substitute_user_placeholders(SHARED_CONTROL_SKILL, user_name);
         let skill = substitute_user_placeholders(skill, user_name);
         let persona = substitute_user_placeholders(&context.persona, user_name);
         let worldbook = context
@@ -47,6 +48,7 @@ impl AiService {
             .map(|text| substitute_user_placeholders(text, user_name));
         ResolvedPromptParts {
             system_prompt,
+            shared_skill,
             skill,
             user_card,
             persona,
@@ -96,6 +98,7 @@ impl AiService {
             }));
         };
         push_segment("system_prompt", "系统提示词", &parts.system_prompt);
+        push_segment("shared_skill", "共享控制规则", &parts.shared_skill);
         push_segment("skill", "控制规则(Skill)", &parts.skill);
         push_segment("user_card", "主角卡", &parts.user_card);
         push_segment("persona", "人设", &parts.persona);
@@ -222,6 +225,7 @@ impl AiService {
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
                 system_prompt: Some(&parts.system_prompt),
+                shared_skill: Some(&parts.shared_skill),
                 skill: Some(&parts.skill),
                 user_card: Some(&parts.user_card),
                 persona: &parts.persona,
