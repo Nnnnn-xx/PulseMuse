@@ -184,7 +184,7 @@ body {
 .topbar .tabs {
   flex: 1;
   width: auto;
-  max-width: 420px;
+  max-width: 360px;
 }
 
 .topbar-actions {
@@ -196,7 +196,7 @@ body {
 }
 
 .topbar-settings {
-  height: 36px;
+  height: 34px;
   gap: 6px;
 }
 
@@ -207,13 +207,13 @@ body {
 
 .tab {
   position: relative;
-  height: 36px;
+  height: 34px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
@@ -346,8 +346,9 @@ h1 {
   gap: 7px;
   min-width: 0;
   max-width: 220px;
-  padding: 6px 10px;
-  border-radius: 999px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 10px;
   background: var(--card);
   border: 1px solid var(--border);
   font-size: 12px;
@@ -515,7 +516,7 @@ h2,
 
 .slider::-webkit-slider-runnable-track {
   height: 6px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: linear-gradient(
     to right,
     var(--accent) 0%,
@@ -588,8 +589,8 @@ h2,
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 38px;
-  padding: 0 16px;
+  height: 34px;
+  padding: 0 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--card);
@@ -687,7 +688,7 @@ h2,
   position: relative;
   width: 40px;
   height: 24px;
-  border-radius: 999px;
+  border-radius: 12px;
   background: var(--border-strong);
   flex: none;
   transition: background 0.18s ease;
@@ -793,7 +794,7 @@ h2,
 .wave-seg {
   flex: 1 1 0;
   min-width: 6px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--accent);
   transition: background 0.2s ease;
 }
@@ -1014,7 +1015,7 @@ h2,
 .meter {
   height: 8px;
   margin-top: 10px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--track);
   overflow: hidden;
 }
@@ -1258,7 +1259,7 @@ h2,
   height: 24px;
   max-width: 210px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: 8px;
   background: var(--surface-3);
   color: var(--fg);
   font-size: 12px;
@@ -1359,27 +1360,36 @@ h2,
 
 .link-btn {
   appearance: none;
-  padding: 2px 5px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--fg);
   font: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .link-btn:hover {
-  background: var(--accent-soft);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 
 .link-btn.danger {
-  color: var(--err);
+  color: var(--err-ink);
+  border-color: var(--err-border);
+  background: var(--err-soft);
 }
 
 .link-btn.danger:hover {
-  background: var(--err-soft);
+  background: var(--err-soft-strong);
+  border-color: var(--err-border-strong);
 }
 
 .link-btn:focus-visible {
@@ -1481,7 +1491,7 @@ h2,
 }
 
 .modal-settings {
-  max-width: 920px;
+  max-width: 960px;
   height: min(720px, calc(100vh - 32px));
 }
 
@@ -1942,7 +1952,7 @@ h2,
 
 .ai-workspace {
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) auto;
+  grid-template-columns: 256px minmax(0, 1fr) auto;
   gap: 16px;
   flex: 1;
   min-height: 0;
@@ -2384,7 +2394,7 @@ h2,
 
 .ai-usage-bar {
   height: 6px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--track);
   overflow: hidden;
 }
@@ -2392,7 +2402,7 @@ h2,
 .ai-usage-fill {
   width: 0;
   height: 100%;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--accent);
 }
 
@@ -2442,7 +2452,7 @@ h2,
 .ai-usage-segment-bar {
   grid-column: 1 / -1;
   height: 3px;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--track);
   overflow: hidden;
 }
@@ -2451,7 +2461,7 @@ h2,
   display: block;
   width: 0;
   height: 100%;
-  border-radius: 999px;
+  border-radius: 4px;
   background: var(--accent-soft-border);
 }
 
@@ -2515,7 +2525,7 @@ h2,
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  width: 128px;
+  width: 136px;
   min-height: 0;
   height: 100%;
   padding: 12px 10px;
@@ -2657,7 +2667,7 @@ h2,
     display: flex;
     flex-direction: column;
     gap: 8px;
-    width: 360px;
+    width: 380px;
     height: 100%;
     max-height: none;
     overflow-y: auto;
