@@ -709,7 +709,7 @@
     selectedDiscoveredAddress = null;
     renderDeviceList();
     try {
-      const list = await api.scan_devices(deviceKind.value, 5);
+      const list = await api.scan_devices(deviceKind.value, 10);
       discoveredDevices = Array.isArray(list) ? list : [];
       deviceScanHint.textContent = discoveredDevices.length
         ? `发现 ${discoveredDevices.length} 个设备`
@@ -4058,7 +4058,7 @@
     state = s;
     const selectedDevice = s.selected_device || { name: "未选择设备", kind: "tfrock", address: null };
     deviceSelectedSummary.textContent = selectedDevice.address
-      ? `${selectedDevice.name} · ${selectedDevice.address}`
+      ? `上次选择：${selectedDevice.name} · ${selectedDevice.address}`
       : selectedDevice.name;
     if (document.activeElement !== deviceKind) {
       deviceKind.value = selectedDevice.kind || "tfrock";
