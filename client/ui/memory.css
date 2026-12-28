@@ -336,6 +336,8 @@
 .memory-grid {
   border-collapse: separate;
   border-spacing: 0;
+  table-layout: fixed;
+  width: max-content;
   min-width: 100%;
   font-size: 12px;
 }
@@ -356,7 +358,9 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  min-width: 140px;
+  width: 200px;
+  min-width: 200px;
+  max-width: 200px;
   padding: 10px 12px;
   background: var(--surface-3);
   color: var(--fg);
@@ -374,9 +378,13 @@
 
 .memory-grid thead th.col-actions {
   width: 76px;
+  min-width: 76px;
+  max-width: 76px;
 }
 
 .memory-grid tbody td {
+  width: 200px;
+  max-width: 200px;
   padding: 8px 10px;
   background: var(--card);
   vertical-align: top;
@@ -403,24 +411,30 @@
 
 .memory-cell-input {
   display: block;
+  box-sizing: border-box;
   width: 100%;
-  min-width: 120px;
-  padding: 7px 9px;
+  min-width: 0;
+  height: 40px;
+  padding: 8px 10px;
   border: 1px solid var(--border-soft);
   border-radius: 8px;
   background: var(--card);
   color: var(--fg);
   font: inherit;
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.4;
   outline: none;
   resize: vertical;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 textarea.memory-cell-input {
-  min-height: 46px;
-  min-width: 170px;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  min-height: 40px;
+  resize: none;
+  overflow-y: auto;
 }
 
 .memory-cell-input:focus {
@@ -433,9 +447,11 @@ textarea.memory-cell-input {
   box-shadow: 0 0 0 3px var(--err-ring);
 }
 
-.memory-row-actions {
+.memory-grid tbody td.memory-row-actions {
+  width: 76px;
+  max-width: 76px;
   white-space: nowrap;
-  padding-top: 7px !important;
+  padding-top: 8px !important;
 }
 
 .memory-row-actions .link-btn {
