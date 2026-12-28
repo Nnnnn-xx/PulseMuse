@@ -3,6 +3,7 @@
 mod ai;
 mod assist;
 mod ble;
+mod cards;
 mod context;
 mod controller;
 mod memory;

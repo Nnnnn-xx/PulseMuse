@@ -9,6 +9,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::assist;
+use crate::cards;
 use crate::context::{self, DEFAULT_CONTEXT_BUDGET};
 use crate::memory::{self, InjectionMode, MemoryWriteMode};
 use crate::model_client::{
@@ -836,7 +837,7 @@ impl AiService {
             "default_system_prompt": BASE_ROLEPLAY_PROMPT,
             "reasoning_effort": read_reasoning_effort(&self.inner.config_path)
                 .unwrap_or_else(|| "none".to_string()),
-            "theme": settings::read_theme(&self.inner.config_path),
+            "theme": self.get_theme(),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
@@ -933,10 +934,13 @@ impl AiService {
 
     pub fn get_theme(&self) -> String {
         settings::read_theme(&self.inner.config_path)
+            .as_str()
+            .to_string()
     }
 
     /// 保存界面主题偏好（light / dark / system）。
     pub fn set_theme(&self, theme: &str) -> Result<Value, String> {
+        let theme = settings::Theme::parse(theme)?;
         settings::set_theme(&self.inner.config_path, theme)?;
         self.get_state()
     }
@@ -994,34 +998,17 @@ impl AiService {
     }
 
     pub fn create_persona(&self, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "人设名称不能为空")?;
-        let content = required(content, "人设内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
-            conn.execute(
-                "INSERT INTO personas (name, content, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?3)",
-                rusqlite::params![name, content, now_ts()],
-            )
-            .map_err(|e| format!("保存人设失败：{e}"))?;
+            cards::create_persona(&conn, name, content)?;
         }
         self.get_state()
     }
 
     pub fn update_persona(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "人设名称不能为空")?;
-        let content = required(content, "人设内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
-            let changed = conn
-                .execute(
-                    "UPDATE personas SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-                    rusqlite::params![name, content, now_ts(), id],
-                )
-                .map_err(|e| format!("更新人设失败：{e}"))?;
-            if changed == 0 {
-                return Err("人设不存在".into());
-            }
+            cards::update_persona(&conn, id, name, content)?;
         }
         self.get_state()
     }
@@ -1029,55 +1016,23 @@ impl AiService {
     pub fn delete_persona(&self, id: i64) -> Result<Value, String> {
         {
             let conn = self.inner.conn.lock().unwrap();
-            let refs: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sessions WHERE persona_id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .map_err(|e| format!("检查人设引用失败：{e}"))?;
-            if refs > 0 {
-                return Err(format!("该人设正被 {refs} 个会话引用，无法删除"));
-            }
-            let changed = conn
-                .execute("DELETE FROM personas WHERE id = ?1", [id])
-                .map_err(|e| format!("删除人设失败：{e}"))?;
-            if changed == 0 {
-                return Err("人设不存在".into());
-            }
+            cards::delete_persona(&conn, id)?;
         }
         self.get_state()
     }
 
     pub fn create_worldbook(&self, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "世界书名称不能为空")?;
-        let content = required(content, "世界书内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
-            conn.execute(
-                "INSERT INTO worldbooks (name, content, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?3)",
-                rusqlite::params![name, content, now_ts()],
-            )
-            .map_err(|e| format!("保存世界书失败：{e}"))?;
+            cards::create_worldbook(&conn, name, content)?;
         }
         self.get_state()
     }
 
     pub fn update_worldbook(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "世界书名称不能为空")?;
-        let content = required(content, "世界书内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
-            let changed = conn
-                .execute(
-                    "UPDATE worldbooks SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-                    rusqlite::params![name, content, now_ts(), id],
-                )
-                .map_err(|e| format!("更新世界书失败：{e}"))?;
-            if changed == 0 {
-                return Err("世界书不存在".into());
-            }
+            cards::update_worldbook(&conn, id, name, content)?;
         }
         self.get_state()
     }
@@ -1085,55 +1040,23 @@ impl AiService {
     pub fn delete_worldbook(&self, id: i64) -> Result<Value, String> {
         {
             let conn = self.inner.conn.lock().unwrap();
-            let refs: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sessions WHERE worldbook_id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .map_err(|e| format!("检查世界书引用失败：{e}"))?;
-            if refs > 0 {
-                return Err(format!("该世界书正被 {refs} 个会话引用，无法删除"));
-            }
-            let changed = conn
-                .execute("DELETE FROM worldbooks WHERE id = ?1", [id])
-                .map_err(|e| format!("删除世界书失败：{e}"))?;
-            if changed == 0 {
-                return Err("世界书不存在".into());
-            }
+            cards::delete_worldbook(&conn, id)?;
         }
         self.get_state()
     }
 
     pub fn create_user_card(&self, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "主角卡名称不能为空")?;
-        let content = required(content, "主角卡内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
-            conn.execute(
-                "INSERT INTO user_cards (name, content, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?3)",
-                rusqlite::params![name, content, now_ts()],
-            )
-            .map_err(|e| format!("保存主角卡失败：{e}"))?;
+            cards::create_user_card(&conn, name, content)?;
         }
         self.get_state()
     }
 
     pub fn update_user_card(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "主角卡名称不能为空")?;
-        let content = required(content, "主角卡内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
-            let changed = conn
-                .execute(
-                    "UPDATE user_cards SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-                    rusqlite::params![name, content, now_ts(), id],
-                )
-                .map_err(|e| format!("更新主角卡失败：{e}"))?;
-            if changed == 0 {
-                return Err("主角卡不存在".into());
-            }
+            cards::update_user_card(&conn, id, name, content)?;
         }
         self.get_state()
     }
@@ -1141,22 +1064,7 @@ impl AiService {
     pub fn delete_user_card(&self, id: i64) -> Result<Value, String> {
         {
             let conn = self.inner.conn.lock().unwrap();
-            let refs: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM sessions WHERE user_card_id = ?1",
-                    [id],
-                    |row| row.get(0),
-                )
-                .map_err(|e| format!("检查主角卡引用失败：{e}"))?;
-            if refs > 0 {
-                return Err(format!("该主角卡正被 {refs} 个会话引用，无法删除"));
-            }
-            let changed = conn
-                .execute("DELETE FROM user_cards WHERE id = ?1", [id])
-                .map_err(|e| format!("删除主角卡失败：{e}"))?;
-            if changed == 0 {
-                return Err("主角卡不存在".into());
-            }
+            cards::delete_user_card(&conn, id)?;
         }
         self.get_state()
     }
