@@ -193,7 +193,7 @@ fn require_connected(device: &dyn DeviceControl, tool: &str) -> Result<(), Strin
     }
 }
 
-fn parse_vibrate_args(args: &Value) -> Result<(i64, Option<f64>), String> {
+pub fn parse_vibrate_args(args: &Value) -> Result<(i64, Option<f64>), String> {
     let obj = object(args, TOOL_VIBRATE)?;
     let level = match obj.get("level").and_then(Value::as_i64) {
         Some(level) if (0..=50).contains(&level) => level,
@@ -211,6 +211,13 @@ fn parse_vibrate_args(args: &Value) -> Result<(i64, Option<f64>), String> {
         Some(_) => return Err("vibrate 的 seconds 必须是 >= 10 的数字".into()),
     };
     Ok((level, seconds))
+}
+
+pub fn timed_vibrate_step(level: i64, seconds: f64) -> WaveStep {
+    WaveStep {
+        strength: level as f64 * 2.0,
+        seconds,
+    }
 }
 
 fn parse_wave_args(args: &Value) -> Result<(Vec<WaveStep>, bool), String> {
@@ -233,13 +240,7 @@ fn tool_vibrate(device: &dyn DeviceControl, args: &Value) -> Result<Value, Strin
     require_connected(device, TOOL_VIBRATE)?;
     if let Some(seconds) = seconds {
         // 定时震动复用波形单步：level 0..50 映射到 strength 0..100，结束后自动停止。
-        device.wave(
-            vec![WaveStep {
-                strength: level as f64 * 2.0,
-                seconds,
-            }],
-            false,
-        )?;
+        device.wave(vec![timed_vibrate_step(level, seconds)], false)?;
         Ok(json!({
             "ok": true,
             "action": TOOL_VIBRATE,
@@ -294,7 +295,7 @@ pub fn validate_toy_tool(name: &str, args: &Value) -> Result<(), String> {
     match name {
         TOOL_VIBRATE => parse_vibrate_args(args).map(|_| ()),
         TOOL_WAVE => parse_wave_args(args).map(|_| ()),
-        TOOL_STOP | TOOL_GET_STATUS => object(args, name).map(|_| ()),
+        TOOL_STOP => object(args, name).map(|_| ()),
         other => Err(format!("未知工具：{other}")),
     }
 }

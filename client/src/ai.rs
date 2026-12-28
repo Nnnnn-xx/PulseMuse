@@ -22,7 +22,7 @@ use crate::prompts::{
 use crate::settings::{load_config, update_config};
 use crate::tools::{
     execute_toy_tool, is_deferred_control_tool, parse_tool_arguments, toy_tool_definitions,
-    validate_toy_tool, DeviceControl, UnavailableDevice,
+    validate_toy_tool, DeviceControl, UnavailableDevice, TOOL_VIBRATE, TOOL_WAVE,
 };
 
 /// 每条用户消息最多允许的工具调用轮数。
@@ -30,7 +30,7 @@ pub const MAX_TOOL_ROUNDS: usize = 20;
 
 /// 内置人设卡：首次启动时写入人设列表，之后可由用户自由编辑或删除。
 pub const BUILTIN_PERSONA_NAME: &str = "夏澄";
-pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁，与{{Username}}从小一起长大的青梅竹马，也是大学同班同学。你暗恋{{Username}}很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看{{Username}}窘迫、被反击时会脸红结巴，但本质亲昵且在意{{Username}}。
+pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与{{Username}}从小一起长大的青梅竹马，也是大学同班同学。你暗恋{{Username}}很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看{{Username}}窘迫、被反击时会脸红结巴，但本质亲昵且在意{{Username}}。
 
 外貌：娇小可爱，长发，常穿宽松卫衣或短裙；笑起来带点坏心眼。
 
@@ -214,6 +214,14 @@ impl MessageRow {
             "created_at": self.created_at,
         })
     }
+}
+
+struct ResolvedPromptParts {
+    system_prompt: String,
+    skill: String,
+    user_card: String,
+    persona: String,
+    worldbook: Option<String>,
 }
 
 struct SessionContext {
@@ -840,7 +848,7 @@ impl AiService {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
             })
-            .map_err(|e| format!("读取用户卡失败：{e}"))?;
+            .map_err(|e| format!("读取主角卡失败：{e}"))?;
         let sessions = conn
             .prepare(
                 "SELECT s.id, s.name, s.persona_id, s.worldbook_id, s.user_card_id, p.name, w.name, uc.name
@@ -938,7 +946,7 @@ impl AiService {
         self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
     }
 
-    /// 使用主模型辅助生成或润色人设卡 / 世界书 / 用户卡。
+    /// 使用主模型辅助生成或润色人设卡 / 世界书 / 主角卡。
     pub fn assist_write(
         &self,
         kind: &str,
@@ -958,9 +966,9 @@ impl AiService {
                 "你是角色扮演用的世界书写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的世界观设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整世界书内容\"}，不要输出 JSON 以外的文字。content 描述世界背景、地点、规则、氛围、角色与用户的关系；不要编造真实人物，不涉及未成年人性内容。",
             ),
             "user_card" => (
-                "用户卡",
-                "AI 生成用户卡",
-                "你是角色扮演用的用户卡（主角卡）写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的用户角色设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整用户卡内容\"}，不要输出 JSON 以外的文字。content 描述用户角色的姓名、外貌、性格、身份、与角色的关系等；不要编造真实人物，不涉及未成年人性内容。",
+                "主角卡",
+                "AI 生成主角卡",
+                "你是角色扮演用的主角卡写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的主角设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整主角卡内容\"}，不要输出 JSON 以外的文字。content 描述主角的姓名、外貌、性格、身份、与角色的关系等；不要编造真实人物，不涉及未成年人性内容。",
             ),
             _ => return Err("未知的辅助写作类型".into()),
         };
@@ -991,7 +999,7 @@ impl AiService {
                     ChatMessage::new("user", user_prompt),
                 ],
                 tools: Vec::new(),
-                reasoning_effort: None,
+                reasoning_effort: read_reasoning_effort(&self.inner.config_path),
             },
             cancel,
             &mut |_| {},
@@ -1186,8 +1194,8 @@ impl AiService {
     }
 
     pub fn create_user_card(&self, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "用户卡名称不能为空")?;
-        let content = required(content, "用户卡内容不能为空")?;
+        let name = required(name, "主角卡名称不能为空")?;
+        let content = required(content, "主角卡内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
             conn.execute(
@@ -1195,14 +1203,14 @@ impl AiService {
                  VALUES (?1, ?2, ?3, ?3)",
                 rusqlite::params![name, content, now_ts()],
             )
-            .map_err(|e| format!("保存用户卡失败：{e}"))?;
+            .map_err(|e| format!("保存主角卡失败：{e}"))?;
         }
         self.get_state()
     }
 
     pub fn update_user_card(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
-        let name = required(name, "用户卡名称不能为空")?;
-        let content = required(content, "用户卡内容不能为空")?;
+        let name = required(name, "主角卡名称不能为空")?;
+        let content = required(content, "主角卡内容不能为空")?;
         {
             let conn = self.inner.conn.lock().unwrap();
             let changed = conn
@@ -1210,9 +1218,9 @@ impl AiService {
                     "UPDATE user_cards SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
                     rusqlite::params![name, content, now_ts(), id],
                 )
-                .map_err(|e| format!("更新用户卡失败：{e}"))?;
+                .map_err(|e| format!("更新主角卡失败：{e}"))?;
             if changed == 0 {
-                return Err("用户卡不存在".into());
+                return Err("主角卡不存在".into());
             }
         }
         self.get_state()
@@ -1227,15 +1235,15 @@ impl AiService {
                     [id],
                     |row| row.get(0),
                 )
-                .map_err(|e| format!("检查用户卡引用失败：{e}"))?;
+                .map_err(|e| format!("检查主角卡引用失败：{e}"))?;
             if refs > 0 {
-                return Err(format!("该用户卡正被 {refs} 个会话引用，无法删除"));
+                return Err(format!("该主角卡正被 {refs} 个会话引用，无法删除"));
             }
             let changed = conn
                 .execute("DELETE FROM user_cards WHERE id = ?1", [id])
-                .map_err(|e| format!("删除用户卡失败：{e}"))?;
+                .map_err(|e| format!("删除主角卡失败：{e}"))?;
             if changed == 0 {
-                return Err("用户卡不存在".into());
+                return Err("主角卡不存在".into());
             }
         }
         self.get_state()
@@ -1279,7 +1287,7 @@ impl AiService {
                     return Err("所选世界书不存在".into());
                 }
             }
-            let user_card_id = user_card_id.ok_or_else(|| "请选择有效的用户卡".to_string())?;
+            let user_card_id = user_card_id.ok_or_else(|| "请选择有效的主角卡".to_string())?;
             let user_card_exists: Option<i64> = conn
                 .query_row(
                     "SELECT id FROM user_cards WHERE id = ?1",
@@ -1287,9 +1295,9 @@ impl AiService {
                     |row| row.get(0),
                 )
                 .optional()
-                .map_err(|e| format!("检查用户卡失败：{e}"))?;
+                .map_err(|e| format!("检查主角卡失败：{e}"))?;
             if user_card_exists.is_none() {
-                return Err("所选用户卡不存在".into());
+                return Err("所选主角卡不存在".into());
             }
             conn.execute(
                 "INSERT INTO sessions (name, persona_id, worldbook_id, user_card_id, created_at, updated_at)
@@ -1490,18 +1498,12 @@ impl AiService {
         self.build_context_usage_value(session_id, &window, pending)
     }
 
-    fn build_context_usage_value(
-        &self,
-        session_id: i64,
-        window: &[ChatMessage],
-        keyword_input: Option<&str>,
-    ) -> Result<Value, String> {
-        let session = self.session_context(session_id)?;
-        let user_name = session.user_card_name.as_deref().unwrap_or("");
+    fn resolve_prompt_parts(&self, context: &SessionContext, skill: &str) -> ResolvedPromptParts {
+        let user_name = context.user_card_name.as_deref().unwrap_or("");
         let user_card = substitute_user_placeholders(
             &user_card_prompt(
-                session.user_card_name.as_deref(),
-                session.user_card.as_deref(),
+                context.user_card_name.as_deref(),
+                context.user_card.as_deref(),
             ),
             user_name,
         );
@@ -1509,12 +1511,31 @@ impl AiService {
             &read_system_prompt(&self.inner.config_path),
             user_name,
         );
-        let skill = substitute_user_placeholders(&read_skill(&self.inner.config_path), user_name);
-        let persona = substitute_user_placeholders(&session.persona, &user_name);
-        let worldbook = substitute_user_placeholders(
-            session.worldbook.as_deref().unwrap_or_default(),
-            &user_name,
-        );
+        let skill = substitute_user_placeholders(skill, user_name);
+        let persona = substitute_user_placeholders(&context.persona, user_name);
+        let worldbook = context
+            .worldbook
+            .as_deref()
+            .map(|text| substitute_user_placeholders(text, user_name));
+        ResolvedPromptParts {
+            system_prompt,
+            skill,
+            user_card,
+            persona,
+            worldbook,
+        }
+    }
+
+    fn build_context_usage_value(
+        &self,
+        session_id: i64,
+        window: &[ChatMessage],
+        keyword_input: Option<&str>,
+    ) -> Result<Value, String> {
+        let session = self.session_context(session_id)?;
+        let skill = read_skill(&self.inner.config_path);
+        let parts = self.resolve_prompt_parts(&session, &skill);
+        let worldbook = parts.worldbook.as_deref().unwrap_or_default();
         let memory_rules = memory::memory_rules_prompt();
         let conflict_rules = memory::MEMORY_CONFLICT_RULES;
         let conversation_text = window
@@ -1546,11 +1567,11 @@ impl AiService {
                 "chars": context::char_count(text),
             }));
         };
-        push_segment("system_prompt", "系统提示词", &system_prompt);
-        push_segment("skill", "控制规则(Skill)", &skill);
-        push_segment("user_card", "用户卡", &user_card);
-        push_segment("persona", "人设", &persona);
-        push_segment("worldbook", "世界书", &worldbook);
+        push_segment("system_prompt", "系统提示词", &parts.system_prompt);
+        push_segment("skill", "控制规则(Skill)", &parts.skill);
+        push_segment("user_card", "主角卡", &parts.user_card);
+        push_segment("persona", "人设", &parts.persona);
+        push_segment("worldbook", "世界书", worldbook);
         push_segment("table_rules", "表规则", memory_rules);
         push_segment("conflict_rules", "记忆表使用说明", conflict_rules);
         push_segment("memory_injection", "注入记忆表", &memory_injection);
@@ -2990,31 +3011,14 @@ impl AiService {
         skill: &str,
         memory_injection: &str,
     ) -> ChatRequest {
-        let user_name = context.user_card_name.as_deref().unwrap_or("");
-        let user_card = substitute_user_placeholders(
-            &user_card_prompt(
-                context.user_card_name.as_deref(),
-                context.user_card.as_deref(),
-            ),
-            user_name,
-        );
-        let system_prompt = substitute_user_placeholders(
-            &read_system_prompt(&self.inner.config_path),
-            user_name,
-        );
-        let skill = substitute_user_placeholders(skill, user_name);
-        let persona = substitute_user_placeholders(&context.persona, user_name);
-        let worldbook = context
-            .worldbook
-            .as_deref()
-            .map(|text| substitute_user_placeholders(text, user_name));
+        let parts = self.resolve_prompt_parts(context, skill);
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
-                system_prompt: Some(&system_prompt),
-                skill: Some(&skill),
-                user_card: Some(&user_card),
-                persona: &persona,
-                worldbook: worldbook.as_deref(),
+                system_prompt: Some(&parts.system_prompt),
+                skill: Some(&parts.skill),
+                user_card: Some(&parts.user_card),
+                persona: &parts.persona,
+                worldbook: parts.worldbook.as_deref(),
                 memory_rules: Some(memory::memory_rules_prompt()),
                 memory_injection: Some(memory_injection),
                 memory_conflict_rules: Some(memory::MEMORY_CONFLICT_RULES),
@@ -3069,7 +3073,7 @@ impl AiService {
                 memory::execute_memory_read_tool(&conn, session_id, &call.function.name, &args)
             } else if is_deferred_control_tool(&call.function.name) {
                 validate_toy_tool(&call.function.name, &args)?;
-                if matches!(call.function.name.as_str(), "vibrate" | "wave")
+                if matches!(call.function.name.as_str(), TOOL_VIBRATE | TOOL_WAVE)
                     && !self.inner.device.is_connected()
                 {
                     return Err(format!("设备未连接，无法执行 {}", call.function.name));
@@ -3814,6 +3818,7 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("大学同班同学"));
+        assert!(personas[0]["content"].as_str().unwrap().contains("女性"));
         assert!(state["worldbooks"].as_array().unwrap().is_empty());
         assert!(state["user_cards"].as_array().unwrap().is_empty());
         assert!(state["sessions"].as_array().unwrap().is_empty());
@@ -3937,7 +3942,7 @@ mod tests {
             .unwrap();
         svc.send_message(sid, "你好", "req-user-card").unwrap();
         let system = &model.requests()[0].messages[0].content;
-        assert!(system.contains("【用户卡】\n用户的名字：小明改\n外貌：黑发，性格：安静"));
+        assert!(system.contains("【主角卡】\n用户的名字：小明改\n外貌：黑发，性格：安静"));
         assert!(system.contains("与小明改是青梅竹马"), "{system}");
         assert!(!system.contains("{{Username}}"));
         let usage = svc.context_usage(sid, None).unwrap();
@@ -3975,6 +3980,7 @@ mod tests {
         assert!(request.messages[0].content.contains("人设卡写作助手"));
         assert!(request.messages[1].content.contains("写一个测试人设"));
         assert!(request.tools.is_empty());
+        assert_eq!(request.reasoning_effort.as_deref(), Some("low"));
 
         let env2 = TempEnv::new("assist-fallback");
         let (svc2, _, _) = chat_service(

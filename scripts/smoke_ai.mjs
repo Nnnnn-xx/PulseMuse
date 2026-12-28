@@ -1733,7 +1733,7 @@ async function runPhase2(ctx, ids) {
   const segments = await main.evaluate(
     "Array.from(document.querySelectorAll('#aiUsageSegments .ai-usage-segment')).map((row) => ({ label: row.querySelector('.ai-usage-segment-label').textContent, tokens: row.querySelector('.ai-usage-segment-tokens').textContent }))"
   );
-  for (const label of ["系统提示词", "控制规则(Skill)", "用户卡", "人设", "世界书", "表规则", "记忆表使用说明", "注入记忆表", "最近消息", "工具定义"]) {
+  for (const label of ["系统提示词", "控制规则(Skill)", "主角卡", "人设", "世界书", "表规则", "记忆表使用说明", "注入记忆表", "最近消息", "工具定义"]) {
     assert(segments.some((s) => s.label === label), `usage breakdown includes ${label}: ${JSON.stringify(segments.map((s) => s.label))}`);
   }
   assert(segments.every((s) => /tokens$/.test(s.tokens)), "usage segment token labels");

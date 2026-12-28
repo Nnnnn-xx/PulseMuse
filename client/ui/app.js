@@ -281,6 +281,7 @@
   let aiControlState = null;
   let aiHudExpanded = false;
   let aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
+  const pendingControlRequests = new Map();
   let aiHudMemoryLoading = false;
   const aiMemoryStatusBySession = new Map();
   const aiCompressionStatusBySession = new Map();
@@ -1892,7 +1893,11 @@
         if (String(activeAiSessionId) === String(session.id)) {
           await loadAiMessages();
           void refreshUsage();
+          void api.ai_apply_pending_controls(session.id, requestId).catch((err) => {
+            console.error(err);
+          });
         } else {
+          pendingControlRequests.set(String(session.id), requestId);
           updateChatControls();
         }
         return true;
@@ -2207,7 +2212,24 @@
       renderAiHudMemory();
       renderAiControlStatus(state);
       if (aiHudExpanded) void loadAiHudMemory(true);
-      if (aiReady) loadAiMessages();
+      if (aiReady) {
+        const targetSid = activeAiSessionId;
+        const pendingRequestId = pendingControlRequests.get(String(targetSid));
+        if (pendingRequestId) {
+          pendingControlRequests.delete(String(targetSid));
+          void loadAiMessages()
+            .then(() => {
+              if (String(activeAiSessionId) === String(targetSid)) {
+                return api.ai_apply_pending_controls(targetSid, pendingRequestId);
+              }
+            })
+            .catch((err) => {
+              console.error(err);
+            });
+        } else {
+          loadAiMessages();
+        }
+      }
     } else {
       updateChatControls();
     }
@@ -2766,10 +2788,24 @@
     }
   });
 
+  const AI_ASSIST_KINDS = {
+    persona: {
+      label: "保存为人设卡",
+      save: (name, content) => api.persona_create(name, content),
+    },
+    worldbook: {
+      label: "保存为世界书",
+      save: (name, content) => api.worldbook_create(name, content),
+    },
+    user_card: {
+      label: "保存为主角卡",
+      save: (name, content) => api.user_card_create(name, content),
+    },
+  };
+
   function updateAiAssistSaveLabel() {
-    const kind = aiAssistKind.value;
-    aiAssistSaveBtn.textContent =
-      kind === "persona" ? "保存为人设卡" : kind === "worldbook" ? "保存为世界书" : "保存为主角卡";
+    const kind = AI_ASSIST_KINDS[aiAssistKind.value] || AI_ASSIST_KINDS.persona;
+    aiAssistSaveBtn.textContent = kind.label;
   }
 
   aiAssistKind.addEventListener("change", updateAiAssistSaveLabel);
@@ -2815,12 +2851,8 @@
     aiAssistSaveBtn.disabled = true;
     hideAiSettingsError();
     try {
-      const next =
-        kind === "persona"
-          ? await api.persona_create(name, content)
-          : kind === "worldbook"
-          ? await api.worldbook_create(name, content)
-          : await api.user_card_create(name, content);
+      const target = AI_ASSIST_KINDS[kind] || AI_ASSIST_KINDS.persona;
+      const next = await target.save(name, content);
       if (next) applyAiState(next);
       aiAssistResult.hidden = true;
       aiAssistPrompt.value = "";
@@ -2992,7 +3024,10 @@
     }, 250);
   });
   aiReasoningEffort.addEventListener("change", async () => {
-    if (!api || aiBusy) return;
+    if (!api || aiBusy) {
+      aiReasoningEffort.value = aiState.reasoning_effort || "low";
+      return;
+    }
     const previous = aiState.reasoning_effort || "low";
     const value = aiReasoningEffort.value;
     try {

@@ -26,7 +26,7 @@ pub const DEFAULT_SKILL: &str = include_str!("../../skills/tfrock-control/SKILL.
 
 /// 主模型系统提示的各个片段。
 ///
-/// 顺序固定为：基础角色扮演指令 → 控制规则（Skill）→ 用户卡（可选）→ 人设 → 世界书（可选）→
+/// 顺序固定为：系统提示词 → 控制规则（Skill）→ 主角卡（可选）→ 人设 → 世界书（可选）→
 /// 记忆表规则 → 注入的记忆表内容 → 记忆表使用/冲突规则。
 /// 后续功能只需填充对应字段，不需要改动组装顺序。
 #[derive(Clone, Debug, Default)]
@@ -58,7 +58,7 @@ fn push_section(out: &mut String, title: &str, body: &str) {
 pub fn build_system_prompt(parts: &SystemPromptParts) -> String {
     let mut out = String::from(parts.system_prompt.unwrap_or(BASE_ROLEPLAY_PROMPT));
     push_section(&mut out, "控制规则", parts.skill.unwrap_or(""));
-    push_section(&mut out, "用户卡", parts.user_card.unwrap_or(""));
+    push_section(&mut out, "主角卡", parts.user_card.unwrap_or(""));
     push_section(&mut out, "人设", parts.persona);
     push_section(&mut out, "世界书", parts.worldbook.unwrap_or(""));
     push_section(&mut out, "记忆表规则", parts.memory_rules.unwrap_or(""));
@@ -165,7 +165,7 @@ mod tests {
         let prompt = build_system_prompt(&SystemPromptParts {
             system_prompt: None,
             skill: Some("控制规则内容"),
-            user_card: Some("用户卡内容"),
+            user_card: Some("主角卡内容"),
             persona: "  人设内容  ",
             worldbook: Some("世界书内容"),
             memory_rules: Some("记忆表规则内容"),
@@ -175,7 +175,7 @@ mod tests {
         assert!(prompt.starts_with(BASE_ROLEPLAY_PROMPT));
         let positions = [
             "控制规则内容",
-            "用户卡内容",
+            "主角卡内容",
             "人设内容",
             "世界书内容",
             "记忆表规则内容",
@@ -184,7 +184,7 @@ mod tests {
         ]
         .map(|needle| prompt.find(needle).unwrap());
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{positions:?}");
-        assert!(prompt.contains("【用户卡】\n用户卡内容"));
+        assert!(prompt.contains("【主角卡】\n主角卡内容"));
         assert!(prompt.contains("【人设】\n人设内容"));
         assert!(prompt.contains("【世界书】\n世界书内容"));
     }
