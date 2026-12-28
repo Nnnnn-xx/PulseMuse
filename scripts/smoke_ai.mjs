@@ -1986,8 +1986,8 @@ async function runPhase2(ctx, ids) {
       canvasHeight: document.getElementById('aiHudCanvas').getBoundingClientRect().height,
     };
   })()`);
-  assert(hudPanel.backgroundImage.includes("gradient"), `HUD panel uses light pink gradient: ${hudPanel.backgroundImage}`);
-  eq(hudPanel.pink, "#e83e8c", "HUD accent uses previous light pink");
+  assert(hudPanel.backgroundImage.includes("gradient"), `HUD panel uses blue gradient: ${hudPanel.backgroundImage}`);
+  eq(hudPanel.pink, "#2563eb", "HUD accent uses blue");
   assert(hudPanel.canvasWidth > 0 && hudPanel.canvasHeight > 0, `HUD waveform canvas visible: ${JSON.stringify(hudPanel)}`);
   await waitExpr(main, `document.getElementById('aiHudTables').children.length >= 9`, 5000, "HUD shows memory tables");
   assert((await getText(main, "aiHudTables")).includes("主角信息"), "HUD shows memory table names");
@@ -2332,12 +2332,12 @@ async function runPhase2(ctx, ids) {
   await closeAiSettings(main);
   await selectSession(main, secondId);
   await waitExpr(main, `document.getElementById('aiWorldbookChip').textContent === '无世界书'`, 4000, "second session active for auto tests");
-  await waitExpr(main, `document.querySelector('#aiMessages .ai-chat-empty') !== null`, 5000, "second session empty");
+  await waitExpr(main, `document.querySelectorAll('#aiMessages .ai-msg').length === 1 && document.querySelector('#aiMessages .ai-layer')?.textContent === '#0' && document.getElementById('aiMessages').textContent.includes('星海大学教学楼走廊')`, 5000, "second session shows built-in opening line at layer #0");
   const autoStartLog = fake.requests.length;
 
   await setChatInput(main, "自动整理第一句测试");
   await click(main, "aiSendBtn");
-  await waitChatIdle(main, 2, 12000, "auto test first reply complete");
+  await waitChatIdle(main, 3, 12000, "auto test first reply complete");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').textContent.includes('正在整理记忆') && document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'busy'`, 5000, "auto memory update running visible");
   assert((await main.evaluate("document.getElementById('aiMemoryUpdateBtn').disabled")) === true, "manual memory update disabled while auto running");
   await setChatInput(main, "等待整理时发送第二句");
@@ -2354,7 +2354,7 @@ async function runPhase2(ctx, ids) {
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "auto memory update success before second send");
   await waitExpr(main, `document.getElementById('aiSendBtn').disabled === false`, 5000, "send enabled after memory update");
   await click(main, "aiSendBtn");
-  await waitChatIdle(main, 4, 20000, "second reply completes after memory update");
+  await waitChatIdle(main, 5, 20000, "second reply completes after memory update");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "auto memory update success after second reply");
   let kinds = fake.requests.slice(autoStartLog).map((r) => r.kind);
   eq(kinds.join(","), "main,mem,main,mem", "auto update background request order");
@@ -2363,7 +2363,7 @@ async function runPhase2(ctx, ids) {
   // Forced failure -> retry/skip buttons, blocked send preserves input, skip continues.
   await setChatInput(main, "FAILMEM 触发记忆失败");
   await click(main, "aiSendBtn");
-  await waitChatIdle(main, 6, 15000, "third reply before memory failure");
+  await waitChatIdle(main, 7, 15000, "third reply before memory failure");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'error' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆整理失败')`, 10000, "auto memory failure shown");
   await waitExpr(main, `!document.getElementById('aiMemoryRetryBtn').hidden && document.getElementById('aiMemoryRetryBtn').textContent === '重试更新' && !document.getElementById('aiMemorySkipBtn').hidden && document.getElementById('aiMemorySkipBtn').textContent === '跳过并继续发送'`, 5000, "retry and skip buttons visible");
   const SKIP_TEXT = "失败后继续发送的消息";
@@ -2377,11 +2377,11 @@ async function runPhase2(ctx, ids) {
     retryHidden: document.getElementById('aiMemoryRetryBtn').hidden,
     skipHidden: document.getElementById('aiMemorySkipBtn').hidden,
   })`);
-  eq(blockedSkipUi.count, 6, "blocked send adds no messages on memory failure");
+  eq(blockedSkipUi.count, 7, "blocked send adds no messages on memory failure");
   eq(blockedSkipUi.input, SKIP_TEXT, "blocked memory failure preserves input");
   assert(!blockedSkipUi.streaming && !blockedSkipUi.retryHidden && !blockedSkipUi.skipHidden, "memory failure retains retry/skip");
   await click(main, "aiMemorySkipBtn");
-  await waitChatIdle(main, 8, 20000, "skip continues sending preserved message");
+  await waitChatIdle(main, 9, 20000, "skip continues sending preserved message");
   await waitExpr(main, `document.getElementById('aiInput').value === ''`, 5000, "input cleared after skip flow");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "post-skip auto memory update succeeds");
   kinds = fake.requests.slice(autoStartLog).map((r) => r.kind);
@@ -2391,7 +2391,7 @@ async function runPhase2(ctx, ids) {
   // Second forced failure -> retry succeeds, input preserved, resend works.
   await setChatInput(main, "FAILMEM2 再次触发失败");
   await click(main, "aiSendBtn");
-  await waitChatIdle(main, 10, 15000, "fourth reply before second memory failure");
+  await waitChatIdle(main, 11, 15000, "fourth reply before second memory failure");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'error' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆整理失败')`, 10000, "second memory failure shown");
   const RETRY_TEXT = "重试后继续发送的消息";
   await setChatInput(main, RETRY_TEXT);
@@ -2401,9 +2401,9 @@ async function runPhase2(ctx, ids) {
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功') && document.getElementById('aiMemoryRetryBtn').hidden`, 12000, "retry memory update succeeded");
   const afterRetry = await main.evaluate(`({ input: document.getElementById('aiInput').value, count: document.querySelectorAll('#aiMessages .ai-msg').length })`);
   eq(afterRetry.input, RETRY_TEXT, "retry preserves typed message");
-  eq(afterRetry.count, 10, "retry alone does not send/drop messages");
+  eq(afterRetry.count, 11, "retry alone does not send/drop messages");
   await click(main, "aiSendBtn");
-  await waitChatIdle(main, 12, 20000, "resend after retry completes");
+  await waitChatIdle(main, 13, 20000, "resend after retry completes");
   await waitExpr(main, `document.getElementById('aiInput').value === ''`, 5000, "input cleared after retry resend");
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "post-retry auto update succeeds");
   kinds = fake.requests.slice(autoStartLog).map((r) => r.kind);
@@ -2416,7 +2416,7 @@ async function runPhase2(ctx, ids) {
   eq(autoDbState[0].processed_layers, 12, "second session processed layers 12");
   eq(autoDbState[0].skipped_count, 1, "second session skipped count 1");
   const secondMsgRows = await ctx.dbAll("SELECT COUNT(*) AS n FROM messages WHERE session_id = ?", [secondId]);
-  eq(Number(secondMsgRows[0].n), 12, "second session persisted 12 messages");
+  eq(Number(secondMsgRows[0].n), 13, "second session persisted 13 messages");
   step("memory failure retry succeeds and resend works", "12 messages, skipped=1, idle");
 
   // Final main-session send to flush auto memory and leave schedule idle before restart.
@@ -2489,7 +2489,7 @@ async function runPhase2(ctx, ids) {
   assert(main.errors.length === 0, `phase2 main console/page errors: ${JSON.stringify(main.errors)}`);
   assert(mem.errors.length === 0, `phase2 memory console/page errors: ${JSON.stringify(mem.errors)}`);
   step("phase 2 complete: no console/page errors", "main=0, memory=0");
-  return { mainMessages: 18, secondMessages: 12, mainId, secondId };
+  return { mainMessages: 18, secondMessages: 13, secondLayers: 12, mainId, secondId };
 }
 
 // ---------------------------------------------------------------------------
@@ -2633,7 +2633,7 @@ async function runPhase3(ctx, ids, expected) {
   eq(mainSchedule.state, "idle", "DB main schedule idle");
   eq(mainSchedule.processed_layers, expected.mainMessages, "DB main processed layers");
   eq(secondSchedule.state, "idle", "DB second schedule idle");
-  eq(secondSchedule.processed_layers, expected.secondMessages, "DB second processed layers");
+  eq(secondSchedule.processed_layers, expected.secondLayers, "DB second processed layers");
   eq(secondSchedule.skipped_count, 1, "DB second skipped count");
   step("DB persistence checks", "sessions/personas/worldbooks/messages/memory/schedule");
 }

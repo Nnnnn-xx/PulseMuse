@@ -32,6 +32,14 @@ pub const MAX_TOOL_ROUNDS: usize = 20;
 
 /// 内置人设卡：首次启动时写入人设列表，之后可由用户自由编辑或删除。
 pub const BUILTIN_PERSONA_NAME: &str = "夏澄";
+pub const BUILTIN_PERSONA_OPENING: &str = r#"2026-09-01 08:40 周二 · 星海大学教学楼走廊
+
+夏澄抱着课本从楼梯口探出头，看见你站在教室门口，眼睛先亮了一下，又立刻压住嘴角，慢悠悠走过来，用课本轻轻碰了碰你的胳膊。
+
+“喂，杂鱼。站在这里发什么呆？该不会是在等我吧？”
+
+她说完自己先别开脸，耳尖有点红，又忍不住回头看你，声音压低了一点：“……走了，要迟到了。”"#;
+
 pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与{{Username}}从小一起长大的青梅竹马，也是大学同班同学。你暗恋{{Username}}很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看{{Username}}窘迫、被反击时会脸红结巴，但本质亲昵且在意{{Username}}。
 
 外貌：娇小可爱，长发，常穿宽松卫衣或短裙；笑起来带点坏心眼。
@@ -158,8 +166,8 @@ fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
     }
     let now = now_ts();
     conn.execute(
-        "INSERT INTO personas (name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
-        rusqlite::params![BUILTIN_PERSONA_NAME, BUILTIN_PERSONA_CONTENT, now],
+        "INSERT INTO personas (name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+        rusqlite::params![BUILTIN_PERSONA_NAME, BUILTIN_PERSONA_CONTENT, BUILTIN_PERSONA_OPENING, now],
     )
     .map_err(|e| format!("写入内置人设失败：{e}"))?;
     conn.execute(
@@ -167,6 +175,32 @@ fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
         [],
     )
     .map_err(|e| format!("记录内置人设状态失败：{e}"))?;
+    Ok(())
+}
+
+fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), String> {
+    let done: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'builtin_persona_opening_v1'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("读取内置人设开场白状态失败：{e}"))?;
+    if done.is_some() {
+        return Ok(());
+    }
+    let now = now_ts();
+    conn.execute(
+        "UPDATE personas SET opening = ?1, updated_at = ?2 WHERE name = ?3 AND opening = ''",
+        rusqlite::params![BUILTIN_PERSONA_OPENING, now, BUILTIN_PERSONA_NAME],
+    )
+    .map_err(|e| format!("更新内置人设开场白失败：{e}"))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('builtin_persona_opening_v1', '1')",
+        [],
+    )
+    .map_err(|e| format!("记录内置人设开场白状态失败：{e}"))?;
     Ok(())
 }
 
@@ -285,6 +319,7 @@ impl AiService {
             "is_opening INTEGER NOT NULL DEFAULT 0",
         )?;
         seed_builtin_persona(&conn)?;
+        seed_builtin_persona_opening(&conn)?;
         memory::init_schema(&conn)?;
         init_schedule_schema(&conn)?;
         recover_schedule_rows(&conn, &config_path)?;

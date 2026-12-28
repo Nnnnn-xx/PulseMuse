@@ -1244,7 +1244,7 @@
   function drawHudGraphGrid(ctx, w, h, padL, padR, padT, padB) {
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
-    ctx.strokeStyle = hudColor("--hud-grid", "rgba(180, 35, 106, 0.10)");
+    ctx.strokeStyle = hudColor("--hud-grid", "rgba(37, 99, 235, 0.10)");
     ctx.lineWidth = 1;
     for (let i = 1; i <= 4; i += 1) {
       const y = padT + (plotH * i) / 4;
@@ -1269,7 +1269,11 @@
     for (const [x, y] of points) ctx.lineTo(x, y);
     ctx.lineTo(points.length ? points[points.length - 1][0] : w, bottom);
     ctx.closePath();
-    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(232, 62, 140, 0.14)");
+    const topY = points.reduce((minY, [, y]) => Math.min(minY, y), bottom);
+    const gradient = ctx.createLinearGradient(0, topY, 0, bottom);
+    gradient.addColorStop(0, hudColor("--hud-wave-fill", "rgba(37, 99, 235, 0.22)"));
+    gradient.addColorStop(1, hudColor("--hud-wave-fill-end", "rgba(37, 99, 235, 0)"));
+    ctx.fillStyle = gradient;
     ctx.fill();
 
     ctx.beginPath();
@@ -1278,8 +1282,8 @@
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = active
-      ? hudColor("--hud-wave-line", "#e83e8c")
-      : hudColor("--hud-muted", "rgba(180, 35, 106, 0.45)");
+      ? hudColor("--hud-wave-line", "#2563eb")
+      : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
     ctx.lineWidth = 2.5;
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
@@ -1356,13 +1360,13 @@
     drawHudWavePath(ctx, w, h, points, recentActive, padT + plotH);
 
     ctx.fillStyle = recentActive
-      ? hudColor("--hud-wave-line", "#e83e8c")
-      : hudColor("--hud-muted", "rgba(180, 35, 106, 0.45)");
+      ? hudColor("--hud-wave-line", "#2563eb")
+      : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
     ctx.beginPath();
     ctx.arc(currentX, currentY, 3, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = hudColor("--hud-muted", "rgba(180, 35, 106, 0.55)");
+    ctx.fillStyle = hudColor("--hud-muted", "rgba(37, 99, 235, 0.55)");
     ctx.font = '10px "Segoe UI", "Noto Sans SC", sans-serif';
     ctx.textBaseline = "top";
     const labels = [
