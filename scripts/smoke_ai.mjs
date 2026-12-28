@@ -1947,6 +1947,17 @@ async function runPhase2(ctx, ids) {
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("\"queued\":true")), "stop tool result queued until reply display");
   assert(toolMainReqs[1].tools.join(",") === "vibrate,wave,stop,get_status,table_list,table_describe,table_read", "main tools remain read-only on followup");
   await waitExpr(main, `!document.getElementById('aiControlStatus').hidden && document.getElementById('aiControlStatus').dataset.tone === 'ok' && document.getElementById('aiControlText').textContent.includes('已停止')`, 5000, "AI control status bar shows applied stop after reply");
+  const hudBar = await main.evaluate(`(() => {
+    const bar = document.getElementById('aiControlStatus');
+    const mini = document.getElementById('aiHudMiniCanvas');
+    return {
+      background: getComputedStyle(bar).backgroundColor,
+      miniWidth: mini.getBoundingClientRect().width,
+      miniHeight: mini.getBoundingClientRect().height,
+    };
+  })()`);
+  eq(hudBar.background, "rgb(228, 97, 143)", "HUD bar uses requested pink #e4618f");
+  assert(hudBar.miniWidth > 0 && hudBar.miniHeight > 0, `HUD mini waveform visible: ${JSON.stringify(hudBar)}`);
   await click(main, "aiControlStatus");
   await waitExpr(main, `!document.getElementById('aiHudPanel').hidden && document.getElementById('aiHudTables').children.length >= 9 && document.getElementById('aiHudCanvas').width > 0`, 5000, "HUD expands with waveform canvas and memory tables");
   assert((await getText(main, "aiHudTables")).includes("主角信息"), "HUD shows memory table names");

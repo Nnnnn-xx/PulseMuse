@@ -142,6 +142,7 @@
   const aiHudTitle = $("aiHudTitle");
   const aiHudOpenMemory = $("aiHudOpenMemory");
   const aiHudCanvas = $("aiHudCanvas");
+  const aiHudMiniCanvas = $("aiHudMiniCanvas");
   const aiHudCountdown = $("aiHudCountdown");
   const aiHudLevel = $("aiHudLevel");
   const aiHudRemaining = $("aiHudRemaining");
@@ -324,6 +325,8 @@
   let aiUsageInputTimer = null;
   let aiControlState = null;
   let aiHudExpanded = false;
+  let aiHudMiniRaf = 0;
+  let aiHudMiniActive = false;
   let aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
   const pendingControlRequests = new Map();
   let aiHudMemoryRequestSeq = 0;
@@ -1192,7 +1195,7 @@
   }
 
   function drawHudGrid(ctx, w, h) {
-    ctx.strokeStyle = hudColor("--hud-grid", "rgba(255, 95, 162, 0.10)");
+    ctx.strokeStyle = hudColor("--hud-grid", "rgba(228, 97, 143, 0.10)");
     ctx.lineWidth = 1;
     for (let i = 1; i < 8; i += 1) {
       const x = (w * i) / 8;
@@ -1216,7 +1219,7 @@
     for (const [x, y] of points) ctx.lineTo(x, y);
     ctx.lineTo(w, h);
     ctx.closePath();
-    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(255, 95, 162, 0.12)");
+    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(228, 97, 143, 0.16)");
     ctx.fill();
 
     ctx.beginPath();
@@ -1225,8 +1228,8 @@
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = active
-      ? hudColor("--hud-wave-line", "#ff5fa2")
-      : hudColor("--hud-muted", "rgba(255, 143, 192, 0.45)");
+      ? hudColor("--hud-wave-line", "#e4618f")
+      : hudColor("--hud-muted", "rgba(228, 97, 143, 0.45)");
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     ctx.stroke();
@@ -1234,13 +1237,13 @@
 
   function drawHudPlayhead(ctx, h, playhead, sampleStrength) {
     if (playhead == null) return;
-    ctx.strokeStyle = hudColor("--hud-playhead", "rgba(255, 209, 230, 0.75)");
+    ctx.strokeStyle = hudColor("--hud-playhead", "rgba(243, 183, 207, 0.75)");
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(playhead, 8);
     ctx.lineTo(playhead, h - 8);
     ctx.stroke();
-    ctx.fillStyle = hudColor("--hud-dot", "#ffd1e6");
+    ctx.fillStyle = hudColor("--hud-dot", "#e4618f");
     ctx.beginPath();
     ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
     ctx.fill();
@@ -1318,7 +1321,118 @@
     drawHudPlayhead(ctx, h, playhead, sampleStrength);
   }
 
-  function deriveAiHudView(control, wave) {
+  function hudVibrationState(deviceState, control, wave) {
+    if (deviceState && deviceState.sound_on) {
+      const level = Math.max(0, Math.min(1, Number(deviceState.level) / 50));
+      return { strength: level, active: Boolean(deviceState.sound_running) || level > 0 };
+    }
+    if (!control || control.error || control.action === "stop") {
+      return { strength: 0, active: false };
+    }
+    if (control.action === "vibrate") {
+      const level = Math.max(0, Math.min(1, Number(control.level) / 50));
+      const seconds = Number(control.seconds);
+      const timed = Number.isFinite(seconds) && seconds > 0;
+      if (timed && !(wave && wave.active)) return { strength: 0, active: false };
+      return { strength: level, active: true };
+    }
+    if (control.action === "wave") {
+      if (!(wave && wave.active)) return { strength: 0, active: false };
+      return {
+        strength: Math.max(0, Math.min(1, Number(wave.strength) / 100)),
+        active: true,
+      };
+    }
+    return { strength: 0, active: false };
+  }
+
+  function drawAiHudMiniWave(phase) {
+    if (!aiHudMiniCanvas) return;
+    const rect = aiHudMiniCanvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(rect.width * dpr));
+    const height = Math.max(1, Math.floor(rect.height * dpr));
+    if (aiHudMiniCanvas.width !== width || aiHudMiniCanvas.height !== height) {
+      aiHudMiniCanvas.width = width;
+      aiHudMiniCanvas.height = height;
+    }
+    const ctx = aiHudMiniCanvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+    const wave = (state && state.wave) || EMPTY_WAVE;
+    const vibration = hudVibrationState(state, aiControlState, wave);
+    const mid = h / 2;
+    const amp = vibration.active
+      ? Math.max(2.5, vibration.strength * (h / 2 - 3))
+      : 1.5;
+    const speed = vibration.active ? 5 + vibration.strength * 9 : 0;
+    const t = phase * speed;
+    const points = [];
+    for (let x = 0; x <= w; x += 2) {
+      const p = x / w;
+      const envelope = Math.sin(Math.PI * p);
+      const y =
+        mid +
+        Math.sin(p * Math.PI * 4 + t) *
+          amp *
+          envelope *
+          (0.75 + 0.25 * Math.sin(p * Math.PI * 2 - t * 0.6));
+      points.push([x, y]);
+    }
+    if (vibration.active) {
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      points.forEach(([x, y]) => ctx.lineTo(x, y));
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fillStyle = hudColor("--hud-bar-wave-fill", "rgba(43, 18, 32, 0.14)");
+      ctx.fill();
+    }
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = vibration.active
+      ? hudColor("--hud-bar-fg", "#2b1220")
+      : hudColor("--hud-bar-fg-muted", "rgba(43, 18, 32, 0.72)");
+    ctx.lineWidth = vibration.active ? 2 : 1.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  }
+
+  function stopAiHudMiniAnimation() {
+    if (aiHudMiniRaf) cancelAnimationFrame(aiHudMiniRaf);
+    aiHudMiniRaf = 0;
+  }
+
+  function syncAiHudMiniAnimation(active) {
+    const reduced =
+      window.matchMedia &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!active || reduced) {
+      stopAiHudMiniAnimation();
+      drawAiHudMiniWave(0);
+      return;
+    }
+    if (aiHudMiniRaf) return;
+    const tick = (now) => {
+      if (!aiHudMiniActive) {
+        aiHudMiniRaf = 0;
+        return;
+      }
+      drawAiHudMiniWave(now / 1000);
+      aiHudMiniRaf = requestAnimationFrame(tick);
+    };
+    aiHudMiniRaf = requestAnimationFrame(tick);
+  }
+
+  function deriveAiHudView(deviceState, control, wave) {
     const view = {
       tone: "idle",
       summary: "待机",
@@ -1329,6 +1443,19 @@
       loopText: "关",
       countdown: "--",
     };
+    if (deviceState && deviceState.sound_on) {
+      const level = Math.round(Number(deviceState.level) || 0);
+      return {
+        ...view,
+        tone: "ok",
+        summary: `声音共鸣中 · 强度 ${level} / 50`,
+        title: "声音共鸣中",
+        mode: "声音共鸣",
+        levelText: `${level} / 50`,
+        remainingText: "持续",
+        countdown: "∞",
+      };
+    }
     if (control && control.error) {
       return { ...view, tone: "error", summary: `控制失败：${control.error}`, title: "控制失败", mode: "错误" };
     }
@@ -1413,13 +1540,15 @@
       aiControlStatus.hidden = true;
       aiControlStatus.dataset.tone = "";
       aiControlText.textContent = "";
+      aiHudMiniActive = false;
+      stopAiHudMiniAnimation();
       return;
     }
     aiHud.hidden = false;
     aiControlStatus.hidden = false;
     const control = aiControlState;
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
-    const view = deriveAiHudView(control, wave);
+    const view = deriveAiHudView(deviceState, control, wave);
     aiControlStatus.dataset.tone = view.tone;
     aiControlText.textContent = view.summary;
     aiHudTitle.textContent = view.title;
@@ -1429,6 +1558,10 @@
     aiHudLoop.textContent = view.loopText;
     aiHudCountdown.textContent = view.countdown;
     drawAiHudWave(deviceState, control, wave);
+    const vibration = hudVibrationState(deviceState, control, wave);
+    aiHudMiniActive = vibration.active;
+    drawAiHudMiniWave(performance.now() / 1000);
+    syncAiHudMiniAnimation(vibration.active);
   }
 
   async function loadAiHudRows(tableId) {
