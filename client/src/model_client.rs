@@ -213,7 +213,9 @@ pub fn is_context_length_error(text: &str) -> bool {
 pub fn api_error_message(status: u16, body: &str) -> String {
     let detail = extract_api_error(body);
     if is_context_length_error(&detail) {
-        format!("模型上下文超长（HTTP {status}）：{detail}")
+        format!(
+            "模型上下文超长（HTTP {status}）：{detail}。请降低上下文预算或切换上下文更长的模型。"
+        )
     } else {
         format!("模型接口请求失败（HTTP {status}）：{detail}")
     }
@@ -307,7 +309,9 @@ fn apply_sse_payload(
     if let Some(error) = value.get("error") {
         let detail = error_detail_from_value(error);
         if is_context_length_error(&detail) {
-            return Err(format!("模型上下文超长：{detail}"));
+            return Err(format!(
+                "模型上下文超长：{detail}。请降低上下文预算或切换上下文更长的模型。"
+            ));
         }
         return Err(format!("模型接口返回错误：{detail}"));
     }

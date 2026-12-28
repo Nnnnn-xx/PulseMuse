@@ -1997,7 +1997,7 @@ async function runPhase2(ctx, ids) {
   // Add long chronicle row and set full injection (for budget compression test).
   await selectMemoryTable(mem, "chronicle");
   await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 0`, 4000, "chronicle initially empty");
-  const longChronicle = "长".repeat(620) + "压缩测试标记";
+  const longChronicle = "长".repeat(580) + "压缩测试标记";
   await addMemoryDraft(
     mem,
     {

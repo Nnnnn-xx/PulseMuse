@@ -15,7 +15,7 @@ mod sound;
 mod tools;
 mod wave;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -25,6 +25,11 @@ use controller::Controller;
 use memory::MemoryWriteMode;
 use model_client::HttpModelClient;
 use settings::{default_ai_db_path, default_config_path};
+
+#[derive(Default)]
+struct MemoryWindowState {
+    session_id: Mutex<Option<i64>>,
+}
 
 #[tauri::command]
 fn get_state(controller: State<'_, Controller>) -> Value {
@@ -297,10 +302,12 @@ fn require_session(ai: &AiService, session_id: i64) -> Result<(), String> {
 #[tauri::command]
 async fn memory_open_window(
     app: tauri::AppHandle,
+    state: State<'_, MemoryWindowState>,
     ai: State<'_, AiService>,
     session_id: i64,
 ) -> Result<Value, String> {
     require_session(&ai, session_id)?;
+    *state.session_id.lock().unwrap() = Some(session_id);
     if let Some(window) = app.get_webview_window("memory") {
         window
             .emit("memory_session_changed", json!({ "session_id": session_id }))
@@ -322,6 +329,11 @@ async fn memory_open_window(
         .build()
         .map_err(|e| format!("打开记忆表窗口失败：{e}"))?;
     Ok(json!({ "ok": true, "session_id": session_id, "reused": false }))
+}
+
+#[tauri::command]
+fn memory_current_session(state: State<'_, MemoryWindowState>) -> Option<i64> {
+    *state.session_id.lock().unwrap()
 }
 
 #[tauri::command]
@@ -356,6 +368,19 @@ fn memory_upsert_rows(
     rows: Vec<Value>,
 ) -> Result<Value, String> {
     let value = ai.memory_upsert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)?;
+    let _ = app.emit("memory_tables_changed", json!({ "session_id": session_id }));
+    Ok(value)
+}
+
+#[tauri::command]
+fn memory_insert_rows(
+    app: tauri::AppHandle,
+    ai: State<'_, AiService>,
+    session_id: i64,
+    table_id: String,
+    rows: Vec<Value>,
+) -> Result<Value, String> {
+    let value = ai.memory_insert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)?;
     let _ = app.emit("memory_tables_changed", json!({ "session_id": session_id }));
     Ok(value)
 }
@@ -437,6 +462,7 @@ fn main() {
     let config_path = default_config_path();
     tauri::Builder::default()
         .manage(managed)
+        .manage(MemoryWindowState::default())
         .setup(move |app| {
             let sink = Arc::new(TauriEventSink::new(app.handle().clone()));
             let model = Arc::new(HttpModelClient::new());
@@ -482,10 +508,12 @@ fn main() {
             ai_stop,
             ai_regenerate,
             memory_open_window,
+            memory_current_session,
             memory_list_tables,
             memory_describe_table,
             memory_table_rows,
             memory_upsert_rows,
+            memory_insert_rows,
             memory_delete_rows,
             memory_set_injection_mode,
             memory_injection_mode,

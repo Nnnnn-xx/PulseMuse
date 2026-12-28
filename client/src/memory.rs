@@ -217,8 +217,6 @@ impl UniqueKey {
 pub struct MemoryTableDef {
     pub id: &'static str,
     pub name: &'static str,
-    #[allow(dead_code)]
-    pub template_key: &'static str,
     pub columns: Vec<ColumnDef>,
     pub unique_key: UniqueKey,
     pub single_row: bool,
@@ -622,7 +620,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "protagonist_info",
             name: "主角信息表",
-            template_key: "sheet_protagonist",
             columns: vec![
                 str_col("姓名", 50, true),
                 str_col("性别", 20, true),
@@ -646,12 +643,11 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "romance_targets",
             name: "恋爱对象表",
-            template_key: "sheet_romance_targets",
             columns: vec![
                 str_col("姓名", 50, true),
                 str_col("性别", 20, false),
                 with_format(str_col("生日", 10, false), Format::Birthday),
-                text_col("一句话介绍", 40, false, ColumnDefault::Empty),
+                text_col("一句话介绍", 30, false, ColumnDefault::Empty),
                 text_col("外貌特征", 200, false, ColumnDefault::Empty),
                 text_col("身份", 40, false, ColumnDefault::Empty),
                 text_col("语言风格和口癖", 300, false, ColumnDefault::Empty),
@@ -659,7 +655,7 @@ fn build_tables() -> Vec<MemoryTableDef> {
                     text_col("对主角态度", 80, false, ColumnDefault::Empty),
                     Format::Attitude,
                 ),
-                text_col("过往经历", 1200, false, ColumnDefault::Empty),
+                text_col("过往经历", 1000, false, ColumnDefault::Empty),
                 text_col("最近亲密互动", 50, false, ColumnDefault::Empty),
             ],
             unique_key: UniqueKey::Name("姓名"),
@@ -673,12 +669,11 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "important_characters",
             name: "重要角色表",
-            template_key: "sheet_important_non_romance",
             columns: vec![
                 str_col("姓名", 50, true),
                 str_col("性别", 20, true),
                 with_format(str_col("生日", 10, false), Format::Birthday),
-                text_col("一句话介绍", 40, true, ColumnDefault::Empty),
+                text_col("一句话介绍", 30, true, ColumnDefault::Empty),
                 text_col("外貌特征", 200, true, ColumnDefault::Empty),
                 text_col("身份", 40, true, ColumnDefault::Empty),
                 text_col("语言风格和口癖", 300, false, ColumnDefault::Empty),
@@ -686,7 +681,7 @@ fn build_tables() -> Vec<MemoryTableDef> {
                     text_col("对主角态度", 80, false, ColumnDefault::Empty),
                     Format::Attitude,
                 ),
-                text_col("过往经历", 1200, true, ColumnDefault::Empty),
+                text_col("过往经历", 1000, true, ColumnDefault::Empty),
             ],
             unique_key: UniqueKey::Name("姓名"),
             single_row: false,
@@ -699,7 +694,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "character_relations",
             name: "人物关系表",
-            template_key: "sheet_char_relations",
             columns: vec![
                 str_col("人物A", 50, true),
                 str_col("人物B", 50, true),
@@ -719,7 +713,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "present_characters",
             name: "在场角色表",
-            template_key: "sheet_chars",
             columns: vec![
                 str_col("姓名", 50, true),
                 text_col("当前状态", 300, true, ColumnDefault::Empty),
@@ -748,7 +741,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "instant_physiology",
             name: "即时生理反应表",
-            template_key: "sheet_status_bar",
             columns: vec![
                 str_col("姓名", 50, true),
                 text_col("胸部", 30, true, ColumnDefault::Empty),
@@ -777,7 +769,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "nsfw_info",
             name: "NSFW信息表",
-            template_key: "sheet_nsfw_info",
             columns: vec![
                 str_col("姓名", 50, true),
                 text_col("身高/体重", 40, true, ColumnDefault::Empty),
@@ -806,7 +797,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "romance_diary",
             name: "恋爱日记表",
-            template_key: "sheet_romance_diary",
             columns: vec![
                 str_col("写作角色", 50, true),
                 text_col("关联角色", 100, true, ColumnDefault::Empty),
@@ -828,12 +818,11 @@ fn build_tables() -> Vec<MemoryTableDef> {
         MemoryTableDef {
             id: "chronicle",
             name: "纪要表",
-            template_key: "sheet_summary",
             columns: vec![
                 with_format(str_col("编码索引", 10, true), Format::ChronicleCode),
                 with_format(str_col("时间跨度", 40, false), Format::TimeSpan),
-                text_col("概览", 80, false, ColumnDefault::Empty),
-                text_col("纪要", 750, false, ColumnDefault::Empty),
+                text_col("概览", 40, false, ColumnDefault::Empty),
+                text_col("纪要", 600, false, ColumnDefault::Empty),
                 text_col("重要对话", 500, false, ColumnDefault::Empty),
             ],
             unique_key: UniqueKey::Code("编码索引"),
@@ -1749,6 +1738,28 @@ pub fn upsert_rows(
     rows: &[Value],
     mode: MemoryWriteMode,
 ) -> Result<Value, String> {
+    upsert_rows_inner(conn, session_id, table_id, rows, mode, false)
+}
+
+/// 仅插入新行；唯一键已存在或单行表已有行时返回错误，不更新已有行。
+pub fn insert_rows(
+    conn: &Connection,
+    session_id: i64,
+    table_id: &str,
+    rows: &[Value],
+    mode: MemoryWriteMode,
+) -> Result<Value, String> {
+    upsert_rows_inner(conn, session_id, table_id, rows, mode, true)
+}
+
+fn upsert_rows_inner(
+    conn: &Connection,
+    session_id: i64,
+    table_id: &str,
+    rows: &[Value],
+    mode: MemoryWriteMode,
+    insert_only: bool,
+) -> Result<Value, String> {
     let def = table_def(table_id)?;
     if rows.is_empty() {
         return Err("rows 必须是非空数组".into());
@@ -1801,6 +1812,23 @@ pub fn upsert_rows(
                     row_id_hit.or(key_hit)
                 }
             };
+            if insert_only {
+                if let Some(existing_id) = target {
+                    if def.single_row {
+                        return Err(format!(
+                            "{} 只允许单行，已存在 row_id={existing_id}",
+                            def.name
+                        ));
+                    }
+                    let value = unique_key_value_desc(def, &input_fields);
+                    let detail = if value.is_empty() {
+                        format!("row_id={existing_id}")
+                    } else {
+                        format!("唯一键值{value}已存在（row_id={existing_id}）")
+                    };
+                    return Err(format!("{} 不能新增重复行：{detail}", def.name));
+                }
+            }
             let is_update = target.is_some();
             match mode {
                 MemoryWriteMode::AiNormal => {
@@ -2552,6 +2580,27 @@ mod tests {
 
     fn sample_row(_def: &MemoryTableDef, row_id: i64, pairs: &[(&str, Value)]) -> StoredRow {
         StoredRow::new(row_id, 1, map_of(pairs))
+    }
+
+    #[test]
+    fn documented_length_limits_match_column_constraints() {
+        let cases = [
+            ("romance_targets", "一句话介绍", 30),
+            ("romance_targets", "过往经历", 1000),
+            ("important_characters", "一句话介绍", 30),
+            ("important_characters", "过往经历", 1000),
+            ("chronicle", "概览", 40),
+            ("chronicle", "纪要", 600),
+        ];
+        for (table_id, column, expected) in cases {
+            let def = table_def(table_id).unwrap();
+            let col = def.column(column).unwrap();
+            assert_eq!(
+                col.max_len,
+                Some(expected),
+                "{table_id}.{column} max_len should match documented rule"
+            );
+        }
     }
 
     #[test]

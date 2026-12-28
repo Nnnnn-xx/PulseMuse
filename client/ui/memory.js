@@ -75,6 +75,9 @@
         invoke("memory_table_rows", { sessionId: sessionIdArg, tableId }),
       memory_upsert_rows: (sessionIdArg, tableId, rowsArg) =>
         invoke("memory_upsert_rows", { sessionId: sessionIdArg, tableId, rows: rowsArg }),
+      memory_insert_rows: (sessionIdArg, tableId, rowsArg) =>
+        invoke("memory_insert_rows", { sessionId: sessionIdArg, tableId, rows: rowsArg }),
+      memory_current_session: () => invoke("memory_current_session"),
       memory_delete_rows: (sessionIdArg, tableId, rowIds) =>
         invoke("memory_delete_rows", { sessionId: sessionIdArg, tableId, rowIds }),
       memory_set_injection_mode: (sessionIdArg, tableId, mode) =>
@@ -414,25 +417,29 @@
     }
   }
 
+  function applySessionId(next) {
+    if (!Number.isInteger(next) || next <= 0 || next === sessionId) return false;
+    sessionId = next;
+    selectedTableId = null;
+    tableDef = null;
+    rows = [];
+    draft = null;
+    selectSeq += 1;
+    try {
+      history.replaceState(null, "", `memory.html?session_id=${sessionId}`);
+    } catch (err) {
+      // ignore history failures
+    }
+    return true;
+  }
+
   async function setupSessionListener() {
     if (!window.__TAURI__ || !window.__TAURI__.event || !window.__TAURI__.event.listen) return;
     try {
       await window.__TAURI__.event.listen("memory_session_changed", (event) => {
         const payload = event && event.payload;
         const next = payload ? Number(payload.session_id) : NaN;
-        if (!Number.isInteger(next) || next <= 0 || next === sessionId) return;
-        sessionId = next;
-        selectedTableId = null;
-        tableDef = null;
-        rows = [];
-        draft = null;
-        selectSeq += 1;
-        try {
-          history.replaceState(null, "", `memory.html?session_id=${sessionId}`);
-        } catch (err) {
-          // ignore history failures
-        }
-        void loadSession();
+        if (applySessionId(next)) void loadSession();
       });
     } catch (err) {
       console.error(err);
@@ -539,7 +546,7 @@
         current.inputs.forEach(({ col, el }) => {
           row[col.name] = typedValue(el.value, col);
         });
-        await api.memory_upsert_rows(sessionId, tableId, [row]);
+        await api.memory_insert_rows(sessionId, tableId, [row]);
         draft = null;
         await reloadData();
         succeed(`已新增行：${tableName}`);
@@ -719,6 +726,12 @@
       return;
     }
     await setupSessionListener();
+    try {
+      const latest = Number(await api.memory_current_session());
+      applySessionId(latest);
+    } catch (err) {
+      // 旧后端或窗口首次创建时没有该命令，忽略即可
+    }
     await loadSession();
   }
 

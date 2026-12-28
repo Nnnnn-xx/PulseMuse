@@ -293,13 +293,7 @@ impl CompressionChunkBuilder {
     }
 }
 
-struct MainModelConfig {
-    base_url: String,
-    model: String,
-    api_key: String,
-}
-
-struct MemoryModelConfig {
+struct ModelConfig {
     base_url: String,
     model: String,
     api_key: String,
@@ -376,9 +370,9 @@ fn now_ts() -> i64 {
         .unwrap_or(0)
 }
 
-fn main_model_from_config(config_path: &Path) -> Value {
+fn model_section_from_config(config_path: &Path, section_name: &str) -> Value {
     let cfg = load_config(config_path);
-    let section = cfg.get("ai").and_then(|ai| ai.get("main_model"));
+    let section = cfg.get("ai").and_then(|ai| ai.get(section_name));
     let text = |key: &str| {
         section
             .and_then(|s| s.get(key))
@@ -409,57 +403,9 @@ fn read_skill(config_path: &Path) -> String {
     }
 }
 
-fn read_main_model(config_path: &Path) -> MainModelConfig {
+fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig {
     let cfg = load_config(config_path);
-    let section = cfg.get("ai").and_then(|ai| ai.get("main_model"));
-    let text = |key: &str| {
-        section
-            .and_then(|s| s.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    MainModelConfig {
-        base_url: text("base_url").trim().to_string(),
-        model: text("model").trim().to_string(),
-        api_key: text("api_key").trim().to_string(),
-    }
-}
-
-fn require_model_config(config_path: &Path) -> Result<MainModelConfig, String> {
-    let cfg = read_main_model(config_path);
-    if cfg.base_url.is_empty() {
-        return Err("请先在 AI 设置中配置主模型 Base URL".into());
-    }
-    if !(cfg.base_url.starts_with("http://") || cfg.base_url.starts_with("https://")) {
-        return Err("主模型 Base URL 需以 http:// 或 https:// 开头".into());
-    }
-    if cfg.model.is_empty() {
-        return Err("请先在 AI 设置中配置主模型名称".into());
-    }
-    Ok(cfg)
-}
-
-fn memory_model_from_config(config_path: &Path) -> Value {
-    let cfg = load_config(config_path);
-    let section = cfg.get("ai").and_then(|ai| ai.get("memory_model"));
-    let text = |key: &str| {
-        section
-            .and_then(|s| s.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string()
-    };
-    json!({
-        "base_url": text("base_url"),
-        "model": text("model"),
-        "api_key": text("api_key"),
-    })
-}
-
-fn read_memory_model(config_path: &Path) -> MemoryModelConfig {
-    let cfg = load_config(config_path);
-    let section = cfg.get("ai").and_then(|ai| ai.get("memory_model"));
+    let section = cfg.get("ai").and_then(|ai| ai.get(section_name));
     let text = |key: &str| {
         section
             .and_then(|s| s.get(key))
@@ -468,39 +414,47 @@ fn read_memory_model(config_path: &Path) -> MemoryModelConfig {
             .trim()
             .to_string()
     };
-    MemoryModelConfig {
+    ModelConfig {
         base_url: text("base_url"),
         model: text("model"),
         api_key: text("api_key"),
     }
 }
 
-fn require_memory_model_config(config_path: &Path) -> Result<MemoryModelConfig, String> {
-    let cfg = read_memory_model(config_path);
+fn require_model_config(
+    config_path: &Path,
+    section_name: &str,
+    label: &str,
+) -> Result<ModelConfig, String> {
+    let cfg = read_model_config(config_path, section_name);
     if cfg.base_url.is_empty() {
-        return Err("请先在 AI 设置中配置记忆模型 Base URL".into());
+        return Err(format!("请先在 AI 设置中配置{label} Base URL"));
     }
     if !(cfg.base_url.starts_with("http://") || cfg.base_url.starts_with("https://")) {
-        return Err("记忆模型 Base URL 需以 http:// 或 https:// 开头".into());
+        return Err(format!("{label} Base URL 需以 http:// 或 https:// 开头"));
     }
     if cfg.model.is_empty() {
-        return Err("请先在 AI 设置中配置记忆模型名称".into());
+        return Err(format!("请先在 AI 设置中配置{label}名称"));
     }
     Ok(cfg)
 }
 
-fn read_auto_ref_layers_raw(config_path: &Path) -> u64 {
+fn read_positive_u64(config_path: &Path, key: &str, default: u64) -> u64 {
     let cfg = load_config(config_path);
-    let layers = cfg
+    let value = cfg
         .get("ai")
-        .and_then(|ai| ai.get("auto_ref_layers"))
+        .and_then(|ai| ai.get(key))
         .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_AUTO_REF_LAYERS);
-    if layers == 0 {
-        DEFAULT_AUTO_REF_LAYERS
+        .unwrap_or(default);
+    if value == 0 {
+        default
     } else {
-        layers
+        value
     }
+}
+
+fn read_auto_ref_layers_raw(config_path: &Path) -> u64 {
+    read_positive_u64(config_path, "auto_ref_layers", DEFAULT_AUTO_REF_LAYERS)
 }
 
 /// 手动/自动整理参考的最近消息条数（层）；读取 `ai.auto_ref_layers`，缺省 3。
@@ -509,17 +463,11 @@ fn read_auto_ref_layers(config_path: &Path) -> usize {
 }
 
 fn read_auto_interval_layers_raw(config_path: &Path) -> u64 {
-    let cfg = load_config(config_path);
-    let layers = cfg
-        .get("ai")
-        .and_then(|ai| ai.get("auto_interval_layers"))
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_AUTO_INTERVAL_LAYERS);
-    if layers == 0 {
-        DEFAULT_AUTO_INTERVAL_LAYERS
-    } else {
-        layers
-    }
+    read_positive_u64(
+        config_path,
+        "auto_interval_layers",
+        DEFAULT_AUTO_INTERVAL_LAYERS,
+    )
 }
 
 /// 自动整理间隔层数；读取 `ai.auto_interval_layers`，缺省 2。
@@ -529,17 +477,7 @@ fn read_auto_interval_layers(config_path: &Path) -> usize {
 
 /// 上下文预算（tokens）；读取 `ai.context_budget`，缺省或非法时回退 500,000。
 fn read_context_budget(config_path: &Path) -> u64 {
-    let cfg = load_config(config_path);
-    let budget = cfg
-        .get("ai")
-        .and_then(|ai| ai.get("context_budget"))
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_CONTEXT_BUDGET);
-    if budget == 0 {
-        DEFAULT_CONTEXT_BUDGET
-    } else {
-        budget
-    }
+    read_positive_u64(config_path, "context_budget", DEFAULT_CONTEXT_BUDGET)
 }
 
 impl AiService {
@@ -706,8 +644,8 @@ impl AiService {
             }
         }
         Ok(json!({
-            "main_model": main_model_from_config(&self.inner.config_path),
-            "memory_model": memory_model_from_config(&self.inner.config_path),
+            "main_model": model_section_from_config(&self.inner.config_path, "main_model"),
+            "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
@@ -759,7 +697,7 @@ impl AiService {
 
     /// 一键把当前主模型配置复制到记忆模型配置并持久化。
     pub fn copy_main_model_to_memory(&self) -> Result<Value, String> {
-        let cfg = read_main_model(&self.inner.config_path);
+        let cfg = read_model_config(&self.inner.config_path, "main_model");
         self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
     }
 
@@ -1047,6 +985,19 @@ impl AiService {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
         memory::upsert_rows(&conn, session_id, table_id, rows, mode)
+    }
+
+    /// 仅插入新行（记忆表窗口“新增行”）；重复唯一键或单行表已有行时拒绝，不覆盖旧行。
+    pub fn memory_insert_rows(
+        &self,
+        session_id: i64,
+        table_id: &str,
+        rows: &[Value],
+        mode: MemoryWriteMode,
+    ) -> Result<Value, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        memory::insert_rows(&conn, session_id, table_id, rows, mode)
     }
 
     /// 删除记忆表行；权限先于执行，未找到的 id 会在结果中列明。
@@ -1586,7 +1537,7 @@ impl AiService {
 
     /// AI 回复持久化后检查累计层数是否达到自动整理间隔并触发后台整理。
     fn maybe_schedule_auto_update(&self, session_id: i64) {
-        if require_memory_model_config(&self.inner.config_path).is_err() {
+        if require_model_config(&self.inner.config_path, "memory_model", "记忆模型").is_err() {
             return;
         }
         let interval = read_auto_interval_layers(&self.inner.config_path);
@@ -1623,7 +1574,7 @@ impl AiService {
 
     /// 重新生成成功后把最后 1 个来回（用户 + AI，共 2 层）重新视为未整理并按间隔检查。
     fn maybe_schedule_after_regenerate(&self, session_id: i64) {
-        if require_memory_model_config(&self.inner.config_path).is_err() {
+        if require_model_config(&self.inner.config_path, "memory_model", "记忆模型").is_err() {
             return;
         }
         let total = match self.count_layers(session_id) {
@@ -1940,7 +1891,7 @@ impl AiService {
         request_id: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<Value, String> {
-        let cfg = require_memory_model_config(&self.inner.config_path)?;
+        let cfg = require_model_config(&self.inner.config_path, "memory_model", "记忆模型")?;
         ensure_session_exists(&self.inner.conn.lock().unwrap(), session_id)?;
         let layers = read_auto_ref_layers(&self.inner.config_path);
         let all_messages = self.load_messages(session_id)?;
@@ -1979,7 +1930,7 @@ impl AiService {
         &self,
         session_id: i64,
         request_id: &str,
-        cfg: &MemoryModelConfig,
+        cfg: &ModelConfig,
         system_prompt: String,
         user_prompt: String,
         cancel: Arc<AtomicBool>,
@@ -2192,7 +2143,7 @@ impl AiService {
         session_id: i64,
         cancel: Arc<AtomicBool>,
     ) -> Result<CompressionAttemptResult, String> {
-        let cfg = require_memory_model_config(&self.inner.config_path)?;
+        let cfg = require_model_config(&self.inner.config_path, "memory_model", "记忆模型")?;
         let all_messages = self.load_messages(session_id)?;
         let old_end = all_messages.len().saturating_sub(RECENT_MESSAGE_LIMIT);
         let old_dialogue: Vec<String> = all_messages[..old_end]
@@ -2278,7 +2229,7 @@ impl AiService {
     fn run_compression_chunk(
         &self,
         session_id: i64,
-        cfg: &MemoryModelConfig,
+        cfg: &ModelConfig,
         system_prompt: String,
         user_prompt: String,
         cancel: Arc<AtomicBool>,
@@ -2574,7 +2525,7 @@ impl AiService {
 
     fn build_request(
         &self,
-        cfg: &MainModelConfig,
+        cfg: &ModelConfig,
         context: &SessionContext,
         history: &[MessageRow],
         skill: &str,
@@ -2643,7 +2594,7 @@ impl AiService {
         &self,
         session_id: i64,
         request_id: &str,
-        cfg: &MainModelConfig,
+        cfg: &ModelConfig,
         context: &SessionContext,
         history: &[MessageRow],
         current_input: &str,
@@ -2754,7 +2705,7 @@ impl AiService {
         let content = required(text, "消息不能为空")?;
         let request_id = required(request_id, "请求标识不能为空")?;
         let context = self.session_context(session_id)?;
-        let cfg = require_model_config(&self.inner.config_path)?;
+        let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
         let cancel = Arc::new(AtomicBool::new(false));
         let token = self.begin_generation(session_id, &request_id, cancel.clone())?;
 
@@ -2899,7 +2850,7 @@ impl AiService {
     pub fn regenerate_last(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
         let context = self.session_context(session_id)?;
-        let cfg = require_model_config(&self.inner.config_path)?;
+        let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
         let history = self.load_messages(session_id)?;
         let old_message = match history.last() {
             Some(row) if row.role == "assistant" => row.clone(),
@@ -2918,7 +2869,7 @@ impl AiService {
             Err(err)
         };
         if let Err(err) =
-            self.wait_for_memory_update_before_send(session_id, &request_id, &cancel, false)
+            self.wait_for_memory_update_before_send(session_id, &request_id, &cancel, true)
         {
             return finish_error(err);
         }
@@ -3091,7 +3042,7 @@ fn recover_schedule_rows(conn: &Connection, config_path: &Path) -> Result<(), St
     )
     .map_err(|e| format!("恢复记忆整理调度状态失败：{e}"))?;
     // 仅在记忆模型已配置时，把重启前漏触发且累计层数已达间隔的空闲会话标为 pending。
-    if require_memory_model_config(config_path).is_ok() {
+    if require_model_config(config_path, "memory_model", "记忆模型").is_ok() {
         let interval = read_auto_interval_layers(config_path) as i64;
         let eligible: Vec<i64> = {
             let mut stmt = conn
@@ -4846,6 +4797,102 @@ mod tests {
         let ninth = &model.requests()[8].messages[0].content;
         assert!(ninth.contains("恋爱对象表（romance_targets）· 索引"), "{ninth}");
         assert!(ninth.contains("Aria的秘密过往"), "{ninth}");
+    }
+
+    #[test]
+    fn memory_insert_rows_rejects_duplicate_unique_keys_and_single_row() {
+        let env = TempEnv::new("memory-insert");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+
+        svc.memory_insert_rows(
+            sid,
+            "protagonist_info",
+            &[valid_row_for("protagonist_info")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let err = svc
+            .memory_insert_rows(
+                sid,
+                "protagonist_info",
+                &[valid_row_for("protagonist_info")],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("只允许单行"), "{err}");
+
+        svc.memory_insert_rows(
+            sid,
+            "romance_targets",
+            &[valid_row_for("romance_targets")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let duplicate = set_field(
+            valid_row_for("romance_targets"),
+            "最近亲密互动",
+            json!("不应覆盖旧行"),
+        );
+        let err = svc
+            .memory_insert_rows(sid, "romance_targets", &[duplicate], MemoryWriteMode::User)
+            .unwrap_err();
+        assert!(err.contains("不能新增重复行") && err.contains("Aria"), "{err}");
+        let rows = svc.memory_table_rows(sid, "romance_targets").unwrap();
+        assert_eq!(rows["total_rows"], 1);
+        assert_eq!(rows["rows"][0]["最近亲密互动"], "无");
+
+        svc.memory_insert_rows(
+            sid,
+            "character_relations",
+            &[valid_row_for("character_relations")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let swapped = json!({
+            "人物A": "校长",
+            "人物B": "Aria",
+            "关系类型": "师徒",
+            "关系状态": "相处日笃，训练从严"
+        });
+        let err = svc
+            .memory_insert_rows(sid, "character_relations", &[swapped], MemoryWriteMode::User)
+            .unwrap_err();
+        assert!(err.contains("不能新增重复行"), "{err}");
+
+        svc.memory_insert_rows(
+            sid,
+            "chronicle",
+            &[valid_row_for("chronicle")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let err = svc
+            .memory_insert_rows(
+                sid,
+                "chronicle",
+                &[valid_row_for("chronicle")],
+                MemoryWriteMode::User,
+            )
+            .unwrap_err();
+        assert!(err.contains("不能新增重复行") && err.contains("AM0001"), "{err}");
+
+        svc.memory_insert_rows(
+            sid,
+            "romance_diary",
+            &[valid_row_for("romance_diary")],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
+        let res = svc
+            .memory_insert_rows(
+                sid,
+                "romance_diary",
+                &[valid_row_for("romance_diary")],
+                MemoryWriteMode::User,
+            )
+            .unwrap();
+        assert_eq!(res["rows"][0]["action"], "inserted");
     }
 
     #[test]
@@ -6690,6 +6737,41 @@ mod tests {
         assert!(!mem4_user.contains("第三句"), "{mem4_user}");
         assert!(!mem4_user.contains("回复三"), "{mem4_user}");
         assert_eq!(requests[5].messages.len(), 2);
+    }
+
+    #[test]
+    fn regenerate_blocks_when_memory_update_failed() {
+        let env = TempEnv::new("regen-memory-fail");
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Fail {
+                before: vec![],
+                error: "memory boom".into(),
+            },
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let events = wait_for_memory_events(&sink, 2);
+        assert!(matches!(
+            &events[1],
+            AiEvent::MemoryUpdateFailed { message, .. } if message.contains("memory boom")
+        ), "{events:?}");
+
+        let err = svc.regenerate_last(sid, "r-regen").unwrap_err();
+        assert!(err.contains("记忆整理失败") && err.contains("memory boom"), "{err}");
+        assert_eq!(model.requests().len(), 2);
+        assert_eq!(
+            contents(&svc.messages(sid).unwrap()),
+            vec![
+                ("user".into(), "第一句".into()),
+                ("assistant".into(), "回复一".into())
+            ]
+        );
     }
 
     #[test]
