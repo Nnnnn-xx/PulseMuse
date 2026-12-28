@@ -2811,7 +2811,7 @@ h2,
   color: var(--hud-muted);
   font-size: 12px;
   line-height: 1.4;
-  white-space: normal;
+  white-space: pre-line;
 }
 
 .ai-hud-mini {
