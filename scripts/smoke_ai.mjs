@@ -1022,27 +1022,34 @@ async function runPhase1(ctx) {
     hint: document.getElementById('newSessionHint').textContent,
     personaDisabled: document.getElementById('newSessionPersona').disabled,
     personaText: document.getElementById('newSessionPersona').options[0]?.textContent ?? '',
+    userCardDisabled: document.getElementById('newSessionUserCard').disabled,
+    userCardText: document.getElementById('newSessionUserCard').options[0]?.textContent ?? '',
     createDisabled: document.getElementById('newSessionCreate').disabled,
   })`);
-  assert(emptySession.hintHidden === false, "empty-persona hint visible");
-  includes(emptySession.hint, "还没有人设", "empty-persona hint text");
-  assert(emptySession.personaDisabled && emptySession.createDisabled, "new session blocked without persona");
-  includes(emptySession.personaText, "请先添加人设", "placeholder persona option");
+  assert(emptySession.hintHidden === false, "missing user-card hint visible");
+  includes(emptySession.hint, "人设卡和主角卡", "missing card hint text");
+  assert(emptySession.personaDisabled === false, "built-in persona available");
+  includes(emptySession.personaText, "夏澄", "built-in persona option");
+  assert(emptySession.userCardDisabled && emptySession.createDisabled, "new session blocked without user card");
+  includes(emptySession.userCardText, "请先添加主角卡", "placeholder user-card option");
   await click(main, "newSessionCancel");
   await waitExpr(main, `document.getElementById('newSessionModal').hidden`, 4000, "new session modal closed");
-  step("AI tab empty state and empty-persona session block");
+  step("AI tab empty state and missing user-card session block");
 
-  // ---- AI settings: 5 tabs, model/copy/budget/schedule/skill/persona/worldbook ----
+  // ---- AI settings: 8 tabs, model/copy/budget/schedule/skill/persona/worldbook/user-card/assist/system ----
   await openAiSettings(main);
   const setTabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[data-ai-settings-tab]')).map((b) => b.textContent.trim())"
   );
-  eq(setTabs.join("/"), "主模型/记忆模型/人设/世界书/控制规则", "5 AI settings tabs");
+  eq(setTabs.join("/"), "主模型/记忆模型/主角卡/人设/世界书/AI 写卡/系统提示词/控制规则", "8 AI settings tabs");
   for (const [tab, panel] of [
     ["model", "model"],
     ["memory", "memory"],
+    ["userCards", "userCards"],
     ["personas", "personas"],
     ["worldbooks", "worldbooks"],
+    ["assist", "assist"],
+    ["system", "system"],
     ["skill", "skill"],
   ]) {
     await switchAiSettingsTab(main, tab);
@@ -1051,7 +1058,7 @@ async function runPhase1(ctx) {
     );
     eq(visiblePanels.join(","), panel, `only ${tab} settings panel visible`);
   }
-  step("AI settings 5 tabs");
+  step("AI settings 8 tabs");
 
   // Main model + budget.
   await switchAiSettingsTab(main, "model");
@@ -1121,7 +1128,9 @@ async function runPhase1(ctx) {
 
   // Personas CRUD.
   await switchAiSettingsTab(main, "personas");
-  includes(await getText(main, "aiPersonaList"), "还没有人设", "empty persona list text");
+  const builtinPersonaList = await getText(main, "aiPersonaList");
+  includes(builtinPersonaList, "夏澄", "built-in persona card present");
+  includes(builtinPersonaList, "大学同班同学", "built-in persona content preview");
   await click(main, "aiPersonaAdd");
   await waitExpr(main, `!document.getElementById('aiPersonaEditor').hidden`, 3000, "persona editor open");
   await click(main, "aiPersonaSave");
@@ -1159,7 +1168,7 @@ async function runPhase1(ctx) {
     "temp persona deleted"
   );
   pNames = await manageItemNames(main, "aiPersonaList");
-  eq(pNames.join(","), "女仆小春", "remaining persona list");
+  eq(pNames.join(","), "夏澄,女仆小春", "remaining persona list");
 
   // Worldbooks CRUD.
   await switchAiSettingsTab(main, "worldbooks");
@@ -1203,6 +1212,64 @@ async function runPhase1(ctx) {
   wNames = await manageItemNames(main, "aiWorldbookList");
   eq(wNames.join(","), "海边学园", "remaining worldbook list");
 
+  // User cards CRUD.
+  await switchAiSettingsTab(main, "userCards");
+  includes(await getText(main, "aiUserCardList"), "还没有主角卡", "empty user card list text");
+  await click(main, "aiUserCardAdd");
+  await waitExpr(main, `!document.getElementById('aiUserCardEditor').hidden`, 3000, "user card editor open");
+  await click(main, "aiUserCardSave");
+  await waitSettingsError(main, "主角卡名称不能为空", 3000, "user card name validation");
+  await setField(main, "aiUserCardName", "主角小林");
+  await click(main, "aiUserCardSave");
+  await waitSettingsError(main, "主角卡内容不能为空", 3000, "user card content validation");
+  await setField(main, "aiUserCardContent", "小林，20岁，普通大学生，黑发，性格安静。");
+  await click(main, "aiUserCardSave");
+  await waitExpr(main, `document.getElementById('aiUserCardEditor').hidden === true`, 5000, "user card saved");
+  assert((await manageItemNames(main, "aiUserCardList")).includes("主角小林"), "user card created");
+  await click(main, "aiUserCardAdd");
+  await waitExpr(main, `!document.getElementById('aiUserCardEditor').hidden`, 3000, "temp user card editor open");
+  await setField(main, "aiUserCardName", "临时主角");
+  await setField(main, "aiUserCardContent", "临时主角内容。");
+  await click(main, "aiUserCardSave");
+  await waitExpr(main, `document.getElementById('aiUserCardEditor').hidden === true`, 5000, "temp user card saved");
+  await manageItemClick(main, "aiUserCardList", "临时主角", "编辑");
+  await waitExpr(main, `!document.getElementById('aiUserCardEditor').hidden`, 3000, "user card edit open");
+  eq(await getValue(main, "aiUserCardName"), "临时主角", "user card edit prefilled");
+  await setField(main, "aiUserCardName", "临时主角改");
+  await click(main, "aiUserCardSave");
+  await waitExpr(main, `document.getElementById('aiUserCardEditor').hidden === true`, 5000, "user card updated");
+  await manageItemClick(main, "aiUserCardList", "临时主角改", "删除");
+  await waitConfirmOpen(main);
+  includes(await getText(main, "confirmTitle"), "删除主角卡", "user card delete confirm title");
+  await clickConfirm(main, true);
+  await waitExpr(main, `Array.from(document.querySelectorAll('#aiUserCardList .ai-manage-name')).map((el) => el.textContent).indexOf('临时主角改') === -1`, 5000, "temp user card deleted");
+  eq((await manageItemNames(main, "aiUserCardList")).join(","), "主角小林", "remaining user card list");
+
+  // AI assisted card writing.
+  await switchAiSettingsTab(main, "assist");
+  await setField(main, "aiAssistPrompt", "写一个调皮的同班同学");
+  await click(main, "aiAssistGenerateBtn");
+  await waitExpr(main, `!document.getElementById('aiAssistResult').hidden && document.getElementById('aiAssistName').value === 'AI 辅助人设'`, 5000, "AI assist generated persona");
+  eq(await getValue(main, "aiAssistContent"), "你是 AI 辅助生成的人设内容。", "AI assist content");
+  await click(main, "aiAssistSaveBtn");
+  await waitExpr(main, `document.getElementById('aiAssistSaved').textContent === '已保存'`, 5000, "AI assist saved");
+  await switchAiSettingsTab(main, "personas");
+  assert((await manageItemNames(main, "aiPersonaList")).includes("AI 辅助人设"), "AI assist persona saved");
+  await manageItemClick(main, "aiPersonaList", "AI 辅助人设", "删除");
+  await waitConfirmOpen(main);
+  await clickConfirm(main, true);
+  await waitExpr(main, `Array.from(document.querySelectorAll('#aiPersonaList .ai-manage-name')).map((el) => el.textContent).indexOf('AI 辅助人设') === -1`, 5000, "AI assist persona deleted");
+
+  // System prompt editor: default prefill then save custom marker.
+  await switchAiSettingsTab(main, "system");
+  const defaultSystemUi = await getValue(main, "aiSystemPrompt");
+  includes(defaultSystemUi, "成人向写作规则", "default system prompt prefilled");
+  await setField(main, "aiSystemPrompt", ctx.customSystem);
+  await click(main, "aiSystemPromptSaveBtn");
+  await waitSavedHint(main, "aiSystemPromptSaved", 5000, "system prompt saved");
+  cfg = readJsonFile(configPath);
+  eq(cfg.ai.system_prompt, ctx.customSystem, "custom system prompt persisted");
+
   // Skill editor: default content then save custom marker.
   await switchAiSettingsTab(main, "skill");
   const defaultSkillFile = fs.readFileSync(SKILL_FILE, "utf8").replace(/\r\n/g, "\n");
@@ -1216,19 +1283,30 @@ async function runPhase1(ctx) {
   cfg = readJsonFile(configPath);
   eq(cfg.ai.skill, CUSTOM_SKILL, "custom skill persisted");
   await closeAiSettings(main);
-  step("AI settings models/copy/budget/schedule/persona/worldbook/skill", "persisted");
+  step("AI settings models/copy/budget/schedule/persona/worldbook/user-card/assist/system/skill", "persisted");
 
   // ---- Sessions: create persona -> optional worldbook, rename, delete ----
   await click(main, "aiNewSessionBtn");
   await waitExpr(main, `!document.getElementById('newSessionModal').hidden`, 4000, "new session modal open");
   const newSessionOptions = await main.evaluate(`({
     personas: Array.from(document.getElementById('newSessionPersona').options).map((o) => ({ v: o.value, t: o.textContent })),
+    userCards: Array.from(document.getElementById('newSessionUserCard').options).map((o) => ({ v: o.value, t: o.textContent })),
     worldbooks: Array.from(document.getElementById('newSessionWorldbook').options).map((o) => ({ v: o.value, t: o.textContent })),
     personaDisabled: document.getElementById('newSessionPersona').disabled,
+    userCardDisabled: document.getElementById('newSessionUserCard').disabled,
   })`);
-  eq(newSessionOptions.personas.map((o) => o.t).join(","), "女仆小春", "new session persona options");
+  eq(newSessionOptions.personas.map((o) => o.t).join(","), "夏澄,女仆小春", "new session persona options");
+  eq(newSessionOptions.userCards.map((o) => o.t).join(","), "主角小林", "new session user card options");
   eq(newSessionOptions.worldbooks.map((o) => o.t).join(","), "无,海边学园", "new session worldbook options include none");
   assert(newSessionOptions.personaDisabled === false, "persona select enabled");
+  assert(newSessionOptions.userCardDisabled === false, "user card select enabled");
+  await main.evaluate(`(() => {
+    const s = document.getElementById('newSessionPersona');
+    const opt = Array.from(s.options).find((o) => o.textContent === '女仆小春');
+    s.value = opt.value;
+    s.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  })()`);
   await main.evaluate(`(() => {
     const s = document.getElementById('newSessionWorldbook');
     const opt = Array.from(s.options).find((o) => o.textContent === '海边学园');
@@ -1244,6 +1322,7 @@ async function runPhase1(ctx) {
   assert(Number.isInteger(mainId) && mainId > 0, `main session id ${mainId}`);
   await waitExpr(main, `document.getElementById('aiSessionMeta').hidden === false && document.getElementById('aiChat').hidden === false && document.getElementById('aiComposer').hidden === false`, 5000, "main session UI visible");
   eq(await getText(main, "aiPersonaChip"), "人设：女仆小春", "main session persona chip");
+  eq(await getText(main, "aiUserCardChip"), "主角：主角小林", "main session user card chip");
   eq(await getText(main, "aiWorldbookChip"), "世界书：海边学园", "main session worldbook chip");
   assert((await main.evaluate("document.querySelectorAll('#aiMessages .ai-msg').length")) === 0, "new session has no messages");
   assert((await main.evaluate("document.getElementById('aiUsage').hidden")) === false, "context usage visible for session");
@@ -1605,14 +1684,16 @@ async function runPhase2(ctx, ids) {
   eq(await getValue(main, "aiMemoryRefLayers"), "4", "persisted ref 4 after restart");
   await switchAiSettingsTab(main, "personas");
   const pNames = await manageItemNames(main, "aiPersonaList");
-  eq(pNames.join(","), "女仆小春", "persisted persona list");
+  eq(pNames.join(","), "夏澄,女仆小春", "persisted persona list");
   await switchAiSettingsTab(main, "worldbooks");
   const wNames = await manageItemNames(main, "aiWorldbookList");
   eq(wNames.join(","), "海边学园", "persisted worldbook list");
+  await switchAiSettingsTab(main, "system");
+  eq(await getValue(main, "aiSystemPrompt"), ctx.customSystem, "persisted custom system prompt after restart");
   await switchAiSettingsTab(main, "skill");
   eq(await getValue(main, "aiSkill"), ctx.customSkill, "persisted custom skill after restart");
   const skillTabs = await main.evaluate("document.querySelectorAll('[data-ai-settings-tab]').length");
-  eq(skillTabs, 5, "5 settings tabs after restart");
+  eq(skillTabs, 8, "8 settings tabs after restart");
 
   // Set budget to 500000 and schedule interval high for controlled main chat tests.
   await switchAiSettingsTab(main, "model");
@@ -1652,7 +1733,7 @@ async function runPhase2(ctx, ids) {
   const segments = await main.evaluate(
     "Array.from(document.querySelectorAll('#aiUsageSegments .ai-usage-segment')).map((row) => ({ label: row.querySelector('.ai-usage-segment-label').textContent, tokens: row.querySelector('.ai-usage-segment-tokens').textContent }))"
   );
-  for (const label of ["基础角色扮演指令", "控制规则(Skill)", "人设", "世界书", "表规则", "记忆表使用说明", "注入记忆表", "最近消息", "工具定义"]) {
+  for (const label of ["系统提示词", "控制规则(Skill)", "用户卡", "人设", "世界书", "表规则", "记忆表使用说明", "注入记忆表", "最近消息", "工具定义"]) {
     assert(segments.some((s) => s.label === label), `usage breakdown includes ${label}: ${JSON.stringify(segments.map((s) => s.label))}`);
   }
   assert(segments.every((s) => /tokens$/.test(s.tokens)), "usage segment token labels");
@@ -1745,8 +1826,9 @@ async function runPhase2(ctx, ids) {
   eq(normalReq.tools.join(","), "vibrate,wave,stop,get_status,table_list,table_describe,table_read", "main model tools are 4 toy + 3 read-only memory tools");
   assert(!normalReq.tools.some((n) => n === "table_upsert" || n === "table_delete"), "main model has no write tools");
   const sys = normalReq.system;
-  assert(sys.startsWith("你正在进行角色扮演对话"), "system prompt starts with base roleplay instruction");
+  assert(sys.startsWith(ctx.customSystem), "system prompt starts with custom system prompt");
   for (const needle of [
+    ctx.customSystem,
     ctx.customSkill,
     "【控制规则】",
     "【人设】\n你是女仆小春",
@@ -2416,7 +2498,8 @@ async function runPhase3(ctx, ids, expected) {
   eq(sessionRows.length, 2, "DB 2 sessions after final restart");
   eq(sessionRows.find((r) => r.id === mainId).name, "主线剧情", "DB main session name");
   eq(sessionRows.find((r) => r.id === secondId).name, "第二线", "DB second session name");
-  eq(Number((await db("SELECT COUNT(*) AS n FROM personas"))[0].n), 1, "DB 1 persona");
+  eq(Number((await db("SELECT COUNT(*) AS n FROM personas"))[0].n), 2, "DB 2 personas (built-in + created)");
+  eq(Number((await db("SELECT COUNT(*) AS n FROM user_cards"))[0].n), 1, "DB 1 user card");
   eq(Number((await db("SELECT COUNT(*) AS n FROM worldbooks"))[0].n), 1, "DB 1 worldbook");
   eq(
     Number((await db("SELECT COUNT(*) AS n FROM messages WHERE session_id = ?", [mainId]))[0].n),
@@ -2477,6 +2560,7 @@ async function main() {
   const servicePort = await freePort();
   const serviceKey = "smoke-service-key-123456";
   const customSkill = "CUSTOM-SKILL-MARKER：仅在 SMOKE 测试剧情需要时使用控制工具。";
+  const customSystem = "CUSTOM-SYSTEM-MARKER：保持角色扮演并调整文风。";
 
   let fake = null;
   const apps = [];
@@ -2521,6 +2605,7 @@ async function main() {
       servicePort,
       serviceKey,
       customSkill,
+      customSystem,
       dbAll,
     };
 

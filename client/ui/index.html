@@ -237,6 +237,7 @@
         </div>
         <div class="ai-session-meta" id="aiSessionMeta" hidden>
           <span class="ai-meta-chip" id="aiPersonaChip"></span>
+          <span class="ai-meta-chip" id="aiUserCardChip"></span>
           <span class="ai-meta-chip" id="aiWorldbookChip"></span>
           <span class="ai-session-actions">
             <button type="button" class="link-btn" id="aiRenameSessionBtn">重命名</button>
@@ -312,8 +313,11 @@
       <div class="modal-tabs" role="group" aria-label="AI 设置分类">
         <button type="button" class="tab" data-ai-settings-tab="model" aria-pressed="true">主模型</button>
         <button type="button" class="tab" data-ai-settings-tab="memory" aria-pressed="false">记忆模型</button>
+        <button type="button" class="tab" data-ai-settings-tab="userCards" aria-pressed="false">主角卡</button>
         <button type="button" class="tab" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
         <button type="button" class="tab" data-ai-settings-tab="worldbooks" aria-pressed="false">世界书</button>
+        <button type="button" class="tab" data-ai-settings-tab="assist" aria-pressed="false">AI 写卡</button>
+        <button type="button" class="tab" data-ai-settings-tab="system" aria-pressed="false">系统提示词</button>
         <button type="button" class="tab" data-ai-settings-tab="skill" aria-pressed="false">控制规则</button>
       </div>
       <div class="modal-body">
@@ -397,6 +401,26 @@
           </div>
         </section>
 
+        <section class="ai-settings-section" data-ai-settings-panel="userCards" hidden>
+          <p class="form-hint">主角卡描述用户在不同故事中的身份、名字、外貌与性格；创建会话时必选一张，人设/世界书中的 <code>{{Username}}</code> 会替换为主角卡名称。</p>
+          <div class="ai-manage-list" id="aiUserCardList"></div>
+          <button type="button" class="btn btn-ghost btn-add" id="aiUserCardAdd">添加主角卡</button>
+          <div class="ai-inline-editor" id="aiUserCardEditor" hidden>
+            <div class="form-field">
+              <label class="field-label" for="aiUserCardName">名称</label>
+              <span class="input-wrap"><input type="text" id="aiUserCardName" maxlength="60" autocomplete="off"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiUserCardContent">主角卡内容</label>
+              <textarea id="aiUserCardContent" class="textarea" rows="5" placeholder="描述用户角色的外貌、性格、身份、与角色的关系……"></textarea>
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-ghost" id="aiUserCardCancel">取消</button>
+              <button type="button" class="btn btn-primary" id="aiUserCardSave">保存主角卡</button>
+            </div>
+          </div>
+        </section>
+
         <section class="ai-settings-section" data-ai-settings-panel="personas" hidden>
           <div class="ai-manage-list" id="aiPersonaList"></div>
           <button type="button" class="btn btn-ghost btn-add" id="aiPersonaAdd">添加人设</button>
@@ -435,6 +459,52 @@
           </div>
         </section>
 
+        <section class="ai-settings-section" data-ai-settings-panel="assist" hidden>
+          <p class="form-hint">使用主模型 API 和内置写卡提示词，辅助生成人设卡、世界书或主角卡；生成后可继续修改并保存。</p>
+          <div class="form-field">
+            <label class="field-label" for="aiAssistKind">写卡类型</label>
+            <select id="aiAssistKind" class="select">
+              <option value="persona">人设卡</option>
+              <option value="worldbook">世界书</option>
+              <option value="user_card">主角卡</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="field-label" for="aiAssistPrompt">写作要求</label>
+            <textarea id="aiAssistPrompt" class="textarea" rows="4" placeholder="描述你想要的角色、世界或主角，例如：青梅竹马、调皮、喜欢捉弄我……"></textarea>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiAssistSaved" hidden>已生成</span>
+            <button type="button" class="btn btn-primary" id="aiAssistGenerateBtn">AI 生成</button>
+          </div>
+          <div class="ai-inline-editor" id="aiAssistResult" hidden>
+            <div class="form-field">
+              <label class="field-label" for="aiAssistName">生成名称</label>
+              <span class="input-wrap"><input type="text" id="aiAssistName" maxlength="60" autocomplete="off"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiAssistContent">生成内容</label>
+              <textarea id="aiAssistContent" class="textarea" rows="8"></textarea>
+            </div>
+            <div class="modal-actions">
+              <button type="button" class="btn btn-primary" id="aiAssistSaveBtn">保存为卡</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="system" hidden>
+          <p class="form-hint">系统提示词位于每次主模型请求的最前面，用于调整文风与写作规则；保存后对下一次请求立即生效。控制规则（Skill）、用户卡、人设、世界书和记忆表规则会按固定顺序追加在后面。</p>
+          <div class="form-field">
+            <label class="field-label" for="aiSystemPrompt">系统提示词</label>
+            <textarea id="aiSystemPrompt" class="textarea ai-skill-textarea" rows="14" spellcheck="false"></textarea>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiSystemPromptSaved" hidden>已保存</span>
+            <button type="button" class="btn btn-ghost" id="aiSystemPromptResetBtn">恢复默认</button>
+            <button type="button" class="btn btn-primary" id="aiSystemPromptSaveBtn">保存系统提示词</button>
+          </div>
+        </section>
+
         <section class="ai-settings-section" data-ai-settings-panel="skill" hidden>
           <p class="form-hint">控制规则（Skill）指导 AI 何时以及如何控制玩具，每次主模型请求都会注入；保存后对下一次请求立即生效。</p>
           <div class="form-field">
@@ -468,8 +538,12 @@
       </div>
       <div class="modal-body">
         <div class="form-field">
-          <label class="field-label" for="newSessionPersona">人设（必选）</label>
+          <label class="field-label" for="newSessionPersona">人设卡（必选）</label>
           <select id="newSessionPersona" class="select"></select>
+        </div>
+        <div class="form-field">
+          <label class="field-label" for="newSessionUserCard">主角卡（必选）</label>
+          <select id="newSessionUserCard" class="select"></select>
         </div>
         <div class="form-field">
           <label class="field-label" for="newSessionWorldbook">世界书（可选）</label>
@@ -481,7 +555,7 @@
             <input type="text" id="newSessionName" maxlength="80" placeholder="新会话" autocomplete="off">
           </span>
         </div>
-        <p class="form-hint" id="newSessionHint" hidden>还没有人设，请先在「设置 → 人设」中添加人设。</p>
+        <p class="form-hint" id="newSessionHint" hidden>请先在「设置」中添加人设卡和主角卡，再创建会话。</p>
         <div class="alert alert-inline" id="newSessionAlert" role="alert" hidden>
           <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9"/>

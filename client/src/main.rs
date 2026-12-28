@@ -132,6 +132,59 @@ fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String
 }
 
 #[tauri::command]
+fn ai_set_system_prompt(
+    ai: State<'_, AiService>,
+    system_prompt: String,
+) -> Result<Value, String> {
+    ai.set_system_prompt(&system_prompt)
+}
+
+#[tauri::command]
+fn ai_reset_system_prompt(ai: State<'_, AiService>) -> Result<Value, String> {
+    ai.reset_system_prompt()
+}
+
+#[tauri::command]
+fn user_card_create(
+    ai: State<'_, AiService>,
+    name: String,
+    content: String,
+) -> Result<Value, String> {
+    ai.create_user_card(&name, &content)
+}
+
+#[tauri::command]
+fn user_card_update(
+    ai: State<'_, AiService>,
+    id: i64,
+    name: String,
+    content: String,
+) -> Result<Value, String> {
+    ai.update_user_card(id, &name, &content)
+}
+
+#[tauri::command]
+fn user_card_delete(ai: State<'_, AiService>, id: i64) -> Result<Value, String> {
+    ai.delete_user_card(id)
+}
+
+#[tauri::command]
+async fn ai_assist_write(
+    ai: State<'_, AiService>,
+    kind: String,
+    name: String,
+    content: String,
+    request: String,
+) -> Result<Value, String> {
+    let service = ai.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.assist_write(&kind, &name, &content, &request)
+    })
+    .await
+    .map_err(|e| format!("AI 辅助写作失败：{e}"))?
+}
+
+#[tauri::command]
 fn ai_set_context_budget(ai: State<'_, AiService>, budget: i64) -> Result<Value, String> {
     ai.set_context_budget(budget)
 }
@@ -228,8 +281,9 @@ fn session_create(
     name: Option<String>,
     persona_id: i64,
     worldbook_id: Option<i64>,
+    user_card_id: Option<i64>,
 ) -> Result<Value, String> {
-    ai.create_session(name.as_deref(), persona_id, worldbook_id)
+    ai.create_session(name.as_deref(), persona_id, worldbook_id, user_card_id)
 }
 
 #[tauri::command]
@@ -502,6 +556,12 @@ fn main() {
             ai_set_memory_model,
             ai_copy_main_model_to_memory,
             ai_set_skill,
+            ai_set_system_prompt,
+            ai_reset_system_prompt,
+            user_card_create,
+            user_card_update,
+            user_card_delete,
+            ai_assist_write,
             ai_set_context_budget,
             ai_context_usage,
             ai_set_memory_schedule,

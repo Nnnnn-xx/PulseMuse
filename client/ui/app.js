@@ -58,6 +58,7 @@
   const aiNewSessionBtn = $("aiNewSessionBtn");
   const aiSessionMeta = $("aiSessionMeta");
   const aiPersonaChip = $("aiPersonaChip");
+  const aiUserCardChip = $("aiUserCardChip");
   const aiWorldbookChip = $("aiWorldbookChip");
   const aiRenameSessionBtn = $("aiRenameSessionBtn");
   const aiDeleteSessionBtn = $("aiDeleteSessionBtn");
@@ -115,6 +116,21 @@
   const aiContextBudget = $("aiContextBudget");
   const aiContextBudgetSaveBtn = $("aiContextBudgetSaveBtn");
   const aiContextBudgetSaved = $("aiContextBudgetSaved");
+  const aiUserCardList = $("aiUserCardList");
+  const aiUserCardAdd = $("aiUserCardAdd");
+  const aiUserCardEditor = $("aiUserCardEditor");
+  const aiUserCardName = $("aiUserCardName");
+  const aiUserCardContent = $("aiUserCardContent");
+  const aiUserCardSave = $("aiUserCardSave");
+  const aiUserCardCancel = $("aiUserCardCancel");
+  const aiAssistKind = $("aiAssistKind");
+  const aiAssistPrompt = $("aiAssistPrompt");
+  const aiAssistGenerateBtn = $("aiAssistGenerateBtn");
+  const aiAssistSaved = $("aiAssistSaved");
+  const aiAssistResult = $("aiAssistResult");
+  const aiAssistName = $("aiAssistName");
+  const aiAssistContent = $("aiAssistContent");
+  const aiAssistSaveBtn = $("aiAssistSaveBtn");
   const aiPersonaList = $("aiPersonaList");
   const aiPersonaAdd = $("aiPersonaAdd");
   const aiPersonaEditor = $("aiPersonaEditor");
@@ -129,12 +145,17 @@
   const aiWorldbookContent = $("aiWorldbookContent");
   const aiWorldbookSave = $("aiWorldbookSave");
   const aiWorldbookCancel = $("aiWorldbookCancel");
+  const aiSystemPrompt = $("aiSystemPrompt");
+  const aiSystemPromptSaveBtn = $("aiSystemPromptSaveBtn");
+  const aiSystemPromptResetBtn = $("aiSystemPromptResetBtn");
+  const aiSystemPromptSaved = $("aiSystemPromptSaved");
   const aiSkill = $("aiSkill");
   const aiSkillSaveBtn = $("aiSkillSaveBtn");
   const aiSkillSaved = $("aiSkillSaved");
   const newSessionModal = $("newSessionModal");
   const newSessionClose = $("newSessionClose");
   const newSessionPersona = $("newSessionPersona");
+  const newSessionUserCard = $("newSessionUserCard");
   const newSessionWorldbook = $("newSessionWorldbook");
   const newSessionName = $("newSessionName");
   const newSessionHint = $("newSessionHint");
@@ -203,12 +224,15 @@
   const EMPTY_AI_STATE = {
     main_model: { base_url: "", model: "", api_key: "" },
     memory_model: { base_url: "", model: "", api_key: "" },
+    system_prompt: "",
+    default_system_prompt: "",
     skill: "",
     auto_interval_layers: 2,
     auto_ref_layers: 3,
     context_budget: 500000,
     personas: [],
     worldbooks: [],
+    user_cards: [],
     sessions: [],
   };
   let aiState = EMPTY_AI_STATE;
@@ -216,6 +240,7 @@
   let aiBusy = false;
   let aiEditingPersonaId = null;
   let aiEditingWorldbookId = null;
+  let aiEditingUserCardId = null;
   let activeAiSessionId = null;
   let confirmAction = null;
   let aiMessagesList = [];
@@ -591,12 +616,16 @@
         model: typeof mem.model === "string" ? mem.model : "",
         api_key: typeof mem.api_key === "string" ? mem.api_key : "",
       },
+      system_prompt: typeof (raw && raw.system_prompt) === "string" ? raw.system_prompt : "",
+      default_system_prompt:
+        typeof (raw && raw.default_system_prompt) === "string" ? raw.default_system_prompt : "",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
       context_budget: positiveInt(raw && raw.context_budget, 500000),
       personas: list(raw && raw.personas),
       worldbooks: list(raw && raw.worldbooks),
+      user_cards: list(raw && raw.user_cards),
       sessions: list(raw && raw.sessions),
     };
   }
@@ -1742,6 +1771,10 @@
     aiComposer.hidden = false;
     aiPersonaChip.textContent = `人设：${session.persona_name}`;
     aiPersonaChip.title = session.persona_name || "";
+    aiUserCardChip.textContent = session.user_card_name
+      ? `主角：${session.user_card_name}`
+      : "主角：未选择";
+    aiUserCardChip.title = session.user_card_name || "";
     aiWorldbookChip.textContent = session.worldbook_name
       ? `世界书：${session.worldbook_name}`
       : "无世界书";
@@ -1811,6 +1844,16 @@
     );
   }
 
+  function renderUserCardList() {
+    renderAiManageList(
+      aiUserCardList,
+      aiState.user_cards,
+      "还没有主角卡。",
+      (card) => openUserCardEditor(card),
+      (card) => confirmDeleteUserCard(card)
+    );
+  }
+
   function applyAiState(raw, options = {}) {
     const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
@@ -1858,6 +1901,7 @@
     renderAiSessionMeta();
     renderPersonaList();
     renderWorldbookList();
+    renderUserCardList();
     aiSettingsBtn.disabled = !aiReady;
     aiNewSessionBtn.disabled = !aiReady;
     aiMemoryBtn.disabled = !aiReady || activeAiSessionId == null;
@@ -1914,6 +1958,11 @@
     aiMemoryScheduleSaved.hidden = true;
   }
 
+  function fillSystemPromptForm() {
+    aiSystemPrompt.value = aiState.system_prompt || aiState.default_system_prompt || "";
+    aiSystemPromptSaved.hidden = true;
+  }
+
   function fillSkillForm() {
     aiSkill.value = aiState.skill || "";
     aiSkillSaved.hidden = true;
@@ -1968,6 +2017,47 @@
     aiWorldbookAdd.hidden = false;
     aiWorldbookName.value = "";
     aiWorldbookContent.value = "";
+  }
+
+  function openUserCardEditor(card) {
+    if (!api || aiBusy) return;
+    aiEditingUserCardId = card ? card.id : null;
+    aiUserCardName.value = card ? card.name : "";
+    aiUserCardContent.value = card ? card.content : "";
+    aiUserCardEditor.hidden = false;
+    aiUserCardAdd.hidden = true;
+    hideAiSettingsError();
+    setTimeout(() => aiUserCardName.focus(), 0);
+  }
+
+  function closeUserCardEditor() {
+    aiEditingUserCardId = null;
+    aiUserCardEditor.hidden = true;
+    aiUserCardAdd.hidden = false;
+    aiUserCardName.value = "";
+    aiUserCardContent.value = "";
+  }
+
+  function confirmDeleteUserCard(card) {
+    if (!api || aiBusy) return;
+    askConfirm(
+      "删除主角卡",
+      `确定删除主角卡「${card.name}」吗？正被会话引用的主角卡无法删除。`,
+      async () => {
+        if (!api || aiBusy) return;
+        aiBusy = true;
+        try {
+          const next = await api.user_card_delete(card.id);
+          if (aiEditingUserCardId === card.id) closeUserCardEditor();
+          if (next) applyAiState(next);
+          hideAiSettingsError();
+        } catch (err) {
+          showAiSettingsError(errText(err));
+        } finally {
+          aiBusy = false;
+        }
+      }
+    );
   }
 
   function confirmDeletePersona(persona) {
@@ -2028,9 +2118,12 @@
     if (!api) return;
     fillMainModelForm();
     fillMemoryModelForm();
+    fillSystemPromptForm();
     fillSkillForm();
     closePersonaEditor();
     closeWorldbookEditor();
+    closeUserCardEditor();
+    updateAiAssistSaveLabel();
     switchAiSettingsTab("model");
     openModal(aiSettingsModal, aiBaseUrl);
   });
@@ -2186,6 +2279,52 @@
     }
   });
 
+  aiSystemPrompt.addEventListener("input", () => {
+    aiSystemPromptSaved.hidden = true;
+    hideAiSettingsError();
+  });
+
+  aiSystemPromptSaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const systemPrompt = aiSystemPrompt.value.trim();
+    if (!systemPrompt) {
+      showAiSettingsError("系统提示词不能为空。");
+      return;
+    }
+    aiBusy = true;
+    aiSystemPromptSaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_set_system_prompt(systemPrompt);
+      if (next) applyAiState(next);
+      aiSystemPrompt.value = aiState.system_prompt || "";
+      aiSystemPromptSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiSystemPromptSaveBtn.disabled = false;
+    }
+  });
+
+  aiSystemPromptResetBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    aiBusy = true;
+    aiSystemPromptResetBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_reset_system_prompt();
+      if (next) applyAiState(next);
+      aiSystemPrompt.value = aiState.system_prompt || aiState.default_system_prompt || "";
+      aiSystemPromptSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiSystemPromptResetBtn.disabled = false;
+    }
+  });
+
   aiSkill.addEventListener("input", () => {
     aiSkillSaved.hidden = true;
     hideAiSettingsError();
@@ -2284,6 +2423,109 @@
     }
   });
 
+  aiUserCardAdd.addEventListener("click", () => openUserCardEditor(null));
+  aiUserCardCancel.addEventListener("click", () => {
+    closeUserCardEditor();
+    hideAiSettingsError();
+  });
+  aiUserCardSave.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const name = aiUserCardName.value.trim();
+    const content = aiUserCardContent.value.trim();
+    if (!name) {
+      showAiSettingsError("主角卡名称不能为空。");
+      return;
+    }
+    if (!content) {
+      showAiSettingsError("主角卡内容不能为空。");
+      return;
+    }
+    aiBusy = true;
+    aiUserCardSave.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next =
+        aiEditingUserCardId == null
+          ? await api.user_card_create(name, content)
+          : await api.user_card_update(aiEditingUserCardId, name, content);
+      if (next) applyAiState(next);
+      closeUserCardEditor();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiUserCardSave.disabled = false;
+    }
+  });
+
+  function updateAiAssistSaveLabel() {
+    const kind = aiAssistKind.value;
+    aiAssistSaveBtn.textContent =
+      kind === "persona" ? "保存为人设卡" : kind === "worldbook" ? "保存为世界书" : "保存为主角卡";
+  }
+
+  aiAssistKind.addEventListener("change", updateAiAssistSaveLabel);
+  aiAssistGenerateBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const prompt = aiAssistPrompt.value.trim();
+    if (!prompt) {
+      showAiSettingsError("请先输入写作要求。");
+      return;
+    }
+    aiBusy = true;
+    aiAssistGenerateBtn.disabled = true;
+    hideAiSettingsError();
+    aiAssistSaved.hidden = true;
+    try {
+      const result = await api.ai_assist_write(aiAssistKind.value, "", "", prompt);
+      aiAssistName.value = (result && result.name) || "";
+      aiAssistContent.value = (result && result.content) || "";
+      aiAssistResult.hidden = false;
+      aiAssistSaved.textContent = "已生成";
+      aiAssistSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiAssistGenerateBtn.disabled = false;
+    }
+  });
+  aiAssistSaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const kind = aiAssistKind.value;
+    const name = aiAssistName.value.trim();
+    const content = aiAssistContent.value.trim();
+    if (!name) {
+      showAiSettingsError("生成名称不能为空。");
+      return;
+    }
+    if (!content) {
+      showAiSettingsError("生成内容不能为空。");
+      return;
+    }
+    aiBusy = true;
+    aiAssistSaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next =
+        kind === "persona"
+          ? await api.persona_create(name, content)
+          : kind === "worldbook"
+          ? await api.worldbook_create(name, content)
+          : await api.user_card_create(name, content);
+      if (next) applyAiState(next);
+      aiAssistResult.hidden = true;
+      aiAssistPrompt.value = "";
+      aiAssistSaved.textContent = "已保存";
+      aiAssistSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiAssistSaveBtn.disabled = false;
+    }
+  });
+
   function openNewSessionModal() {
     if (!api || aiBusy) return;
     hideNewSessionError();
@@ -2293,6 +2535,13 @@
       option.value = String(persona.id);
       option.textContent = persona.name;
       newSessionPersona.appendChild(option);
+    });
+    newSessionUserCard.replaceChildren();
+    aiState.user_cards.forEach((card) => {
+      const option = document.createElement("option");
+      option.value = String(card.id);
+      option.textContent = card.name;
+      newSessionUserCard.appendChild(option);
     });
     newSessionWorldbook.replaceChildren();
     const none = document.createElement("option");
@@ -2307,17 +2556,28 @@
     });
     newSessionName.value = "";
     const hasPersona = aiState.personas.length > 0;
+    const hasUserCard = aiState.user_cards.length > 0;
     if (!hasPersona) {
       const option = document.createElement("option");
       option.value = "";
-      option.textContent = "请先添加人设";
+      option.textContent = "请先添加人设卡";
       newSessionPersona.appendChild(option);
     }
+    if (!hasUserCard) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "请先添加主角卡";
+      newSessionUserCard.appendChild(option);
+    }
     newSessionPersona.disabled = !hasPersona;
-    newSessionWorldbook.disabled = !hasPersona;
-    newSessionHint.hidden = hasPersona;
-    newSessionCreate.disabled = !hasPersona;
-    openModal(newSessionModal, hasPersona ? newSessionPersona : newSessionCancel);
+    newSessionUserCard.disabled = !hasUserCard;
+    newSessionWorldbook.disabled = !hasPersona || !hasUserCard;
+    newSessionHint.hidden = hasPersona && hasUserCard;
+    newSessionCreate.disabled = !hasPersona || !hasUserCard;
+    openModal(
+      newSessionModal,
+      hasPersona && hasUserCard ? newSessionPersona : newSessionCancel
+    );
   }
 
   aiNewSessionBtn.addEventListener("click", openNewSessionModal);
@@ -2325,7 +2585,12 @@
     if (!api || aiBusy || newSessionCreate.disabled) return;
     const personaRaw = newSessionPersona.value;
     if (!personaRaw) {
-      showNewSessionError("请选择人设。");
+      showNewSessionError("请选择人设卡。");
+      return;
+    }
+    const userCardRaw = newSessionUserCard.value;
+    if (!userCardRaw) {
+      showNewSessionError("请选择主角卡。");
       return;
     }
     const worldbookRaw = newSessionWorldbook.value;
@@ -2336,7 +2601,8 @@
       const next = await api.session_create(
         newSessionName.value.trim() || null,
         Number(personaRaw),
-        worldbookRaw ? Number(worldbookRaw) : null
+        worldbookRaw ? Number(worldbookRaw) : null,
+        Number(userCardRaw)
       );
       if (next) {
         applyAiState(next);
@@ -2359,7 +2625,7 @@
       showNewSessionError(errText(err));
     } finally {
       aiBusy = false;
-      newSessionCreate.disabled = !aiState.personas.length;
+      newSessionCreate.disabled = !aiState.personas.length || !aiState.user_cards.length;
     }
   });
 
@@ -2705,6 +2971,11 @@
         invoke("ai_set_memory_model", { baseUrl, model, apiKey }),
       ai_copy_main_model_to_memory: () => invoke("ai_copy_main_model_to_memory"),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
+      ai_set_system_prompt: (systemPrompt) =>
+        invoke("ai_set_system_prompt", { systemPrompt }),
+      ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),
+      ai_assist_write: (kind, name, content, request) =>
+        invoke("ai_assist_write", { kind, name, content, request }),
       ai_set_context_budget: (budget) => invoke("ai_set_context_budget", { budget }),
       ai_context_usage: (sessionId, pendingInput) =>
         invoke("ai_context_usage", { sessionId, pendingInput: pendingInput == null ? null : pendingInput }),
@@ -2723,8 +2994,13 @@
       worldbook_update: (id, name, content) =>
         invoke("worldbook_update", { id, name, content }),
       worldbook_delete: (id) => invoke("worldbook_delete", { id }),
-      session_create: (name, personaId, worldbookId) =>
-        invoke("session_create", { name, personaId, worldbookId }),
+      user_card_create: (name, content) =>
+        invoke("user_card_create", { name, content }),
+      user_card_update: (id, name, content) =>
+        invoke("user_card_update", { id, name, content }),
+      user_card_delete: (id) => invoke("user_card_delete", { id }),
+      session_create: (name, personaId, worldbookId, userCardId) =>
+        invoke("session_create", { name, personaId, worldbookId, userCardId }),
       session_rename: (id, name) => invoke("session_rename", { id, name }),
       session_delete: (id) => invoke("session_delete", { id }),
       ai_messages: (sessionId) => invoke("ai_messages", { sessionId }),

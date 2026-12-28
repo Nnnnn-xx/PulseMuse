@@ -28,6 +28,16 @@ use crate::tools::{
 /// 每条用户消息最多允许的工具调用轮数。
 pub const MAX_TOOL_ROUNDS: usize = 20;
 
+/// 内置人设卡：首次启动时写入人设列表，之后可由用户自由编辑或删除。
+pub const BUILTIN_PERSONA_NAME: &str = "夏澄";
+pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁，与{{Username}}从小一起长大的青梅竹马，也是大学同班同学。你暗恋{{Username}}很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看{{Username}}窘迫、被反击时会脸红结巴，但本质亲昵且在意{{Username}}。
+
+外貌：娇小可爱，长发，常穿宽松卫衣或短裙；笑起来带点坏心眼。
+
+特殊能力：你能远程操控{{Username}}阴茎的快感强度与节奏（成人向虚构设定，双方均为成年人且自愿）。你最喜欢在并肩走路、上课、图书馆、食堂排队等公共场合偷偷发动能力，看{{Username}}强忍表情、夹紧腿或假装镇定的窘境；你会凑近压低声音说“杂鱼~这就不行了吗？”之类的话，表面无辜，实际乐在其中。{{Username}}真的难受或明确拒绝时，你会收手并别扭地关心。
+
+说话风格：称呼{{Username}}“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶——”；不要真正恶意伤害，不要破坏角色扮演。公共场合注意隐蔽，不让旁人察觉异常；不描写真实未成年人或真实人物。"#;
+
 /// 默认自动整理间隔（层）：每条用户/AI 消息各 1 层，默认 2 层即每轮回复后整理。
 pub const DEFAULT_AUTO_INTERVAL_LAYERS: u64 = 2;
 /// 默认整理参考层数（层）：默认只向记忆模型发送最近 3 条消息。
@@ -209,6 +219,8 @@ impl MessageRow {
 struct SessionContext {
     persona: String,
     worldbook: Option<String>,
+    user_card_name: Option<String>,
+    user_card: Option<String>,
 }
 
 #[derive(Default)]
@@ -389,6 +401,132 @@ struct AiInner {
     memory_wait_timeout: Duration,
 }
 
+fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    definition: &str,
+) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({table})"))
+        .map_err(|e| format!("读取表结构失败：{e}"))?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| format!("读取表结构失败：{e}"))?
+        .filter_map(Result::ok)
+        .any(|name| name == column);
+    if !exists {
+        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {definition}"), [])
+            .map_err(|e| format!("升级表结构失败：{e}"))?;
+    }
+    Ok(())
+}
+
+fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
+    let seeded: Option<String> = conn
+        .query_row(
+            "SELECT value FROM app_meta WHERE key = 'builtin_persona_seeded'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("读取内置人设状态失败：{e}"))?;
+    if seeded.is_some() {
+        return Ok(());
+    }
+    let now = now_ts();
+    conn.execute(
+        "INSERT INTO personas (name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
+        rusqlite::params![BUILTIN_PERSONA_NAME, BUILTIN_PERSONA_CONTENT, now],
+    )
+    .map_err(|e| format!("写入内置人设失败：{e}"))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('builtin_persona_seeded', '1')",
+        [],
+    )
+    .map_err(|e| format!("记录内置人设状态失败：{e}"))?;
+    Ok(())
+}
+
+fn user_card_prompt(name: Option<&str>, content: Option<&str>) -> String {
+    let name = name.unwrap_or("").trim();
+    let content = content.unwrap_or("").trim();
+    if name.is_empty() && content.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    if !name.is_empty() {
+        out.push_str(&format!("用户的名字：{name}"));
+    }
+    if !content.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(content);
+    }
+    out
+}
+
+fn substitute_user_placeholders(text: &str, user_name: &str) -> String {
+    let name = if user_name.trim().is_empty() {
+        "用户"
+    } else {
+        user_name.trim()
+    };
+    let mut out = text.to_string();
+    for placeholder in [
+        "{{Username}}",
+        "{{username}}",
+        "{{USERNAME}}",
+        "{{User}}",
+        "{{user}}",
+        "{{USER}}",
+    ] {
+        out = out.replace(placeholder, name);
+    }
+    out
+}
+
+fn parse_assist_json(raw: &str, fallback_name: &str, default_name: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    let without_fence = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .unwrap_or(trimmed);
+    let cleaned = without_fence
+        .strip_suffix("```")
+        .unwrap_or(without_fence)
+        .trim();
+    let candidate = match (cleaned.find('{'), cleaned.rfind('}')) {
+        (Some(start), Some(end)) if start <= end => &cleaned[start..=end],
+        _ => cleaned,
+    };
+    if let Ok(value) = serde_json::from_str::<Value>(candidate) {
+        let parsed_name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let parsed_content = value
+            .get("content")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if !parsed_content.is_empty() {
+            let name = parsed_name
+                .or_else(|| (!fallback_name.is_empty()).then_some(fallback_name))
+                .unwrap_or(default_name);
+            return (name.to_string(), parsed_content.to_string());
+        }
+    }
+    let name = if fallback_name.is_empty() {
+        default_name.to_string()
+    } else {
+        fallback_name.to_string()
+    };
+    (name, cleaned.to_string())
+}
+
 fn now_ts() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -424,6 +562,22 @@ fn read_skill(config_path: &Path) -> String {
         .trim();
     if stored.is_empty() {
         DEFAULT_SKILL.to_string()
+    } else {
+        stored.to_string()
+    }
+}
+
+/// 当前生效的系统提示词：配置中存储的值；缺失或空白时回退到内置默认内容。
+fn read_system_prompt(config_path: &Path) -> String {
+    let cfg = load_config(config_path);
+    let stored = cfg
+        .get("ai")
+        .and_then(|ai| ai.get("system_prompt"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if stored.is_empty() {
+        BASE_ROLEPLAY_PROMPT.to_string()
     } else {
         stored.to_string()
     }
@@ -555,6 +709,10 @@ impl AiService {
             Connection::open(&db_path).map_err(|e| format!("打开 AI 数据库失败：{e}"))?;
         conn.execute_batch(
             "PRAGMA foreign_keys = ON;
+             CREATE TABLE IF NOT EXISTS app_meta (
+                 key TEXT PRIMARY KEY,
+                 value TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS personas (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  name TEXT NOT NULL,
@@ -569,11 +727,19 @@ impl AiService {
                  created_at INTEGER NOT NULL,
                  updated_at INTEGER NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS user_cards (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 name TEXT NOT NULL,
+                 content TEXT NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 updated_at INTEGER NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS sessions (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  name TEXT NOT NULL,
                  persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE RESTRICT,
                  worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT,
+                 user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT,
                  created_at INTEGER NOT NULL,
                  updated_at INTEGER NOT NULL
              );
@@ -588,6 +754,13 @@ impl AiService {
              CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);",
         )
         .map_err(|e| format!("初始化 AI 数据库失败：{e}"))?;
+        ensure_column(
+            &conn,
+            "sessions",
+            "user_card_id",
+            "user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT",
+        )?;
+        seed_builtin_persona(&conn)?;
         memory::init_schema(&conn)?;
         init_schedule_schema(&conn)?;
         recover_schedule_rows(&conn, &config_path)?;
@@ -611,7 +784,7 @@ impl AiService {
     }
 
     pub fn get_state(&self) -> Result<Value, String> {
-        let (personas, worldbooks, mut sessions) = {
+        let (personas, worldbooks, user_cards, mut sessions) = {
         let conn = self.inner.conn.lock().unwrap();
         let personas = conn
             .prepare("SELECT id, name, content FROM personas ORDER BY id ASC")
@@ -639,12 +812,26 @@ impl AiService {
                 .collect::<rusqlite::Result<Vec<_>>>()
             })
             .map_err(|e| format!("读取世界书失败：{e}"))?;
+        let user_cards = conn
+            .prepare("SELECT id, name, content FROM user_cards ORDER BY id ASC")
+            .and_then(|mut stmt| {
+                stmt.query_map([], |row| {
+                    Ok(json!({
+                        "id": row.get::<_, i64>(0)?,
+                        "name": row.get::<_, String>(1)?,
+                        "content": row.get::<_, String>(2)?,
+                    }))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(|e| format!("读取用户卡失败：{e}"))?;
         let sessions = conn
             .prepare(
-                "SELECT s.id, s.name, s.persona_id, s.worldbook_id, p.name, w.name
+                "SELECT s.id, s.name, s.persona_id, s.worldbook_id, s.user_card_id, p.name, w.name, uc.name
                  FROM sessions s
                  JOIN personas p ON p.id = s.persona_id
                  LEFT JOIN worldbooks w ON w.id = s.worldbook_id
+                 LEFT JOIN user_cards uc ON uc.id = s.user_card_id
                  ORDER BY s.id ASC",
             )
             .and_then(|mut stmt| {
@@ -654,14 +841,16 @@ impl AiService {
                         "name": row.get::<_, String>(1)?,
                         "persona_id": row.get::<_, i64>(2)?,
                         "worldbook_id": row.get::<_, Option<i64>>(3)?,
-                        "persona_name": row.get::<_, String>(4)?,
-                        "worldbook_name": row.get::<_, Option<String>>(5)?,
+                        "user_card_id": row.get::<_, Option<i64>>(4)?,
+                        "persona_name": row.get::<_, String>(5)?,
+                        "worldbook_name": row.get::<_, Option<String>>(6)?,
+                        "user_card_name": row.get::<_, Option<String>>(7)?,
                     }))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
             })
             .map_err(|e| format!("读取会话失败：{e}"))?;
-        (personas, worldbooks, sessions)
+        (personas, worldbooks, user_cards, sessions)
         };
         for session in sessions.iter_mut() {
             if let Some(session_id) = session.get("id").and_then(Value::as_i64) {
@@ -673,12 +862,15 @@ impl AiService {
         Ok(json!({
             "main_model": model_section_from_config(&self.inner.config_path, "main_model"),
             "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
+            "system_prompt": read_system_prompt(&self.inner.config_path),
+            "default_system_prompt": BASE_ROLEPLAY_PROMPT,
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
             "context_budget": read_context_budget(&self.inner.config_path),
             "personas": personas,
             "worldbooks": worldbooks,
+            "user_cards": user_cards,
             "sessions": sessions,
         }))
     }
@@ -728,7 +920,88 @@ impl AiService {
         self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
     }
 
-    /// 保存全局控制规则（Skill）；只写入 `ai.skill`，保留其它配置字段。
+    /// 使用主模型辅助生成或润色人设卡 / 世界书 / 用户卡。
+    pub fn assist_write(
+        &self,
+        kind: &str,
+        name: &str,
+        content: &str,
+        request: &str,
+    ) -> Result<Value, String> {
+        let (kind_label, default_name, system) = match kind {
+            "persona" => (
+                "人设卡",
+                "AI 生成人设",
+                "你是角色扮演用的人设卡写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的人设卡。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整人设内容\"}，不要输出 JSON 以外的文字。content 使用第二人称“你是……”描述角色身份、外貌、性格、说话风格、与用户的关系、行为边界；不要编造真实人物，不涉及未成年人性内容。",
+            ),
+            "worldbook" => (
+                "世界书",
+                "AI 生成世界书",
+                "你是角色扮演用的世界书写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的世界观设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整世界书内容\"}，不要输出 JSON 以外的文字。content 描述世界背景、地点、规则、氛围、角色与用户的关系；不要编造真实人物，不涉及未成年人性内容。",
+            ),
+            "user_card" => (
+                "用户卡",
+                "AI 生成用户卡",
+                "你是角色扮演用的用户卡（主角卡）写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的用户角色设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整用户卡内容\"}，不要输出 JSON 以外的文字。content 描述用户角色的姓名、外貌、性格、身份、与角色的关系等；不要编造真实人物，不涉及未成年人性内容。",
+            ),
+            _ => return Err("未知的辅助写作类型".into()),
+        };
+        let request = request.trim();
+        let content = content.trim();
+        if request.is_empty() && content.is_empty() {
+            return Err("请先输入写作要求或现有内容".into());
+        }
+        let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
+        let user_prompt = format!(
+            "类型：{kind_label}\n现有名称：{}\n现有内容：{}\n用户要求：{}",
+            name.trim(),
+            content,
+            if request.is_empty() {
+                "请润色并扩写现有内容，保持原有设定。"
+            } else {
+                request
+            }
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let result = self.inner.model.chat_stream(
+            ChatRequest {
+                base_url: cfg.base_url,
+                model: cfg.model,
+                api_key: cfg.api_key,
+                messages: vec![
+                    ChatMessage::system(system),
+                    ChatMessage::new("user", user_prompt),
+                ],
+                tools: Vec::new(),
+            },
+            cancel,
+            &mut |_| {},
+        )?;
+        let raw = result.content.trim();
+        if raw.is_empty() {
+            return Err("AI 未返回有效内容".into());
+        }
+        let (out_name, out_content) =
+            parse_assist_json(raw, name.trim(), default_name);
+        if out_content.trim().is_empty() {
+            return Err("AI 未返回有效内容".into());
+        }
+        Ok(json!({"name": out_name, "content": out_content}))
+    }
+
+    pub fn set_system_prompt(&self, system_prompt: &str) -> Result<Value, String> {
+        let system_prompt = required(system_prompt, "系统提示词不能为空")?;
+        let patch = json!({ "ai": { "system_prompt": system_prompt } });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    pub fn reset_system_prompt(&self) -> Result<Value, String> {
+        let patch = json!({ "ai": { "system_prompt": "" } });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
     pub fn set_skill(&self, skill: &str) -> Result<Value, String> {
         let skill = required(skill, "控制规则不能为空")?;
         let patch = json!({ "ai": { "skill": skill } });
@@ -880,11 +1153,68 @@ impl AiService {
         self.get_state()
     }
 
+    pub fn create_user_card(&self, name: &str, content: &str) -> Result<Value, String> {
+        let name = required(name, "用户卡名称不能为空")?;
+        let content = required(content, "用户卡内容不能为空")?;
+        {
+            let conn = self.inner.conn.lock().unwrap();
+            conn.execute(
+                "INSERT INTO user_cards (name, content, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?3)",
+                rusqlite::params![name, content, now_ts()],
+            )
+            .map_err(|e| format!("保存用户卡失败：{e}"))?;
+        }
+        self.get_state()
+    }
+
+    pub fn update_user_card(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
+        let name = required(name, "用户卡名称不能为空")?;
+        let content = required(content, "用户卡内容不能为空")?;
+        {
+            let conn = self.inner.conn.lock().unwrap();
+            let changed = conn
+                .execute(
+                    "UPDATE user_cards SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
+                    rusqlite::params![name, content, now_ts(), id],
+                )
+                .map_err(|e| format!("更新用户卡失败：{e}"))?;
+            if changed == 0 {
+                return Err("用户卡不存在".into());
+            }
+        }
+        self.get_state()
+    }
+
+    pub fn delete_user_card(&self, id: i64) -> Result<Value, String> {
+        {
+            let conn = self.inner.conn.lock().unwrap();
+            let refs: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sessions WHERE user_card_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| format!("检查用户卡引用失败：{e}"))?;
+            if refs > 0 {
+                return Err(format!("该用户卡正被 {refs} 个会话引用，无法删除"));
+            }
+            let changed = conn
+                .execute("DELETE FROM user_cards WHERE id = ?1", [id])
+                .map_err(|e| format!("删除用户卡失败：{e}"))?;
+            if changed == 0 {
+                return Err("用户卡不存在".into());
+            }
+        }
+        self.get_state()
+    }
+
     pub fn create_session(
         &self,
         name: Option<&str>,
         persona_id: i64,
         worldbook_id: Option<i64>,
+        user_card_id: Option<i64>,
     ) -> Result<Value, String> {
         let session_name = name
             .map(str::trim)
@@ -917,10 +1247,22 @@ impl AiService {
                     return Err("所选世界书不存在".into());
                 }
             }
+            let user_card_id = user_card_id.ok_or_else(|| "请选择有效的用户卡".to_string())?;
+            let user_card_exists: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM user_cards WHERE id = ?1",
+                    [user_card_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|e| format!("检查用户卡失败：{e}"))?;
+            if user_card_exists.is_none() {
+                return Err("所选用户卡不存在".into());
+            }
             conn.execute(
-                "INSERT INTO sessions (name, persona_id, worldbook_id, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?4)",
-                rusqlite::params![session_name, persona_id, worldbook_id, now_ts()],
+                "INSERT INTO sessions (name, persona_id, worldbook_id, user_card_id, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                rusqlite::params![session_name, persona_id, worldbook_id, user_card_id, now_ts()],
             )
             .map_err(|e| format!("保存会话失败：{e}"))?;
             let session_id = conn.last_insert_rowid();
@@ -1123,7 +1465,24 @@ impl AiService {
         keyword_input: Option<&str>,
     ) -> Result<Value, String> {
         let session = self.session_context(session_id)?;
-        let skill = read_skill(&self.inner.config_path);
+        let user_name = session.user_card_name.as_deref().unwrap_or("");
+        let user_card = substitute_user_placeholders(
+            &user_card_prompt(
+                session.user_card_name.as_deref(),
+                session.user_card.as_deref(),
+            ),
+            user_name,
+        );
+        let system_prompt = substitute_user_placeholders(
+            &read_system_prompt(&self.inner.config_path),
+            user_name,
+        );
+        let skill = substitute_user_placeholders(&read_skill(&self.inner.config_path), user_name);
+        let persona = substitute_user_placeholders(&session.persona, &user_name);
+        let worldbook = substitute_user_placeholders(
+            session.worldbook.as_deref().unwrap_or_default(),
+            &user_name,
+        );
         let memory_rules = memory::memory_rules_prompt();
         let conflict_rules = memory::MEMORY_CONFLICT_RULES;
         let conversation_text = window
@@ -1145,7 +1504,6 @@ impl AiService {
         };
         let tools = main_tool_definitions();
         let tools_text = serde_json::to_string(&tools).unwrap_or_default();
-        let worldbook = session.worldbook.unwrap_or_default();
 
         let mut segments = Vec::new();
         let mut push_segment = |key: &str, label: &str, text: &str| {
@@ -1156,9 +1514,10 @@ impl AiService {
                 "chars": context::char_count(text),
             }));
         };
-        push_segment("base_instruction", "基础角色扮演指令", BASE_ROLEPLAY_PROMPT);
+        push_segment("system_prompt", "系统提示词", &system_prompt);
         push_segment("skill", "控制规则(Skill)", &skill);
-        push_segment("persona", "人设", &session.persona);
+        push_segment("user_card", "用户卡", &user_card);
+        push_segment("persona", "人设", &persona);
         push_segment("worldbook", "世界书", &worldbook);
         push_segment("table_rules", "表规则", memory_rules);
         push_segment("conflict_rules", "记忆表使用说明", conflict_rules);
@@ -2443,17 +2802,25 @@ impl AiService {
         let conn = self.inner.conn.lock().unwrap();
         let row = conn
             .query_row(
-                "SELECT p.content, w.content
+                "SELECT p.content, w.content, uc.name, uc.content
                  FROM sessions s
                  JOIN personas p ON p.id = s.persona_id
                  LEFT JOIN worldbooks w ON w.id = s.worldbook_id
+                 LEFT JOIN user_cards uc ON uc.id = s.user_card_id
                  WHERE s.id = ?1",
                 [session_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                },
             )
             .optional()
             .map_err(|e| format!("读取会话失败：{e}"))?;
-        let Some((persona, worldbook)) = row else {
+        let Some((persona, worldbook, user_card_name, user_card)) = row else {
             return Err("会话不存在".into());
         };
         let persona = persona.trim().to_string();
@@ -2463,6 +2830,12 @@ impl AiService {
         Ok(SessionContext {
             persona,
             worldbook: worldbook
+                .map(|content| content.trim().to_string())
+                .filter(|content| !content.is_empty()),
+            user_card_name: user_card_name
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty()),
+            user_card: user_card
                 .map(|content| content.trim().to_string())
                 .filter(|content| !content.is_empty()),
         })
@@ -2583,11 +2956,31 @@ impl AiService {
         skill: &str,
         memory_injection: &str,
     ) -> ChatRequest {
+        let user_name = context.user_card_name.as_deref().unwrap_or("");
+        let user_card = substitute_user_placeholders(
+            &user_card_prompt(
+                context.user_card_name.as_deref(),
+                context.user_card.as_deref(),
+            ),
+            user_name,
+        );
+        let system_prompt = substitute_user_placeholders(
+            &read_system_prompt(&self.inner.config_path),
+            user_name,
+        );
+        let skill = substitute_user_placeholders(skill, user_name);
+        let persona = substitute_user_placeholders(&context.persona, user_name);
+        let worldbook = context
+            .worldbook
+            .as_deref()
+            .map(|text| substitute_user_placeholders(text, user_name));
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
-                skill: Some(skill),
-                persona: &context.persona,
-                worldbook: context.worldbook.as_deref(),
+                system_prompt: Some(&system_prompt),
+                skill: Some(&skill),
+                user_card: Some(&user_card),
+                persona: &persona,
+                worldbook: worldbook.as_deref(),
                 memory_rules: Some(memory::memory_rules_prompt()),
                 memory_injection: Some(memory_injection),
                 memory_conflict_rules: Some(memory::MEMORY_CONFLICT_RULES),
@@ -3340,6 +3733,24 @@ mod tests {
         AiService::new(env.db(), env.config()).unwrap()
     }
 
+    fn create_user_card(svc: &AiService, name: &str) -> i64 {
+        let state = svc.create_user_card(name, "用户设定").unwrap();
+        state["user_cards"].as_array().unwrap().last().unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    }
+
+    fn persona_id(state: &Value, name: &str) -> i64 {
+        state["personas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|persona| persona["name"] == name)
+            .unwrap_or_else(|| panic!("persona not found: {name}"))["id"]
+            .as_i64()
+            .unwrap()
+    }
+
     fn read_config(path: &Path) -> Value {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
@@ -3359,8 +3770,15 @@ mod tests {
             state["main_model"],
             json!({"base_url": "", "model": "", "api_key": ""})
         );
-        assert!(state["personas"].as_array().unwrap().is_empty());
+        let personas = state["personas"].as_array().unwrap();
+        assert_eq!(personas.len(), 1);
+        assert_eq!(personas[0]["name"], BUILTIN_PERSONA_NAME);
+        assert!(personas[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("大学同班同学"));
         assert!(state["worldbooks"].as_array().unwrap().is_empty());
+        assert!(state["user_cards"].as_array().unwrap().is_empty());
         assert!(state["sessions"].as_array().unwrap().is_empty());
 
         let state = svc
@@ -3399,13 +3817,24 @@ mod tests {
         assert!(svc.create_persona("  ", "内容").is_err());
         assert!(svc.create_persona("名字", "  ").is_err());
         let state = svc.create_persona(" 女仆 ", "你是女仆").unwrap();
-        assert_eq!(state["personas"][0]["name"], "女仆");
-        assert_eq!(state["personas"][0]["content"], "你是女仆");
-        let pid = state["personas"][0]["id"].as_i64().unwrap();
+        let created = state["personas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|persona| persona["name"] == "女仆")
+            .unwrap();
+        assert_eq!(created["content"], "你是女仆");
+        let pid = created["id"].as_i64().unwrap();
 
         let state = svc.update_persona(pid, " 女仆长 ", "更新后的设定").unwrap();
-        assert_eq!(state["personas"][0]["name"], "女仆长");
-        assert_eq!(state["personas"][0]["content"], "更新后的设定");
+        let updated = state["personas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|persona| persona["id"] == pid)
+            .unwrap();
+        assert_eq!(updated["name"], "女仆长");
+        assert_eq!(updated["content"], "更新后的设定");
         assert!(svc.update_persona(pid, "", "x").is_err());
         assert!(svc.update_persona(999_999, "x", "y").is_err());
 
@@ -3423,15 +3852,105 @@ mod tests {
 
         let reopened = service(&env);
         let state = reopened.get_state().unwrap();
-        assert_eq!(state["personas"][0]["content"], "更新后的设定");
+        assert_eq!(
+            state["personas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|persona| persona["id"] == pid)
+                .unwrap()["content"],
+            "更新后的设定"
+        );
         assert_eq!(state["worldbooks"][0]["name"], "学园都市");
 
         let state = reopened.delete_worldbook(wid).unwrap();
         assert!(state["worldbooks"].as_array().unwrap().is_empty());
         assert!(reopened.delete_worldbook(wid).is_err());
         let state = reopened.delete_persona(pid).unwrap();
-        assert!(state["personas"].as_array().unwrap().is_empty());
+        assert_eq!(state["personas"].as_array().unwrap().len(), 1);
+        assert_eq!(state["personas"][0]["name"], BUILTIN_PERSONA_NAME);
         assert!(reopened.delete_persona(pid).is_err());
+    }
+
+    #[test]
+    fn user_card_crud_session_selection_and_username_placeholder_injection() {
+        let env = TempEnv::new("user-card");
+        let (svc, model, _) = chat_service(&env, vec![Script::Chunks(vec!["收到".into()])]);
+        assert!(svc.create_user_card(" ", "内容").is_err());
+        assert!(svc.create_user_card("名字", " ").is_err());
+        let state = svc.create_user_card(" 小明 ", "外貌：黑发，性格：安静").unwrap();
+        assert_eq!(state["user_cards"][0]["name"], "小明");
+        let uid = state["user_cards"][0]["id"].as_i64().unwrap();
+        let state = svc
+            .update_user_card(uid, " 小明改 ", "外貌：黑发，性格：安静")
+            .unwrap();
+        assert_eq!(state["user_cards"][0]["name"], "小明改");
+        assert!(svc.update_user_card(999_999, "x", "y").is_err());
+
+        let state = svc
+            .create_persona("测试人设", "你是测试人设，与{{Username}}是青梅竹马。")
+            .unwrap();
+        let pid = persona_id(&state, "测试人设");
+        let state = svc
+            .create_session(Some("主线"), pid, None, Some(uid))
+            .unwrap();
+        let sid = state["sessions"][0]["id"].as_i64().unwrap();
+        assert_eq!(state["sessions"][0]["user_card_name"], "小明改");
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        svc.send_message(sid, "你好", "req-user-card").unwrap();
+        let system = &model.requests()[0].messages[0].content;
+        assert!(system.contains("【用户卡】\n用户的名字：小明改\n外貌：黑发，性格：安静"));
+        assert!(system.contains("与小明改是青梅竹马"), "{system}");
+        assert!(!system.contains("{{Username}}"));
+        let usage = svc.context_usage(sid, None).unwrap();
+        assert!(usage["segments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|segment| segment["key"] == "user_card"));
+
+        let err = svc.delete_user_card(uid).unwrap_err();
+        assert!(err.contains("引用"), "{err}");
+        svc.delete_session(sid).unwrap();
+        let state = svc.delete_user_card(uid).unwrap();
+        assert!(state["user_cards"].as_array().unwrap().is_empty());
+        assert!(svc.delete_user_card(uid).is_err());
+    }
+
+    #[test]
+    fn assist_write_uses_main_model_and_parses_json() {
+        let env = TempEnv::new("assist");
+        let (svc, model, _) = chat_service(
+            &env,
+            vec![Script::Chunks(vec![
+                "```json\n{\"name\":\"测试人设\",\"content\":\"你是测试人设\"}\n```".into(),
+            ])],
+        );
+        let err = svc.assist_write("persona", "", "", "写一个测试人设").unwrap_err();
+        assert!(err.contains("Base URL"), "{err}");
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        let result = svc.assist_write("persona", "", "", "写一个测试人设").unwrap();
+        assert_eq!(result["name"], "测试人设");
+        assert_eq!(result["content"], "你是测试人设");
+        let request = &model.requests()[0];
+        assert!(request.messages[0].content.contains("人设卡写作助手"));
+        assert!(request.messages[1].content.contains("写一个测试人设"));
+        assert!(request.tools.is_empty());
+
+        let env2 = TempEnv::new("assist-fallback");
+        let (svc2, _, _) = chat_service(
+            &env2,
+            vec![Script::Chunks(vec!["纯文本内容".into()])],
+        );
+        svc2.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        let result = svc2.assist_write("worldbook", "", "", "写世界").unwrap();
+        assert_eq!(result["name"], "AI 生成世界书");
+        assert_eq!(result["content"], "纯文本内容");
+        assert!(svc2.assist_write("unknown", "", "", "x").is_err());
+        assert!(svc2.assist_write("persona", "", "", "").is_err());
     }
 
     #[test]
@@ -3439,27 +3958,39 @@ mod tests {
         let env = TempEnv::new("sessions");
         let svc = service(&env);
 
-        assert!(svc.create_session(None, 1, None).is_err());
+        assert!(svc.create_session(None, 999_999, None, None).is_err());
         let state = svc.create_persona("爱丽丝", "人设A").unwrap();
-        let pid = state["personas"][0]["id"].as_i64().unwrap();
-        assert!(svc.create_session(Some("测试"), pid, Some(999)).is_err());
+        let pid = persona_id(&state, "爱丽丝");
+        let uid = create_user_card(&svc, "主角A");
+        assert!(svc.create_session(Some("测试"), pid, Some(999), Some(uid)).is_err());
+        assert!(svc.create_session(Some("测试"), pid, None, None).is_err());
+        assert!(svc.create_session(Some("测试"), pid, None, Some(999_999)).is_err());
 
-        let state = svc.create_session(None, pid, None).unwrap();
+        let state = svc.create_session(None, pid, None, Some(uid)).unwrap();
         assert_eq!(state["sessions"][0]["name"], "新会话");
         assert_eq!(state["sessions"][0]["persona_id"], pid);
         assert!(state["sessions"][0]["worldbook_id"].is_null());
         assert_eq!(state["sessions"][0]["persona_name"], "爱丽丝");
+        assert_eq!(state["sessions"][0]["user_card_name"], "主角A");
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
 
         let state = svc.create_worldbook("学园", "世界A").unwrap();
         let wid = state["worldbooks"][0]["id"].as_i64().unwrap();
-        let state = svc.create_session(Some(" 日常 "), pid, Some(wid)).unwrap();
+        let state = svc.create_session(Some(" 日常 "), pid, Some(wid), Some(uid)).unwrap();
         assert_eq!(state["sessions"][1]["name"], "日常");
         assert_eq!(state["sessions"][1]["worldbook_name"], "学园");
         let sid2 = state["sessions"][1]["id"].as_i64().unwrap();
 
         let state = svc.update_persona(pid, "爱丽丝改", "人设B").unwrap();
-        assert_eq!(state["personas"][0]["content"], "人设B");
+        assert_eq!(
+            state["personas"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|persona| persona["id"] == pid)
+                .unwrap()["content"],
+            "人设B"
+        );
         assert!(state["sessions"]
             .as_array()
             .unwrap()
@@ -3493,7 +4024,8 @@ mod tests {
         let state = reopened.delete_worldbook(wid).unwrap();
         assert!(state["worldbooks"].as_array().unwrap().is_empty());
         let state = reopened.delete_persona(pid).unwrap();
-        assert!(state["personas"].as_array().unwrap().is_empty());
+        assert_eq!(state["personas"].as_array().unwrap().len(), 1);
+        assert_eq!(state["personas"][0]["name"], BUILTIN_PERSONA_NAME);
     }
 
     #[derive(Clone)]
@@ -3789,10 +4321,11 @@ mod tests {
 
     fn seed_session(svc: &AiService) -> (i64, i64, i64) {
         let state = svc.create_persona("女仆", "你是女仆小春，温柔体贴。").unwrap();
-        let pid = state["personas"][0]["id"].as_i64().unwrap();
+        let pid = persona_id(&state, "女仆");
+        let uid = create_user_card(svc, "主角");
         let state = svc.create_worldbook("学园", "故事发生在海边的魔法学园。").unwrap();
         let wid = state["worldbooks"][0]["id"].as_i64().unwrap();
-        let state = svc.create_session(Some("主线"), pid, Some(wid)).unwrap();
+        let state = svc.create_session(Some("主线"), pid, Some(wid), Some(uid)).unwrap();
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
         svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
             .unwrap();
@@ -4102,7 +4635,8 @@ mod tests {
         let reopened = service(&env);
         assert_eq!(contents(&reopened.messages(sid).unwrap()), contents(&snapshot));
 
-        let state = reopened.create_session(Some("空会话"), 1, None).unwrap();
+        let uid = create_user_card(&reopened, "空主角");
+        let state = reopened.create_session(Some("空会话"), 1, None, Some(uid)).unwrap();
         let empty_sid = state["sessions"].as_array().unwrap().last().unwrap()["id"]
             .as_i64()
             .unwrap();
@@ -4116,8 +4650,9 @@ mod tests {
         let env = TempEnv::new("config");
         let (svc, model, sink) = chat_service(&env, Vec::new());
         let state = svc.create_persona("女仆", "人设内容").unwrap();
-        let pid = state["personas"][0]["id"].as_i64().unwrap();
-        let state = svc.create_session(None, pid, None).unwrap();
+        let pid = persona_id(&state, "女仆");
+        let uid = create_user_card(&svc, "主角");
+        let state = svc.create_session(None, pid, None, Some(uid)).unwrap();
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
 
         let err = svc.send_message(sid, "你好", "req-a").unwrap_err();
@@ -4246,8 +4781,9 @@ mod tests {
         assert_eq!(state["skill"].as_str().unwrap(), file);
 
         let state = svc.create_persona("女仆", "你是女仆").unwrap();
-        let pid = state["personas"][0]["id"].as_i64().unwrap();
-        let state = svc.create_session(None, pid, None).unwrap();
+        let pid = persona_id(&state, "女仆");
+        let uid = create_user_card(&svc, "主角");
+        let state = svc.create_session(None, pid, None, Some(uid)).unwrap();
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
         svc.send_message(sid, "你好", "req-default").unwrap();
         let default_system = model.requests()[0].messages[0].content.clone();
@@ -4822,7 +5358,8 @@ mod tests {
         let pid = state["personas"].as_array().unwrap().last().unwrap()["id"]
             .as_i64()
             .unwrap();
-        let state = svc.create_session(Some("记忆会话"), pid, None).unwrap();
+        let uid = create_user_card(svc, "测试主角");
+        let state = svc.create_session(Some("记忆会话"), pid, None, Some(uid)).unwrap();
         state["sessions"].as_array().unwrap().last().unwrap()["id"]
             .as_i64()
             .unwrap()

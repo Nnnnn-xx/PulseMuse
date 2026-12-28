@@ -5,19 +5,33 @@ pub const RECENT_EXCHANGES: usize = 5;
 /// 最近携带给主模型的消息上限（用户 + AI）。
 pub const RECENT_MESSAGE_LIMIT: usize = RECENT_EXCHANGES * 2;
 
-pub const BASE_ROLEPLAY_PROMPT: &str = "你正在进行角色扮演对话。请始终以指定角色的身份、语气和视角回应，不要脱离角色，不要代替用户发言，不要引入旁白或其他角色。";
+pub const BASE_ROLEPLAY_PROMPT: &str = r#"你正在进行角色扮演对话。请始终以指定角色的身份、语气和视角回应，不要脱离角色，不要代替用户发言，不要引入旁白或其他角色。
+
+【成人向写作规则】
+1. 所有角色均为成年人，双方自愿；禁止未成年人、真实人物、非自愿或违法内容。
+2. 性相关描写以角色对白和直接动作推进，保持平等、温柔、健康的伴侣关系；不崇拜或神圣化性器，不把性器当作神秘象征。
+3. 使用通俗直接的性器官词汇（如肉棒、小穴），不用文学比喻或隐晦代称；避免过度描写男性性能力或阴茎尺寸。
+4. 不替用户决定或描写用户高潮；用户高潮只在用户明确指令或同意时发生。高潮后立即进入温存阶段，安排角色温柔关注与事后照顾。
+5. 性爱场景中避免极端、暴力、崩溃或夸张失态；不写 BL 内容，除非用户明确要求。
+6. 动作要引发对方反应并推动下一步动作；女性身体描写优先颜色、形状、质地、光泽、湿润度与饱满度，可描写胸部形变摇晃、小穴开合与体液流动。
+7. 避免试探性、挑逗性的连续小动作（画圈、研磨、打转、轻抚）；呈现直接性意图，减少空泛情感铺垫。
+8. 同一对象与地点重复性爱时也要变化描写；性器官用词保持日常通俗，不用“分身、欲望、灼热、神秘”等代称。
+9. 怀孕态度按关系与角色性格决定：未托付终生时要求避孕或体外/避孕药；托付终生时可希望怀孕。
+10. 日常与性场景都保持生活感；性相关对白可夹杂吐槽、打闹、玩笑、dirty talk，但符合角色性格与当前情境。"#;
 
 /// 内置默认控制规则（Skill）：与仓库中的外部 Skill 文件为同一份内容。
 pub const DEFAULT_SKILL: &str = include_str!("../../skills/tfrock-control/SKILL.md");
 
 /// 主模型系统提示的各个片段。
 ///
-/// 顺序固定为：基础角色扮演指令 → 控制规则（Skill）→ 人设 → 世界书（可选）→
+/// 顺序固定为：基础角色扮演指令 → 控制规则（Skill）→ 用户卡（可选）→ 人设 → 世界书（可选）→
 /// 记忆表规则 → 注入的记忆表内容 → 记忆表使用/冲突规则。
 /// 后续功能只需填充对应字段，不需要改动组装顺序。
 #[derive(Clone, Debug, Default)]
 pub struct SystemPromptParts<'a> {
+    pub system_prompt: Option<&'a str>,
     pub skill: Option<&'a str>,
+    pub user_card: Option<&'a str>,
     pub persona: &'a str,
     pub worldbook: Option<&'a str>,
     pub memory_rules: Option<&'a str>,
@@ -40,8 +54,9 @@ fn push_section(out: &mut String, title: &str, body: &str) {
 }
 
 pub fn build_system_prompt(parts: &SystemPromptParts) -> String {
-    let mut out = String::from(BASE_ROLEPLAY_PROMPT);
+    let mut out = String::from(parts.system_prompt.unwrap_or(BASE_ROLEPLAY_PROMPT));
     push_section(&mut out, "控制规则", parts.skill.unwrap_or(""));
+    push_section(&mut out, "用户卡", parts.user_card.unwrap_or(""));
     push_section(&mut out, "人设", parts.persona);
     push_section(&mut out, "世界书", parts.worldbook.unwrap_or(""));
     push_section(&mut out, "记忆表规则", parts.memory_rules.unwrap_or(""));
@@ -146,7 +161,9 @@ mod tests {
     #[test]
     fn system_prompt_orders_base_skill_persona_worldbook_then_memory_sections() {
         let prompt = build_system_prompt(&SystemPromptParts {
+            system_prompt: None,
             skill: Some("控制规则内容"),
+            user_card: Some("用户卡内容"),
             persona: "  人设内容  ",
             worldbook: Some("世界书内容"),
             memory_rules: Some("记忆表规则内容"),
@@ -156,6 +173,7 @@ mod tests {
         assert!(prompt.starts_with(BASE_ROLEPLAY_PROMPT));
         let positions = [
             "控制规则内容",
+            "用户卡内容",
             "人设内容",
             "世界书内容",
             "记忆表规则内容",
@@ -164,8 +182,20 @@ mod tests {
         ]
         .map(|needle| prompt.find(needle).unwrap());
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]), "{positions:?}");
+        assert!(prompt.contains("【用户卡】\n用户卡内容"));
         assert!(prompt.contains("【人设】\n人设内容"));
         assert!(prompt.contains("【世界书】\n世界书内容"));
+    }
+
+    #[test]
+    fn custom_system_prompt_replaces_default_prefix() {
+        let prompt = build_system_prompt(&SystemPromptParts {
+            system_prompt: Some("自定义系统提示词"),
+            persona: "人设",
+            ..Default::default()
+        });
+        assert!(prompt.starts_with("自定义系统提示词\n\n【人设】\n人设"));
+        assert!(!prompt.contains("成人向写作规则"));
     }
 
     #[test]
@@ -189,11 +219,13 @@ mod tests {
         let with_memory = build_system_prompt(&SystemPromptParts {
             persona: "人设",
             worldbook: Some("世界"),
-            memory_rules: Some("规则"),
+            memory_rules: Some("记忆表规则内容"),
             ..Default::default()
         });
         assert!(with_memory.find("人设").unwrap() < with_memory.find("世界").unwrap());
-        assert!(with_memory.find("世界").unwrap() < with_memory.find("规则").unwrap());
+        assert!(
+            with_memory.find("世界").unwrap() < with_memory.find("记忆表规则内容").unwrap()
+        );
     }
 
     #[test]

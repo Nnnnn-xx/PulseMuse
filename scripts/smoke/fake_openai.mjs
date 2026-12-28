@@ -168,6 +168,20 @@ export async function startFakeOpenAI(options = {}) {
     const lastUser = entry.last_user;
     const hasToolResult = messages.some((m) => m?.role === "tool");
 
+    if (
+      entry.system.includes("人设卡写作助手") ||
+      entry.system.includes("世界书写作助手") ||
+      entry.system.includes("用户卡（主角卡）写作助手")
+    ) {
+      const payload = entry.system.includes("人设卡写作助手")
+        ? { name: "AI 辅助人设", content: "你是 AI 辅助生成的人设内容。" }
+        : entry.system.includes("世界书写作助手")
+        ? { name: "AI 辅助世界书", content: "这是 AI 辅助生成的世界书内容。" }
+        : { name: "AI 辅助主角", content: "这是 AI 辅助生成的主角卡内容。" };
+      await streamContent(res, [JSON.stringify(payload)], 0);
+      return;
+    }
+
     if (lastUser.includes("ERRORTEST")) {
       jsonResponse(res, 500, {
         error: { message: "fake upstream failure 500 detail" },
