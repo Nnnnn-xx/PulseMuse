@@ -63,6 +63,10 @@
   const aiMemoryBtn = $("aiMemoryBtn");
   const aiSettingsBtn = $("aiSettingsBtn");
   const aiSessionSelect = $("aiSessionSelect");
+  const aiSessionListBtn = $("aiSessionListBtn");
+  const aiSessionListModal = $("aiSessionListModal");
+  const aiSessionListClose = $("aiSessionListClose");
+  const aiSessionList = $("aiSessionList");
   const aiNewSessionBtn = $("aiNewSessionBtn");
   const aiSessionMeta = $("aiSessionMeta");
   const aiPersonaChip = $("aiPersonaChip");
@@ -1727,12 +1731,25 @@
       aiHudRows.appendChild(empty);
       return;
     }
+    const columnOrder = selected && Array.isArray(selected.columns)
+      ? selected.columns.map((column) => column.name)
+      : [];
     for (const row of aiHudMemory.rows) {
       const div = document.createElement("div");
       div.className = "ai-hud-row";
-      const entries = Object.entries(row).filter(
-        ([key, value]) => key !== "row_id" && value != null && String(value).trim() !== ""
-      );
+      const entries = [];
+      const seen = new Set();
+      for (const name of columnOrder) {
+        const value = row[name];
+        if (value != null && String(value).trim() !== "") {
+          entries.push([name, value]);
+          seen.add(name);
+        }
+      }
+      for (const [key, value] of Object.entries(row)) {
+        if (key === "row_id" || key === "updated_at" || seen.has(key)) continue;
+        if (value != null && String(value).trim() !== "") entries.push([key, value]);
+      }
       if (!entries.length) {
         div.textContent = "（空行）";
       } else {
@@ -2529,19 +2546,82 @@
     aiChat.hidden = false;
     aiComposer.hidden = false;
     aiPersonaChip.textContent = `人设：${session.persona_name}`;
-    aiPersonaChip.title = session.persona_name || "";
+    aiPersonaChip.title = "点击查看或编辑人设";
     aiUserCardChip.textContent = session.user_card_name
       ? `主角：${session.user_card_name}`
       : "主角：未选择";
-    aiUserCardChip.title = session.user_card_name || "";
+    aiUserCardChip.title = "点击查看或编辑主角卡";
     aiWorldbookChip.textContent = session.worldbook_name
       ? `世界书：${session.worldbook_name}`
       : "无世界书";
-    aiWorldbookChip.title = session.worldbook_name || "";
+    aiWorldbookChip.title = "点击查看或编辑世界书";
     aiRenameSessionBtn.disabled = false;
     aiDeleteSessionBtn.disabled = false;
     aiMemoryBtn.disabled = !aiReady;
     updateChatControls();
+  }
+
+  function switchAiSession(nextId) {
+    const changed = String(nextId) !== String(activeAiSessionId);
+    activeAiSessionId = nextId;
+    if (aiSessionSelect) {
+      aiSessionSelect.value = nextId == null ? "" : String(nextId);
+    }
+    renderAiSessionMeta();
+    if (!changed) return;
+    if (aiGenerating) {
+      const oldSessionId = aiGeneratingSessionId;
+      aiClearGenerationState();
+      if (oldSessionId != null && api) {
+        api.ai_stop(oldSessionId).catch(() => {});
+      }
+      renderAiSessionMeta();
+    }
+    hideAiError();
+    loadAiMessages();
+    void refreshUsage();
+  }
+
+  function renderAiSessionList() {
+    aiSessionList.replaceChildren();
+    if (!aiState.sessions.length) {
+      const empty = document.createElement("p");
+      empty.className = "ai-manage-empty";
+      empty.textContent = "还没有会话。";
+      aiSessionList.appendChild(empty);
+      return;
+    }
+    aiState.sessions.forEach((session) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className =
+        "ai-session-list-item" +
+        (String(session.id) === String(activeAiSessionId) ? " is-active" : "");
+      const top = document.createElement("span");
+      top.className = "ai-session-list-top";
+      const name = document.createElement("span");
+      name.className = "ai-session-list-name";
+      name.textContent = session.name;
+      top.appendChild(name);
+      if (String(session.id) === String(activeAiSessionId)) {
+        const current = document.createElement("span");
+        current.className = "ai-session-list-current";
+        current.textContent = "当前会话";
+        top.appendChild(current);
+      }
+      const meta = document.createElement("span");
+      meta.className = "ai-session-list-meta";
+      const parts = [`人设：${session.persona_name || "—"}`];
+      parts.push(`主角：${session.user_card_name || "—"}`);
+      if (session.worldbook_name) parts.push(`世界书：${session.worldbook_name}`);
+      meta.textContent = parts.join(" · ");
+      item.append(top, meta);
+      item.addEventListener("click", () => {
+        switchAiSession(session.id);
+        closeModal(aiSessionListModal);
+      });
+      aiSessionList.appendChild(item);
+    });
   }
 
   function renderAiManageList(container, items, emptyText, onEdit, onDelete) {
@@ -2772,6 +2852,10 @@
     renderWorldbookList();
     renderUserCardList();
     aiSettingsBtn.disabled = !aiReady;
+    aiSessionListBtn.disabled = !aiReady;
+    aiSessionListBtn.textContent = sessions.length
+      ? `会话列表 (${sessions.length})`
+      : "会话列表";
     aiNewSessionBtn.disabled = !aiReady;
     aiMemoryBtn.disabled = !aiReady || activeAiSessionId == null;
     const sessionChanged =
@@ -3187,7 +3271,7 @@
     }
   });
 
-  aiSettingsBtn.addEventListener("click", () => {
+  function openAiSettingsModal(tab = "providers") {
     if (!api) return;
     fillModelSettings();
     fillSystemPromptForm();
@@ -3196,8 +3280,41 @@
     closeWorldbookEditor();
     closeUserCardEditor();
     updateAiAssistSaveLabel();
-    switchAiSettingsTab("providers");
+    switchAiSettingsTab(tab);
     openModal(aiSettingsModal, aiProviderAdd);
+  }
+
+  aiSettingsBtn.addEventListener("click", () => openAiSettingsModal("providers"));
+
+  aiSessionListBtn.addEventListener("click", () => {
+    if (!api) return;
+    renderAiSessionList();
+    openModal(aiSessionListModal, aiSessionListClose);
+  });
+  aiSessionListClose.addEventListener("click", () => closeModal(aiSessionListModal));
+
+  aiPersonaChip.addEventListener("click", () => {
+    const session = activeAiSession();
+    if (!session) return;
+    const persona = aiState.personas.find((item) => item.id === session.persona_id);
+    openAiSettingsModal("personas");
+    if (persona) openPersonaEditor(persona);
+  });
+
+  aiUserCardChip.addEventListener("click", () => {
+    const session = activeAiSession();
+    if (!session) return;
+    const card = aiState.user_cards.find((item) => item.id === session.user_card_id);
+    openAiSettingsModal("userCards");
+    if (card) openUserCardEditor(card);
+  });
+
+  aiWorldbookChip.addEventListener("click", () => {
+    const session = activeAiSession();
+    if (!session) return;
+    const worldbook = aiState.worldbooks.find((item) => item.id === session.worldbook_id);
+    openAiSettingsModal("worldbooks");
+    if (worldbook) openWorldbookEditor(worldbook);
   });
 
   aiSettingsTabs.forEach((button) => {
@@ -3708,22 +3825,7 @@
   });
 
   aiSessionSelect.addEventListener("change", () => {
-    const nextId = aiSessionSelect.value ? Number(aiSessionSelect.value) : null;
-    const changed = String(nextId) !== String(activeAiSessionId);
-    activeAiSessionId = nextId;
-    renderAiSessionMeta();
-    if (!changed) return;
-    if (aiGenerating) {
-      const oldSessionId = aiGeneratingSessionId;
-      aiClearGenerationState();
-      if (oldSessionId != null && api) {
-        api.ai_stop(oldSessionId).catch(() => {});
-      }
-      renderAiSessionMeta();
-    }
-    hideAiError();
-    loadAiMessages();
-    void refreshUsage();
+    switchAiSession(aiSessionSelect.value ? Number(aiSessionSelect.value) : null);
   });
 
   aiSendBtn.addEventListener("click", () => {
@@ -3865,7 +3967,7 @@
   renameSessionClose.addEventListener("click", () => closeModal(renameSessionModal));
   renameSessionCancel.addEventListener("click", () => closeModal(renameSessionModal));
 
-  [aiSettingsModal, newSessionModal, renameSessionModal, confirmModal].forEach((modal) => {
+  [aiSettingsModal, aiSessionListModal, newSessionModal, renameSessionModal, confirmModal].forEach((modal) => {
     modal.addEventListener("mousedown", (event) => {
       if (event.target !== modal) return;
       if (modal === confirmModal) closeConfirm();
@@ -3881,6 +3983,8 @@
       closeModal(renameSessionModal);
     } else if (!newSessionModal.hidden) {
       closeModal(newSessionModal);
+    } else if (!aiSessionListModal.hidden) {
+      closeModal(aiSessionListModal);
     } else if (!aiSettingsModal.hidden) {
       closeModal(aiSettingsModal);
     }

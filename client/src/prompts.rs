@@ -245,8 +245,9 @@ mod tests {
         assert_eq!(SHARED_CONTROL_SKILL, shared);
         assert_eq!(DEFAULT_SKILL, device);
         assert!(SHARED_CONTROL_SKILL.contains("何时控制"));
-        assert!(SHARED_CONTROL_SKILL.contains("默认不调用"));
-        assert!(SHARED_CONTROL_SKILL.contains("没有写出"));
+        assert!(SHARED_CONTROL_SKILL.contains("核心判断"));
+        assert!(SHARED_CONTROL_SKILL.contains("生殖器"));
+        assert!(SHARED_CONTROL_SKILL.contains("不要求剧情必须写出"));
         assert!(SHARED_CONTROL_SKILL.contains("桌下"));
         assert!(SHARED_CONTROL_SKILL.contains("杂鱼"));
         assert!(SHARED_CONTROL_SKILL.contains("人设与世界书"));

@@ -1419,6 +1419,36 @@ async function runPhase1(ctx) {
   const secondId = Number(await getValue(main, "aiSessionSelect"));
   assert(secondId > 0 && secondId !== mainId, `second session id ${secondId}`);
   eq(await getText(main, "aiWorldbookChip"), "无世界书", "second session no worldbook chip");
+  await click(main, "aiSessionListBtn");
+  await waitExpr(
+    main,
+    `!document.getElementById('aiSessionListModal').hidden && document.querySelectorAll('#aiSessionList .ai-session-list-item').length === 2`,
+    4000,
+    "session list modal shows sessions"
+  );
+  const sessionListText = await getText(main, "aiSessionList");
+  includes(sessionListText, "主线会话", "session list shows main session");
+  includes(sessionListText, "女仆小春", "session list shows persona name");
+  await main.evaluate(`(() => {
+    const item = Array.from(document.querySelectorAll('#aiSessionList .ai-session-list-item')).find((el) => el.textContent.includes('主线会话'));
+    if (!item) throw new Error('main session item missing');
+    item.click();
+    return true;
+  })()`);
+  await waitExpr(
+    main,
+    `document.getElementById('aiSessionListModal').hidden === true && document.getElementById('aiSessionSelect').value === '${mainId}'`,
+    4000,
+    "session list switches to main session"
+  );
+  await click(main, "aiPersonaChip");
+  await waitExpr(
+    main,
+    `!document.getElementById('aiSettingsModal').hidden && !document.getElementById('aiPersonaEditor').hidden && document.getElementById('aiPersonaName').value === '女仆小春'`,
+    4000,
+    "persona chip opens persona editor"
+  );
+  await closeAiSettings(main);
   await selectSession(main, mainId);
   await waitExpr(main, `document.getElementById('aiWorldbookChip').textContent === '世界书：海边学园'`, 4000, "switched back to main session");
 

@@ -60,7 +60,7 @@
               <button type="button" class="btn btn-ghost" id="deviceScanBtn">扫描设备</button>
             </div>
             <div class="device-list" id="deviceList" hidden></div>
-            <div class="modal-actions">
+            <div class="modal-actions device-actions">
               <span class="form-hint" id="deviceScanHint"></span>
               <button type="button" class="btn btn-primary" id="deviceConnectBtn" disabled>连接所选设备</button>
             </div>
@@ -261,12 +261,13 @@
           <select id="aiSessionSelect" class="select" disabled>
             <option value="">暂无会话</option>
           </select>
+          <button type="button" class="btn btn-ghost" id="aiSessionListBtn" disabled>会话列表</button>
           <button type="button" class="btn btn-primary" id="aiNewSessionBtn" disabled>新建会话</button>
         </div>
         <div class="ai-session-meta" id="aiSessionMeta" hidden>
-          <span class="ai-meta-chip" id="aiPersonaChip"></span>
-          <span class="ai-meta-chip" id="aiUserCardChip"></span>
-          <span class="ai-meta-chip" id="aiWorldbookChip"></span>
+          <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiPersonaChip"></button>
+          <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiUserCardChip"></button>
+          <button type="button" class="ai-meta-chip ai-meta-chip-btn" id="aiWorldbookChip"></button>
           <span class="ai-session-actions">
             <button type="button" class="link-btn" id="aiRenameSessionBtn">重命名</button>
             <button type="button" class="link-btn danger" id="aiDeleteSessionBtn">删除</button>
@@ -726,6 +727,20 @@
           <span class="alert-text" id="aiSettingsError"></span>
         </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="aiSessionListModal" hidden>
+    <div class="modal modal-session-list" role="dialog" aria-modal="true" aria-labelledby="aiSessionListTitle">
+      <div class="modal-head">
+        <h2 id="aiSessionListTitle">会话列表</h2>
+        <button type="button" class="icon-btn" id="aiSessionListClose" aria-label="关闭会话列表">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="ai-session-list" id="aiSessionList"></div>
       </div>
     </div>
   </div>
