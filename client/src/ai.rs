@@ -8,6 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::assist;
 use crate::context::{self, DEFAULT_CONTEXT_BUDGET};
 use crate::memory::{self, InjectionMode, MemoryWriteMode};
 use crate::model_client::{
@@ -495,46 +496,6 @@ fn substitute_user_placeholders(text: &str, user_name: &str) -> String {
     out
 }
 
-fn parse_assist_json(raw: &str, fallback_name: &str, default_name: &str) -> (String, String) {
-    let trimmed = raw.trim();
-    let without_fence = trimmed
-        .strip_prefix("```json")
-        .or_else(|| trimmed.strip_prefix("```"))
-        .unwrap_or(trimmed);
-    let cleaned = without_fence
-        .strip_suffix("```")
-        .unwrap_or(without_fence)
-        .trim();
-    let candidate = match (cleaned.find('{'), cleaned.rfind('}')) {
-        (Some(start), Some(end)) if start <= end => &cleaned[start..=end],
-        _ => cleaned,
-    };
-    if let Ok(value) = serde_json::from_str::<Value>(candidate) {
-        let parsed_name = value
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
-        let parsed_content = value
-            .get("content")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("");
-        if !parsed_content.is_empty() {
-            let name = parsed_name
-                .or_else(|| (!fallback_name.is_empty()).then_some(fallback_name))
-                .unwrap_or(default_name);
-            return (name.to_string(), parsed_content.to_string());
-        }
-    }
-    let name = if fallback_name.is_empty() {
-        default_name.to_string()
-    } else {
-        fallback_name.to_string()
-    };
-    (name, cleaned.to_string())
-}
-
 fn now_ts() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -940,66 +901,21 @@ impl AiService {
         content: &str,
         request: &str,
     ) -> Result<Value, String> {
-        let (kind_label, default_name, system) = match kind {
-            "persona" => (
-                "人设卡",
-                "AI 生成人设",
-                "你是角色扮演用的人设卡写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的人设卡。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整人设内容\"}，不要输出 JSON 以外的文字。content 使用第二人称“你是……”描述角色身份、外貌、性格、说话风格、与用户的关系、行为边界；不要编造真实人物，不涉及未成年人性内容。",
-            ),
-            "worldbook" => (
-                "世界书",
-                "AI 生成世界书",
-                "你是角色扮演用的世界书写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的世界观设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整世界书内容\"}，不要输出 JSON 以外的文字。content 描述世界背景、地点、规则、氛围、角色与用户的关系；不要编造真实人物，不涉及未成年人性内容。",
-            ),
-            "user_card" => (
-                "主角卡",
-                "AI 生成主角卡",
-                "你是角色扮演用的主角卡写作助手。根据用户要求或现有草稿，写出可直接用于角色扮演的主角设定。只输出一个 JSON 对象，格式为 {\"name\":\"简短名称\",\"content\":\"完整主角卡内容\"}，不要输出 JSON 以外的文字。content 描述主角的姓名、外貌、性格、身份、与角色的关系等；不要编造真实人物，不涉及未成年人性内容。",
-            ),
-            _ => return Err("未知的辅助写作类型".into()),
-        };
-        let request = request.trim();
-        let content = content.trim();
-        if request.is_empty() && content.is_empty() {
-            return Err("请先输入写作要求或现有内容".into());
-        }
         let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
-        let user_prompt = format!(
-            "类型：{kind_label}\n现有名称：{}\n现有内容：{}\n用户要求：{}",
-            name.trim(),
+        let model = assist::AssistModel {
+            base_url: &cfg.base_url,
+            model: &cfg.model,
+            api_key: &cfg.api_key,
+            reasoning_effort: read_reasoning_effort(&self.inner.config_path),
+        };
+        assist::assist_write(
+            self.inner.model.as_ref(),
+            model,
+            kind,
+            name,
             content,
-            if request.is_empty() {
-                "请润色并扩写现有内容，保持原有设定。"
-            } else {
-                request
-            }
-        );
-        let cancel = Arc::new(AtomicBool::new(false));
-        let result = self.inner.model.chat_stream(
-            ChatRequest {
-                base_url: cfg.base_url,
-                model: cfg.model,
-                api_key: cfg.api_key,
-                messages: vec![
-                    ChatMessage::system(system),
-                    ChatMessage::new("user", user_prompt),
-                ],
-                tools: Vec::new(),
-                reasoning_effort: read_reasoning_effort(&self.inner.config_path),
-            },
-            cancel,
-            &mut |_| {},
-        )?;
-        let raw = result.content.trim();
-        if raw.is_empty() {
-            return Err("AI 未返回有效内容".into());
-        }
-        let (out_name, out_content) =
-            parse_assist_json(raw, name.trim(), default_name);
-        if out_content.trim().is_empty() {
-            return Err("AI 未返回有效内容".into());
-        }
-        Ok(json!({"name": out_name, "content": out_content}))
+            request,
+        )
     }
 
     pub fn set_system_prompt(&self, system_prompt: &str) -> Result<Value, String> {

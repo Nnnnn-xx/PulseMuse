@@ -1038,6 +1038,66 @@
     return `${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
   }
 
+  function hudColor(name, fallback) {
+    const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return value || fallback;
+  }
+
+  function drawHudGrid(ctx, w, h) {
+    ctx.strokeStyle = hudColor("--hud-grid", "rgba(255, 95, 162, 0.10)");
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 8; i += 1) {
+      const x = (w * i) / 8;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let i = 1; i < 4; i += 1) {
+      const y = (h * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+  }
+
+  function drawHudWavePath(ctx, w, h, points, active) {
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (const [x, y] of points) ctx.lineTo(x, y);
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(255, 95, 162, 0.12)");
+    ctx.fill();
+
+    ctx.beginPath();
+    points.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = active
+      ? hudColor("--hud-wave-line", "#ff5fa2")
+      : hudColor("--hud-muted", "rgba(255, 143, 192, 0.45)");
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+  }
+
+  function drawHudPlayhead(ctx, h, playhead, sampleStrength) {
+    if (playhead == null) return;
+    ctx.strokeStyle = hudColor("--hud-playhead", "rgba(255, 209, 230, 0.75)");
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(playhead, 8);
+    ctx.lineTo(playhead, h - 8);
+    ctx.stroke();
+    ctx.fillStyle = hudColor("--hud-dot", "#ffd1e6");
+    ctx.beginPath();
+    ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   function drawAiHudWave(deviceState, control, wave) {
     if (!aiHudCanvas || aiHudPanel.hidden) return;
     const rect = aiHudCanvas.getBoundingClientRect();
@@ -1055,27 +1115,7 @@
     const w = rect.width;
     const h = rect.height;
     ctx.clearRect(0, 0, w, h);
-
-    const hudColor = (name, fallback) => {
-      const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-      return value || fallback;
-    };
-    ctx.strokeStyle = hudColor("--hud-grid", "rgba(255, 95, 162, 0.10)");
-    ctx.lineWidth = 1;
-    for (let i = 1; i < 8; i += 1) {
-      const x = (w * i) / 8;
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, h);
-      ctx.stroke();
-    }
-    for (let i = 1; i < 4; i += 1) {
-      const y = (h * i) / 4;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(w, y);
-      ctx.stroke();
-    }
+    drawHudGrid(ctx, w, h);
 
     const steps = control && control.action === "wave" && Array.isArray(control.steps) && control.steps.length
       ? control.steps
@@ -1128,38 +1168,96 @@
       const strength = sampleStrength(x);
       points.push([x, h - 8 - strength * (h - 24)]);
     }
-    ctx.beginPath();
-    ctx.moveTo(0, h);
-    for (const [x, y] of points) ctx.lineTo(x, y);
-    ctx.lineTo(w, h);
-    ctx.closePath();
-    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(255, 95, 162, 0.12)");
-    ctx.fill();
+    drawHudWavePath(ctx, w, h, points, active || continuousVibrate);
+    drawHudPlayhead(ctx, h, playhead, sampleStrength);
+  }
 
-    ctx.beginPath();
-    points.forEach(([x, y], index) => {
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.strokeStyle = active || continuousVibrate
-      ? hudColor("--hud-wave-line", "#ff5fa2")
-      : hudColor("--hud-muted", "rgba(255, 143, 192, 0.45)");
-    ctx.lineWidth = 2;
-    ctx.lineJoin = "round";
-    ctx.stroke();
-
-    if (playhead != null) {
-      ctx.strokeStyle = hudColor("--hud-playhead", "rgba(255, 209, 230, 0.75)");
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(playhead, 8);
-      ctx.lineTo(playhead, h - 8);
-      ctx.stroke();
-      ctx.fillStyle = hudColor("--hud-dot", "#ffd1e6");
-      ctx.beginPath();
-      ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
-      ctx.fill();
+  function deriveAiHudView(control, wave) {
+    const view = {
+      tone: "idle",
+      summary: "待机",
+      title: "设备待机",
+      mode: "待机",
+      levelText: "--",
+      remainingText: "--",
+      loopText: "关",
+      countdown: "--",
+    };
+    if (control && control.error) {
+      return { ...view, tone: "error", summary: `控制失败：${control.error}`, title: "控制失败", mode: "错误" };
     }
+    if (control && control.action === "stop") {
+      return { ...view, tone: "ok", summary: "已停止", title: "已停止", mode: "停止" };
+    }
+    if (control && control.action === "vibrate") {
+      const level = Number(control.level);
+      const seconds = Number(control.seconds);
+      const timed = Number.isFinite(seconds) && seconds > 0;
+      if (timed && wave.active) {
+        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
+        return {
+          ...view,
+          tone: "ok",
+          summary: `震动中 · 强度 ${level} / 50 · 剩余 ${remaining} 秒`,
+          title: "震动中",
+          mode: "手动",
+          levelText: `${level} / 50`,
+          remainingText: `${remaining} 秒`,
+          countdown: formatHudTime(remaining),
+        };
+      }
+      if (timed) {
+        return {
+          ...view,
+          tone: "ok",
+          summary: `震动已结束 · 强度 ${level} / 50`,
+          title: "震动已结束",
+          mode: "手动",
+          levelText: `${level} / 50`,
+          remainingText: "0 秒",
+          countdown: "00:00",
+        };
+      }
+      return {
+        ...view,
+        tone: "ok",
+        summary: `震动中 · 强度 ${level} / 50`,
+        title: "震动中",
+        mode: "手动 · 持续",
+        levelText: `${level} / 50`,
+        remainingText: "持续",
+        countdown: "∞",
+      };
+    }
+    if (control && control.action === "wave") {
+      const loopText = control.loop ? "开" : "关";
+      if (wave.active) {
+        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
+        const loopSuffix = wave.loop ? " · 循环" : "";
+        return {
+          ...view,
+          tone: "ok",
+          summary: `波形播放中 · 第 ${wave.index}/${wave.total} 步 · 强度 ${Math.round(Number(wave.strength) || 0)}% · 剩余 ${remaining} 秒${loopSuffix}`,
+          title: "波形播放中",
+          mode: "波形",
+          levelText: `${Math.round(Number(wave.strength) || 0)}%`,
+          remainingText: `${remaining} 秒`,
+          loopText,
+          countdown: formatHudTime(remaining),
+        };
+      }
+      return {
+        ...view,
+        tone: "ok",
+        summary: "波形已结束",
+        title: "波形已结束",
+        mode: "波形",
+        remainingText: "0 秒",
+        loopText,
+        countdown: "00:00",
+      };
+    }
+    return view;
   }
 
   function renderAiControlStatus(deviceState) {
@@ -1175,85 +1273,15 @@
     aiControlStatus.hidden = false;
     const control = aiControlState;
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
-    let tone = "idle";
-    let summary = "待机";
-    let title = "设备待机";
-    let mode = "待机";
-    let levelText = "--";
-    let remainingText = "--";
-    let loopText = "关";
-    let countdown = "--";
-
-    if (control && control.error) {
-      tone = "error";
-      summary = `控制失败：${control.error}`;
-      title = "控制失败";
-      mode = "错误";
-    } else if (control && control.action === "stop") {
-      tone = "ok";
-      summary = "已停止";
-      title = "已停止";
-      mode = "停止";
-    } else if (control && control.action === "vibrate") {
-      const level = Number(control.level);
-      const seconds = Number(control.seconds);
-      const timed = Number.isFinite(seconds) && seconds > 0;
-      if (timed && wave.active) {
-        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
-        tone = "ok";
-        summary = `震动中 · 强度 ${level} / 50 · 剩余 ${remaining} 秒`;
-        title = "震动中";
-        mode = "手动";
-        levelText = `${level} / 50`;
-        remainingText = `${remaining} 秒`;
-        countdown = formatHudTime(remaining);
-      } else if (timed) {
-        tone = "ok";
-        summary = `震动已结束 · 强度 ${level} / 50`;
-        title = "震动已结束";
-        mode = "手动";
-        levelText = `${level} / 50`;
-        remainingText = "0 秒";
-        countdown = "00:00";
-      } else {
-        tone = "ok";
-        summary = `震动中 · 强度 ${level} / 50`;
-        title = "震动中";
-        mode = "手动 · 持续";
-        levelText = `${level} / 50`;
-        remainingText = "持续";
-        countdown = "∞";
-      }
-    } else if (control && control.action === "wave") {
-      loopText = control.loop ? "开" : "关";
-      if (wave.active) {
-        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
-        const loopSuffix = wave.loop ? " · 循环" : "";
-        tone = "ok";
-        summary = `波形播放中 · 第 ${wave.index}/${wave.total} 步 · 强度 ${Math.round(Number(wave.strength) || 0)}% · 剩余 ${remaining} 秒${loopSuffix}`;
-        title = "波形播放中";
-        mode = "波形";
-        levelText = `${Math.round(Number(wave.strength) || 0)}%`;
-        remainingText = `${remaining} 秒`;
-        countdown = formatHudTime(remaining);
-      } else {
-        tone = "ok";
-        summary = "波形已结束";
-        title = "波形已结束";
-        mode = "波形";
-        remainingText = "0 秒";
-        countdown = "00:00";
-      }
-    }
-
-    aiControlStatus.dataset.tone = tone;
-    aiControlText.textContent = summary;
-    aiHudTitle.textContent = title;
-    aiHudMode.textContent = mode;
-    aiHudLevel.textContent = levelText;
-    aiHudRemaining.textContent = remainingText;
-    aiHudLoop.textContent = loopText;
-    aiHudCountdown.textContent = countdown;
+    const view = deriveAiHudView(control, wave);
+    aiControlStatus.dataset.tone = view.tone;
+    aiControlText.textContent = view.summary;
+    aiHudTitle.textContent = view.title;
+    aiHudMode.textContent = view.mode;
+    aiHudLevel.textContent = view.levelText;
+    aiHudRemaining.textContent = view.remainingText;
+    aiHudLoop.textContent = view.loopText;
+    aiHudCountdown.textContent = view.countdown;
     drawAiHudWave(deviceState, control, wave);
   }
 
