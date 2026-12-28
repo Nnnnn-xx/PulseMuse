@@ -351,7 +351,8 @@
         </button>
       </div>
       <div class="modal-tabs" role="group" aria-label="AI 设置分类">
-        <button type="button" class="tab" data-ai-settings-tab="model" aria-pressed="true">主模型</button>
+        <button type="button" class="tab" data-ai-settings-tab="appearance" aria-pressed="true">外观</button>
+        <button type="button" class="tab" data-ai-settings-tab="model" aria-pressed="false">主模型</button>
         <button type="button" class="tab" data-ai-settings-tab="memory" aria-pressed="false">记忆模型</button>
         <button type="button" class="tab" data-ai-settings-tab="userCards" aria-pressed="false">主角卡</button>
         <button type="button" class="tab" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
@@ -361,7 +362,19 @@
         <button type="button" class="tab" data-ai-settings-tab="skill" aria-pressed="false">控制规则</button>
       </div>
       <div class="modal-body">
-        <section class="ai-settings-section" data-ai-settings-panel="model">
+        <section class="ai-settings-section" data-ai-settings-panel="appearance">
+          <div class="form-field">
+            <label class="field-label" for="aiThemeSelect">界面主题</label>
+            <select id="aiThemeSelect" class="select">
+              <option value="system">跟随系统</option>
+              <option value="light">浅色</option>
+              <option value="dark">深色</option>
+            </select>
+            <p class="form-hint">浅色与深色会同时应用到控制、接口服务、AI 页签和震动状态栏；跟随系统会随 Windows 主题切换。</p>
+          </div>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="model" hidden>
           <div class="form-field">
             <label class="field-label" for="aiBaseUrl">Base URL</label>
             <span class="input-wrap">

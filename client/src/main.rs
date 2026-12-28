@@ -145,6 +145,11 @@ fn ai_reset_system_prompt(ai: State<'_, AiService>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn ai_set_theme(ai: State<'_, AiService>, theme: String) -> Result<Value, String> {
+    ai.set_theme(&theme)
+}
+
+#[tauri::command]
 fn ai_set_reasoning_effort(ai: State<'_, AiService>, effort: String) -> Result<Value, String> {
     ai.set_reasoning_effort(&effort)
 }
@@ -563,6 +568,7 @@ fn main() {
             ai_set_skill,
             ai_set_system_prompt,
             ai_reset_system_prompt,
+            ai_set_theme,
             ai_set_reasoning_effort,
             user_card_create,
             user_card_update,

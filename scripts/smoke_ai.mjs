@@ -1036,13 +1036,14 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.getElementById('newSessionModal').hidden`, 4000, "new session modal closed");
   step("AI tab empty state and missing user-card session block");
 
-  // ---- AI settings: 8 tabs, model/copy/budget/schedule/skill/persona/worldbook/user-card/assist/system ----
+  // ---- AI settings: 9 tabs, appearance/model/copy/budget/schedule/skill/persona/worldbook/user-card/assist/system ----
   await openAiSettings(main);
   const setTabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[data-ai-settings-tab]')).map((b) => b.textContent.trim())"
   );
-  eq(setTabs.join("/"), "主模型/记忆模型/主角卡/人设/世界书/AI 写卡/系统提示词/控制规则", "8 AI settings tabs");
+  eq(setTabs.join("/"), "外观/主模型/记忆模型/主角卡/人设/世界书/AI 写卡/系统提示词/控制规则", "9 AI settings tabs");
   for (const [tab, panel] of [
+    ["appearance", "appearance"],
     ["model", "model"],
     ["memory", "memory"],
     ["userCards", "userCards"],
@@ -1058,7 +1059,16 @@ async function runPhase1(ctx) {
     );
     eq(visiblePanels.join(","), panel, `only ${tab} settings panel visible`);
   }
-  step("AI settings 8 tabs");
+  await switchAiSettingsTab(main, "appearance");
+  eq(await getValue(main, "aiThemeSelect"), "system", "theme defaults to system");
+  await setSelect(main, "aiThemeSelect", "dark");
+  await waitExpr(main, `document.documentElement.dataset.theme === 'dark'`, 4000, "dark theme applied");
+  eq(readJsonFile(configPath).appearance.theme, "dark", "dark theme persisted");
+  await setSelect(main, "aiThemeSelect", "light");
+  await waitExpr(main, `document.documentElement.dataset.theme === 'light'`, 4000, "light theme applied");
+  await setSelect(main, "aiThemeSelect", "system");
+  await waitExpr(main, `document.documentElement.dataset.theme === (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`, 4000, "system theme applied");
+  step("AI settings 9 tabs and theme switching");
 
   // Main model + budget.
   await switchAiSettingsTab(main, "model");
@@ -1693,7 +1703,7 @@ async function runPhase2(ctx, ids) {
   await switchAiSettingsTab(main, "skill");
   eq(await getValue(main, "aiSkill"), ctx.customSkill, "persisted custom skill after restart");
   const skillTabs = await main.evaluate("document.querySelectorAll('[data-ai-settings-tab]').length");
-  eq(skillTabs, 8, "8 settings tabs after restart");
+  eq(skillTabs, 9, "9 settings tabs after restart");
 
   // Set budget to 500000 and schedule interval high for controlled main chat tests.
   await switchAiSettingsTab(main, "model");

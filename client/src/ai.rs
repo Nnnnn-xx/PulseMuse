@@ -19,7 +19,7 @@ use crate::prompts::{
     COMPRESSION_REQUEST_MAX_CHARS, DEFAULT_SKILL, MEMORY_COMPRESSION_FIXED_RULES,
     RECENT_MESSAGE_LIMIT,
 };
-use crate::settings::{load_config, update_config};
+use crate::settings::{self, load_config, update_config};
 use crate::tools::{
     execute_toy_tool, is_deferred_control_tool, parse_tool_arguments, toy_tool_definitions,
     validate_toy_tool, DeviceControl, UnavailableDevice, TOOL_VIBRATE, TOOL_WAVE,
@@ -890,6 +890,7 @@ impl AiService {
             "default_system_prompt": BASE_ROLEPLAY_PROMPT,
             "reasoning_effort": read_reasoning_effort(&self.inner.config_path)
                 .unwrap_or_else(|| "none".to_string()),
+            "theme": settings::read_theme(&self.inner.config_path),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
@@ -1026,6 +1027,12 @@ impl AiService {
     pub fn reset_system_prompt(&self) -> Result<Value, String> {
         let patch = json!({ "ai": { "system_prompt": "" } });
         update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    /// 保存界面主题偏好（light / dark / system）。
+    pub fn set_theme(&self, theme: &str) -> Result<Value, String> {
+        settings::set_theme(&self.inner.config_path, theme)?;
         self.get_state()
     }
 

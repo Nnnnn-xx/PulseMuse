@@ -70,6 +70,7 @@
   const aiComposer = $("aiComposer");
   const aiInput = $("aiInput");
   const aiReasoningEffort = $("aiReasoningEffort");
+  const aiThemeSelect = $("aiThemeSelect");
   const aiSendBtn = $("aiSendBtn");
   const aiStopBtn = $("aiStopBtn");
   const aiRegenerateBtn = $("aiRegenerateBtn");
@@ -241,6 +242,7 @@
     system_prompt: "",
     default_system_prompt: "",
     reasoning_effort: "low",
+    theme: "system",
     skill: "",
     auto_interval_layers: 2,
     auto_ref_layers: 3,
@@ -251,6 +253,24 @@
     sessions: [],
   };
   let aiState = EMPTY_AI_STATE;
+  let currentThemePreference = "system";
+  const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+  function applyTheme(theme) {
+    const preference = ["light", "dark", "system"].includes(theme) ? theme : "system";
+    currentThemePreference = preference;
+    const resolved = preference === "dark" || (preference === "system" && systemDarkQuery.matches) ? "dark" : "light";
+    document.documentElement.dataset.theme = resolved;
+  }
+
+  applyTheme("system");
+  systemDarkQuery.addEventListener("change", () => {
+    if (currentThemePreference === "system") {
+      applyTheme("system");
+      if (aiHudCanvas) renderAiControlStatus(state);
+    }
+  });
+
   let aiReady = false;
   let aiBusy = false;
   let aiEditingPersonaId = null;
@@ -642,6 +662,10 @@
         typeof (raw && raw.reasoning_effort) === "string" && raw.reasoning_effort
           ? raw.reasoning_effort
           : "low",
+      theme:
+        typeof (raw && raw.theme) === "string" && ["light", "dark", "system"].includes(raw.theme)
+          ? raw.theme
+          : "system",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
@@ -1032,7 +1056,11 @@
     const h = rect.height;
     ctx.clearRect(0, 0, w, h);
 
-    ctx.strokeStyle = "rgba(255, 95, 162, 0.10)";
+    const hudColor = (name, fallback) => {
+      const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+      return value || fallback;
+    };
+    ctx.strokeStyle = hudColor("--hud-grid", "rgba(255, 95, 162, 0.10)");
     ctx.lineWidth = 1;
     for (let i = 1; i < 8; i += 1) {
       const x = (w * i) / 8;
@@ -1105,7 +1133,7 @@
     for (const [x, y] of points) ctx.lineTo(x, y);
     ctx.lineTo(w, h);
     ctx.closePath();
-    ctx.fillStyle = "rgba(255, 95, 162, 0.12)";
+    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(255, 95, 162, 0.12)");
     ctx.fill();
 
     ctx.beginPath();
@@ -1113,19 +1141,21 @@
       if (index === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
-    ctx.strokeStyle = active || continuousVibrate ? "#ff5fa2" : "rgba(255, 143, 192, 0.45)";
+    ctx.strokeStyle = active || continuousVibrate
+      ? hudColor("--hud-wave-line", "#ff5fa2")
+      : hudColor("--hud-muted", "rgba(255, 143, 192, 0.45)");
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     ctx.stroke();
 
     if (playhead != null) {
-      ctx.strokeStyle = "rgba(255, 209, 230, 0.75)";
+      ctx.strokeStyle = hudColor("--hud-playhead", "rgba(255, 209, 230, 0.75)");
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(playhead, 8);
       ctx.lineTo(playhead, h - 8);
       ctx.stroke();
-      ctx.fillStyle = "#ffd1e6";
+      ctx.fillStyle = hudColor("--hud-dot", "#ffd1e6");
       ctx.beginPath();
       ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
       ctx.fill();
@@ -2146,6 +2176,8 @@
     const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
     aiReasoningEffort.value = aiState.reasoning_effort || "low";
+    aiThemeSelect.value = aiState.theme || "system";
+    applyTheme(aiState.theme || "system");
     const sessions = aiState.sessions;
     const preferred =
       options.preferSessionId != null
@@ -3039,6 +3071,21 @@
       showAiError(errText(err));
     }
   });
+  aiThemeSelect.addEventListener("change", async () => {
+    if (!api) return;
+    const previous = aiState.theme || "system";
+    const value = aiThemeSelect.value;
+    applyTheme(value);
+    try {
+      const next = await api.ai_set_theme(value);
+      if (next) applyAiState(next);
+      hideAiError();
+    } catch (err) {
+      aiThemeSelect.value = previous;
+      applyTheme(previous);
+      showAiError(errText(err));
+    }
+  });
   aiUsageToggle.addEventListener("click", () => {
     aiUsageExpanded = !aiUsageExpanded;
     aiUsageDetail.hidden = !aiUsageExpanded;
@@ -3330,6 +3377,7 @@
       ai_set_system_prompt: (systemPrompt) =>
         invoke("ai_set_system_prompt", { systemPrompt }),
       ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),
+      ai_set_theme: (theme) => invoke("ai_set_theme", { theme }),
       ai_set_reasoning_effort: (effort) =>
         invoke("ai_set_reasoning_effort", { effort }),
       ai_assist_write: (kind, name, content, request) =>

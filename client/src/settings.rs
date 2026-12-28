@@ -58,6 +58,25 @@ fn merge(dst: &mut Value, patch: &Value) {
     }
 }
 
+/// 读取界面主题偏好：light / dark / system，默认跟随系统。
+pub fn read_theme(path: &Path) -> String {
+    load_config(path)
+        .get("appearance")
+        .and_then(|value| value.get("theme"))
+        .and_then(Value::as_str)
+        .filter(|value| matches!(*value, "light" | "dark" | "system"))
+        .unwrap_or("system")
+        .to_string()
+}
+
+/// 保存界面主题偏好。
+pub fn set_theme(path: &Path, theme: &str) -> Result<(), String> {
+    if !matches!(theme, "light" | "dark" | "system") {
+        return Err("主题只能是 light、dark 或 system".to_string());
+    }
+    update_config(path, &json!({ "appearance": { "theme": theme } }))
+}
+
 /// 读取现有配置，把 patch 递归合并进去后写回，保留不相关的配置字段。
 pub fn update_config(path: &Path, patch: &Value) -> Result<(), String> {
     let mut current = load_config(path);
@@ -106,6 +125,28 @@ mod tests {
         assert_eq!(cfg["port"], 8766);
         assert_eq!(cfg["api_key"], "service-key-123");
         assert_eq!(cfg["ai"]["main_model"]["model"], "m");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn theme_defaults_to_system_and_validates() {
+        let dir = std::env::temp_dir().join(format!(
+            "tfrock-theme-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        assert_eq!(read_theme(&path), "system");
+        set_theme(&path, "dark").unwrap();
+        assert_eq!(read_theme(&path), "dark");
+        set_theme(&path, "light").unwrap();
+        assert_eq!(read_theme(&path), "light");
+        assert!(set_theme(&path, "neon").is_err());
+        assert_eq!(read_theme(&path), "light");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
