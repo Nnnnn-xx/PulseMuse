@@ -2909,7 +2909,6 @@ h2,
   color: var(--hud-text);
 }
 
-.ai-hud-open,
 .ai-hud-stop {
   display: inline-flex;
   align-items: center;
@@ -2927,7 +2926,6 @@ h2,
   cursor: pointer;
 }
 
-.ai-hud-open:hover,
 .ai-hud-stop:hover {
   background: var(--hud-pink-soft);
 }
