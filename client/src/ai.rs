@@ -133,7 +133,6 @@ pub trait EventSink: Send + Sync {
     fn emit(&self, event: AiEvent);
 }
 
-#[allow(dead_code)] // 保留无事件接收器的构造路径（ticket #2 的 `AiService::new` 使用）
 pub struct NoopEventSink;
 
 impl EventSink for NoopEventSink {
@@ -1017,7 +1016,6 @@ impl AiService {
     }
 
     /// 列出某会话的 9 张核心记忆表（含行数、当前注入方式、列定义与完整规则）。
-    #[allow(dead_code)]
     pub fn memory_list_tables(&self, session_id: i64) -> Result<Value, String> {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
@@ -1025,7 +1023,6 @@ impl AiService {
     }
 
     /// 查看单张记忆表的完整定义与当前注入方式。
-    #[allow(dead_code)]
     pub fn memory_describe_table(&self, session_id: i64, table_id: &str) -> Result<Value, String> {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
@@ -1033,7 +1030,6 @@ impl AiService {
     }
 
     /// 读取某会话某张表的全部行（row_id 升序）。
-    #[allow(dead_code)]
     pub fn memory_table_rows(&self, session_id: i64, table_id: &str) -> Result<Value, String> {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
@@ -1041,7 +1037,6 @@ impl AiService {
     }
 
     /// 原子批量写入记忆表行；调用方显式传入权限模式（用户窗口/普通整理/压缩）。
-    #[allow(dead_code)]
     pub fn memory_upsert_rows(
         &self,
         session_id: i64,
@@ -1055,7 +1050,6 @@ impl AiService {
     }
 
     /// 删除记忆表行；权限先于执行，未找到的 id 会在结果中列明。
-    #[allow(dead_code)]
     pub fn memory_delete_rows(
         &self,
         session_id: i64,
@@ -1069,7 +1063,6 @@ impl AiService {
     }
 
     /// 保存某会话某张表的注入方式。
-    #[allow(dead_code)]
     pub fn memory_set_injection_mode(
         &self,
         session_id: i64,
@@ -1093,7 +1086,6 @@ impl AiService {
     }
 
     /// 读取某会话某张表的当前生效注入方式。
-    #[allow(dead_code)]
     pub fn memory_injection_mode(
         &self,
         session_id: i64,
@@ -1401,6 +1393,7 @@ impl AiService {
     fn mark_memory_update_succeeded(
         &self,
         session_id: i64,
+        request_id: &str,
         layers_at_start: usize,
         summary: &Value,
     ) -> bool {
@@ -1409,7 +1402,10 @@ impl AiService {
         };
         let snap = {
             let mut inner = schedule.inner.lock().unwrap();
-            if inner.deleted || inner.snapshot.state != "running" {
+            if inner.deleted
+                || inner.snapshot.state != "running"
+                || inner.snapshot.last_request_id.as_deref() != Some(request_id)
+            {
                 return false;
             }
             inner.snapshot.state = "idle".into();
@@ -1430,6 +1426,7 @@ impl AiService {
     fn mark_memory_update_failed(
         &self,
         session_id: i64,
+        request_id: &str,
         message: &str,
         keep_failed_state: bool,
     ) -> bool {
@@ -1439,6 +1436,7 @@ impl AiService {
         let snap = {
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted
+                || inner.snapshot.last_request_id.as_deref() != Some(request_id)
                 || !matches!(inner.snapshot.state.as_str(), "pending" | "running")
             {
                 return false;
@@ -1493,7 +1491,8 @@ impl AiService {
             .spawn(move || svc.run_auto_memory_update(session_id, request_id));
         if let Err(err) = spawn_result {
             let message = format!("无法启动记忆整理任务：{err}");
-            let failed = self.mark_memory_update_failed(session_id, &message, true);
+            let failed =
+                self.mark_memory_update_failed(session_id, &request_for_error, &message, true);
             if failed {
                 self.emit_memory_update_failed(session_id, &request_for_error, &message);
             }
@@ -1533,7 +1532,10 @@ impl AiService {
         let _guard = gate.lock().unwrap();
         {
             let inner = schedule.inner.lock().unwrap();
-            if inner.deleted || inner.cancel_reason.is_some() {
+            if inner.deleted
+                || inner.cancel_reason.is_some()
+                || inner.snapshot.last_request_id.as_deref() != Some(request_id.as_str())
+            {
                 drop(inner);
                 schedule.notify_all();
                 return;
@@ -1541,11 +1543,10 @@ impl AiService {
         }
         let layers_at_start = match self.count_layers(session_id) {
             Ok(layers) => layers,
-            Err(_) => {
-                let mut inner = schedule.inner.lock().unwrap();
-                inner.spawned = false;
-                inner.cancel = None;
-                drop(inner);
+            Err(message) => {
+                if self.mark_memory_update_failed(session_id, &request_id, &message, true) {
+                    self.emit_memory_update_failed(session_id, &request_id, &message);
+                }
                 schedule.notify_all();
                 return;
             }
@@ -1556,6 +1557,7 @@ impl AiService {
             if inner.deleted
                 || inner.cancel_reason.is_some()
                 || inner.snapshot.state != "running"
+                || inner.snapshot.last_request_id.as_deref() != Some(request_id.as_str())
             {
                 drop(inner);
                 schedule.notify_all();
@@ -1564,12 +1566,17 @@ impl AiService {
         }
         match result {
             Ok(summary) => {
-                if self.mark_memory_update_succeeded(session_id, layers_at_start, &summary) {
+                if self.mark_memory_update_succeeded(
+                    session_id,
+                    &request_id,
+                    layers_at_start,
+                    &summary,
+                ) {
                     self.emit_memory_update_succeeded(session_id, &request_id, &summary);
                 }
             }
             Err(message) => {
-                if self.mark_memory_update_failed(session_id, &message, true) {
+                if self.mark_memory_update_failed(session_id, &request_id, &message, true) {
                     self.emit_memory_update_failed(session_id, &request_id, &message);
                 }
             }
@@ -1773,6 +1780,9 @@ impl AiService {
     pub fn retry_memory_update(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
         let schedule = self.schedule_session_arc(session_id)?;
+        // 先取得记忆整理互斥锁，再写入新的运行状态，避免旧后台线程的结果覆盖本次重试。
+        let gate = self.memory_gate(session_id);
+        let _guard = gate.lock().unwrap();
         let cancel = {
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted {
@@ -1797,35 +1807,38 @@ impl AiService {
         self.persist_schedule_snapshot(session_id, &snap);
         self.emit_memory_update_started(session_id, &request_id);
 
-        let gate = self.memory_gate(session_id);
-        let (result, layers_at_start) = {
-            let _guard = gate.lock().unwrap();
-            let deleted = {
-                let inner = schedule.inner.lock().unwrap();
-                inner.deleted || inner.cancel_reason.is_some()
-            };
-            if deleted {
-                (Err("会话不存在".into()), 0usize)
-            } else {
-                match self.count_layers(session_id) {
-                    Ok(layers) => (
-                        self.run_memory_update_guarded(session_id, &request_id, cancel),
-                        layers,
-                    ),
-                    Err(err) => (Err(err), 0usize),
-                }
+        let owned = {
+            let inner = schedule.inner.lock().unwrap();
+            !inner.deleted
+                && inner.cancel_reason.is_none()
+                && inner.snapshot.last_request_id.as_deref() == Some(request_id.as_str())
+        };
+        let (result, layers_at_start) = if owned {
+            match self.count_layers(session_id) {
+                Ok(layers) => (
+                    self.run_memory_update_guarded(session_id, &request_id, cancel),
+                    layers,
+                ),
+                Err(err) => (Err(err), 0usize),
             }
+        } else {
+            (Err("会话不存在".into()), 0usize)
         };
         match &result {
             Ok(summary) => {
-                if !self.mark_memory_update_succeeded(session_id, layers_at_start, summary) {
+                if !self.mark_memory_update_succeeded(
+                    session_id,
+                    &request_id,
+                    layers_at_start,
+                    summary,
+                ) {
                     return Err("会话不存在".into());
                 }
                 self.emit_memory_update_succeeded(session_id, &request_id, summary);
                 Ok(summary.clone())
             }
             Err(message) => {
-                if !self.mark_memory_update_failed(session_id, message, true) {
+                if !self.mark_memory_update_failed(session_id, &request_id, message, true) {
                     return Err("会话不存在".into());
                 }
                 self.emit_memory_update_failed(session_id, &request_id, message);
@@ -1842,6 +1855,9 @@ impl AiService {
     pub fn update_memory_now(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
         let schedule = self.schedule_session_arc(session_id)?;
+        // 先取得记忆整理互斥锁，再写入新的运行状态，避免旧后台线程的结果覆盖本次手动更新。
+        let gate = self.memory_gate(session_id);
+        let _guard = gate.lock().unwrap();
         let (was_failed, cancel) = {
             let mut inner = schedule.inner.lock().unwrap();
             if inner.deleted {
@@ -1864,35 +1880,38 @@ impl AiService {
         self.persist_schedule_snapshot(session_id, &snap);
         self.emit_memory_update_started(session_id, &request_id);
 
-        let gate = self.memory_gate(session_id);
-        let (result, layers_at_start) = {
-            let _guard = gate.lock().unwrap();
-            let deleted = {
-                let inner = schedule.inner.lock().unwrap();
-                inner.deleted || inner.cancel_reason.as_deref() == Some("deleted")
-            };
-            if deleted {
-                (Err("会话不存在".into()), 0usize)
-            } else {
-                match self.count_layers(session_id) {
-                    Ok(layers) => (
-                        self.run_memory_update_guarded(session_id, &request_id, cancel),
-                        layers,
-                    ),
-                    Err(err) => (Err(err), 0usize),
-                }
+        let owned = {
+            let inner = schedule.inner.lock().unwrap();
+            !inner.deleted
+                && inner.cancel_reason.as_deref() != Some("deleted")
+                && inner.snapshot.last_request_id.as_deref() == Some(request_id.as_str())
+        };
+        let (result, layers_at_start) = if owned {
+            match self.count_layers(session_id) {
+                Ok(layers) => (
+                    self.run_memory_update_guarded(session_id, &request_id, cancel),
+                    layers,
+                ),
+                Err(err) => (Err(err), 0usize),
             }
+        } else {
+            (Err("会话不存在".into()), 0usize)
         };
         match &result {
             Ok(summary) => {
-                if !self.mark_memory_update_succeeded(session_id, layers_at_start, summary) {
+                if !self.mark_memory_update_succeeded(
+                    session_id,
+                    &request_id,
+                    layers_at_start,
+                    summary,
+                ) {
                     return Err("会话不存在".into());
                 }
                 self.emit_memory_update_succeeded(session_id, &request_id, summary);
                 Ok(summary.clone())
             }
             Err(message) => {
-                if !self.mark_memory_update_failed(session_id, message, was_failed) {
+                if !self.mark_memory_update_failed(session_id, &request_id, message, was_failed) {
                     return Err("会话不存在".into());
                 }
                 self.emit_memory_update_failed(session_id, &request_id, message);
@@ -2171,8 +2190,6 @@ impl AiService {
     fn run_compression_attempt(
         &self,
         session_id: i64,
-        _request_id: &str,
-        _attempt: usize,
         cancel: Arc<AtomicBool>,
     ) -> Result<CompressionAttemptResult, String> {
         let cfg = require_memory_model_config(&self.inner.config_path)?;
@@ -2380,12 +2397,7 @@ impl AiService {
             let gate = self.memory_gate(session_id);
             let result = {
                 let _guard = gate.lock().unwrap();
-                let result = self.run_compression_attempt(
-                    session_id,
-                    request_id,
-                    attempt,
-                    cancel.clone(),
-                );
+                let result = self.run_compression_attempt(session_id, cancel.clone());
                 if result.is_ok() {
                     let _ = self.mark_compression_baseline(session_id);
                 }
@@ -2600,14 +2612,12 @@ impl AiService {
         cancel: Arc<AtomicBool>,
     ) -> Result<ChatResult, String> {
         let sink = &self.inner.events;
-        let mut on_event = |event: StreamEvent| {
-            if let StreamEvent::ContentDelta(content) = event {
-                sink.emit(AiEvent::Delta {
-                    session_id,
-                    request_id: request_id.to_string(),
-                    content,
-                });
-            }
+        let mut on_event = |event: StreamEvent| match event {
+            StreamEvent::ContentDelta(content) => sink.emit(AiEvent::Delta {
+                session_id,
+                request_id: request_id.to_string(),
+                content,
+            }),
         };
         self.inner.model.chat_stream(request, cancel, &mut on_event)
     }
@@ -3576,9 +3586,9 @@ mod tests {
                         on_event(StreamEvent::ContentDelta(chunk));
                     }
                     let mut result_calls = Vec::new();
-                    for (index, spec) in calls.iter().enumerate() {
+                    for spec in calls.iter() {
                         let mut arguments = String::new();
-                        for (part_index, part) in spec.arguments_parts.iter().enumerate() {
+                        for part in spec.arguments_parts.iter() {
                             if cancel.load(Ordering::SeqCst) {
                                 return Ok(crate::model_client::ChatResult {
                                     content: text,
@@ -3587,20 +3597,6 @@ mod tests {
                                 });
                             }
                             arguments.push_str(part);
-                            on_event(StreamEvent::ToolCallDelta {
-                                index,
-                                id: if part_index == 0 {
-                                    Some(spec.id.clone())
-                                } else {
-                                    None
-                                },
-                                name: if part_index == 0 {
-                                    Some(spec.name.clone())
-                                } else {
-                                    None
-                                },
-                                arguments: part.clone(),
-                            });
                         }
                         result_calls.push(ToolCall {
                             id: spec.id.clone(),
@@ -3625,12 +3621,6 @@ mod tests {
                     partial_args,
                 } => {
                     on_event(StreamEvent::ContentDelta(before.clone()));
-                    on_event(StreamEvent::ToolCallDelta {
-                        index: 0,
-                        id: Some(call_id.clone()),
-                        name: Some(name.clone()),
-                        arguments: partial_args.clone(),
-                    });
                     let deadline =
                         std::time::Instant::now() + std::time::Duration::from_secs(5);
                     while !cancel.load(Ordering::SeqCst) {
@@ -6351,6 +6341,114 @@ mod tests {
             reopened.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
             1
         );
+    }
+
+    #[test]
+    fn stale_request_id_cannot_mark_a_newer_memory_run_succeeded_or_failed() {
+        let env = TempEnv::new("memory-ownership");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+        let schedule = svc.schedule_session_arc(sid).unwrap();
+        {
+            let mut inner = schedule.inner.lock().unwrap();
+            inner.snapshot.state = "running".into();
+            inner.snapshot.last_request_id = Some("new-run".into());
+            inner.snapshot.processed_layers = 1;
+            inner.snapshot.last_error = None;
+            inner.snapshot.last_summary = None;
+            inner.spawned = true;
+            inner.cancel = Some(Arc::new(AtomicBool::new(false)));
+            inner.cancel_reason = None;
+        }
+        assert!(
+            !svc.mark_memory_update_succeeded(sid, "old-run", 9, &json!({"ok": true})),
+            "stale runner cannot mark new run succeeded"
+        );
+        assert!(
+            !svc.mark_memory_update_failed(sid, "old-run", "old-stale-error", true),
+            "stale runner cannot mark new run failed"
+        );
+        {
+            let inner = schedule.inner.lock().unwrap();
+            assert_eq!(inner.snapshot.state, "running");
+            assert_eq!(inner.snapshot.last_request_id.as_deref(), Some("new-run"));
+            assert_eq!(inner.snapshot.processed_layers, 1);
+            assert_eq!(inner.snapshot.last_error, None);
+            assert_eq!(inner.snapshot.last_summary, None);
+        }
+        assert!(svc.mark_memory_update_succeeded(sid, "new-run", 2, &json!({"ok": true})));
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["last_request_id"], "new-run");
+        assert_eq!(state["processed_layers"], 2);
+        assert_eq!(state["last_error"], Value::Null);
+    }
+
+    #[test]
+    fn auto_memory_timeout_then_retry_is_owned_by_new_request_id() {
+        let env = TempEnv::new("auto-timeout-retry");
+        let gate = TestGate::new();
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Gate {
+                gate: gate.clone(),
+                inner: Box::new(Script::Chunks(vec!["太晚了".into()])),
+            },
+            Script::Chunks(vec!["重试整理完成".into()]),
+        ];
+        let model = Arc::new(ScriptedModel::new(scripts));
+        let sink = Arc::new(RecordingSink::default());
+        let svc = AiService::with_deps_and_wait_timeout(
+            env.db(),
+            env.config(),
+            model.clone(),
+            sink.clone(),
+            Arc::new(RecordingDevice::new()),
+            Duration::from_millis(120),
+        )
+        .unwrap();
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let events = wait_for_memory_events(&sink, 1);
+        let auto_request_id = match &events[0] {
+            AiEvent::MemoryUpdateStarted { request_id, .. } => request_id.clone(),
+            other => panic!("expected started event, got {other:?}"),
+        };
+        let err = svc.send_message(sid, "第二句", "r2").unwrap_err();
+        assert!(err.contains("超时"), "{err}");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "failed");
+        assert_eq!(state["last_request_id"], auto_request_id.as_str());
+
+        let summary = svc.retry_memory_update(sid, "retry-owned-1").unwrap();
+        assert_eq!(summary["summary"], "重试整理完成");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["last_request_id"], "retry-owned-1");
+        assert_eq!(state["last_error"], Value::Null);
+        assert_eq!(state["processed_layers"], 2);
+        let events = wait_for_memory_events(&sink, 3);
+        assert!(matches!(
+            events.last(),
+            Some(AiEvent::MemoryUpdateSucceeded { request_id, .. })
+                if request_id == "retry-owned-1"
+        ));
+        assert!(
+            !events.iter().any(|event| matches!(
+                event,
+                AiEvent::MemoryUpdateFailed { request_id, .. } if request_id == "retry-owned-1"
+            )),
+            "new run must not be marked failed by timeout or stale runner"
+        );
+        gate.release();
+        std::thread::sleep(Duration::from_millis(80));
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["last_request_id"], "retry-owned-1");
     }
 
     fn is_memory_event(event: &AiEvent) -> bool {

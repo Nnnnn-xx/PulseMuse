@@ -1412,6 +1412,7 @@ pub struct StoredRow {
 }
 
 impl StoredRow {
+    #[cfg(test)]
     pub fn new(row_id: i64, updated_at: i64, data: Map<String, Value>) -> Self {
         StoredRow {
             row_id,
@@ -1672,7 +1673,7 @@ pub fn rows_value(
     }))
 }
 
-fn row_allow_delete(mode: MemoryWriteMode, def: &MemoryTableDef) -> Result<(), String> {
+fn ensure_delete_allowed(mode: MemoryWriteMode, def: &MemoryTableDef) -> Result<(), String> {
     match mode {
         MemoryWriteMode::User => Ok(()),
         MemoryWriteMode::AiNormal => {
@@ -1919,7 +1920,7 @@ pub fn delete_rows(
     mode: MemoryWriteMode,
 ) -> Result<Value, String> {
     let def = table_def(table_id)?;
-    row_allow_delete(mode, def)?;
+    ensure_delete_allowed(mode, def)?;
     for id in row_ids {
         if *id <= 0 {
             return Err(format!("row_id 必须是正整数，实际为 {id}"));

@@ -65,12 +65,6 @@ pub struct ChatRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub enum StreamEvent {
     ContentDelta(String),
-    ToolCallDelta {
-        index: usize,
-        id: Option<String>,
-        name: Option<String>,
-        arguments: String,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -348,7 +342,6 @@ fn apply_sse_payload(
                             entry.id = id.to_string();
                         }
                     }
-                    let mut arguments_delta = String::new();
                     if let Some(function) = item.get("function") {
                         if let Some(name) = function.get("name").and_then(Value::as_str) {
                             if entry.function.name.is_empty() && !name.is_empty() {
@@ -357,23 +350,8 @@ fn apply_sse_payload(
                         }
                         if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
                             entry.function.arguments.push_str(arguments);
-                            arguments_delta = arguments.to_string();
                         }
                     }
-                    on_event(StreamEvent::ToolCallDelta {
-                        index,
-                        id: if entry.id.is_empty() {
-                            None
-                        } else {
-                            Some(entry.id.clone())
-                        },
-                        name: if entry.function.name.is_empty() {
-                            None
-                        } else {
-                            Some(entry.function.name.clone())
-                        },
-                        arguments: arguments_delta,
-                    });
                 }
             }
         }
@@ -580,11 +558,7 @@ mod tests {
         assert_eq!(result.tool_calls[0].function.name, "vibrate");
         assert_eq!(result.tool_calls[0].function.arguments, "{\"level\": 10}");
         assert_eq!(result.finish_reason.as_deref(), Some("tool_calls"));
-        assert!(matches!(
-            &events[0],
-            StreamEvent::ToolCallDelta { index: 0, id: Some(id), name: Some(name), .. }
-                if id == "call_1" && name == "vibrate"
-        ));
+        assert_eq!(events.len(), 0, "tool call deltas are accumulated into ChatResult, not emitted");
     }
 
     #[test]
