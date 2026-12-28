@@ -202,6 +202,52 @@
     }
 
     #[test]
+    fn persona_opening_line_is_layer_zero_and_not_counted() {
+        let env = TempEnv::new("opening-line");
+        let (svc, model, _) = chat_service(&env, vec![Script::Chunks(vec!["回复".into()])]);
+        let state = svc
+            .create_persona_with_opening(
+                "开场人设",
+                "人设内容",
+                "2026-02-03 09:00 周二\n星海商圈-陶艺店\n「你来了。」",
+            )
+            .unwrap();
+        let persona_id = state["personas"].as_array().unwrap().last().unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let user_card_id = create_user_card(&svc, "主角");
+        let state = svc
+            .create_session(Some("开场会话"), persona_id, None, Some(user_card_id))
+            .unwrap();
+        let session_id = state["sessions"].as_array().unwrap().last().unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let messages = svc.messages(session_id).unwrap();
+        let rows = messages["messages"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["role"], "assistant");
+        assert_eq!(rows[0]["is_opening"], true);
+        assert!(rows[0]["content"].as_str().unwrap().contains("星海商圈-陶艺店"));
+        assert_eq!(
+            svc.memory_schedule_state(session_id).unwrap()["total_layers"],
+            0
+        );
+
+        svc.set_main_model("http://127.0.0.1:9/v1", "main-model", "sk-main")
+            .unwrap();
+        svc.send_message(session_id, "你好", "req-opening").unwrap();
+        assert_eq!(
+            svc.memory_schedule_state(session_id).unwrap()["total_layers"],
+            2
+        );
+        let request = &model.requests()[0];
+        assert!(request
+            .messages
+            .iter()
+            .any(|message| message.role == "assistant" && message.content.contains("你来了")));
+    }
+
+    #[test]
     fn save_provider_with_models_adds_selected_models() {
         let env = TempEnv::new("registry-save-models");
         let svc = service(&env);
@@ -1833,6 +1879,13 @@
                 "纪要": "纪要正文内容",
                 "重要对话": "Aria：你也在这里吃饭啊。"
             }),
+            "global_data" => json!({
+                "当前详细地点": "星海商圈-陶艺店",
+                "上轮场景时间": "2026-02-03 09:00 周二",
+                "经过的时间": "3小时20分",
+                "当前时间": "2026-02-03 12:20 周二",
+                "是否色色": "否"
+            }),
             other => panic!("unknown table {other}"),
         }
     }
@@ -1870,6 +1923,7 @@
             "nsfw_info",
             "romance_diary",
             "chronicle",
+            "global_data",
         ] {
             svc.memory_upsert_rows(sid, id, &[valid_row_for(id)], MemoryWriteMode::User)
                 .unwrap();
@@ -2465,7 +2519,7 @@
     }
 
     #[test]
-    fn memory_validation_covers_all_nine_tables_formats_and_name_uniques() {
+    fn memory_validation_covers_all_ten_tables_formats_and_name_uniques() {
         let env = TempEnv::new("memory-validate");
         let svc = service(&env);
         let sid = seed_plain_session(&svc);
@@ -2508,6 +2562,9 @@
                     memory::Format::TimeSpan => "2026-02-04 08:00 - 2026-02-04 08:30",
                     memory::Format::DiaryTime => "2024/04/01 12:30",
                     memory::Format::DiaryContent => "<b>不允许</b>",
+                    memory::Format::SceneTime => "2026-02-03 09:00 星期八",
+                    memory::Format::ElapsedTime => "3光年",
+                    memory::Format::YesNo => "也许",
                 };
                 let bad = set_field(valid.clone(), col.0.name, json!(invalid));
                 let err = memory::parse_row_input(def, &bad).unwrap_err();
@@ -2641,7 +2698,7 @@
         // table_list：九张表、列/唯一键/默认与当前注入方式、规则。
         let list = &tool_messages[0];
         assert_eq!(list["ok"], true);
-        assert_eq!(list["tables"].as_array().unwrap().len(), 9);
+        assert_eq!(list["tables"].as_array().unwrap().len(), 10);
         let ids: Vec<&str> = list["tables"]
             .as_array()
             .unwrap()
@@ -2659,7 +2716,8 @@
                 "instant_physiology",
                 "nsfw_info",
                 "romance_diary",
-                "chronicle"
+                "chronicle",
+                "global_data"
             ]
         );
         let romance = list["tables"].as_array().unwrap().iter().find(|t| t["id"] == "romance_targets").unwrap();
@@ -2734,10 +2792,10 @@
         let (svc, model, _) = chat_service(&env, scripts);
         let (sid, _, _) = seed_session(&svc);
 
-        // 初始为空：9 张表、0 行、默认注入方式。
+        // 初始为空：10 张表、0 行、默认注入方式。
         let listed = svc.memory_list_tables(sid).unwrap();
         let tables = listed["tables"].as_array().unwrap();
-        assert_eq!(tables.len(), 9);
+        assert_eq!(tables.len(), 10);
         assert!(tables.iter().all(|table| table["row_count"] == 0));
 
         // 用户窗口为每张表新增一行。
@@ -2898,7 +2956,7 @@
             "tool_only"
         );
 
-        // 用户模式可确认删除任意表的行（全部 9 张表）。
+        // 用户模式可确认删除任意表的行（全部 10 张表）。
         for def in memory::tables() {
             let res = svc
                 .memory_delete_rows(sid, def.id, &[1], MemoryWriteMode::User)

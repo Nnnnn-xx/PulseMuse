@@ -89,7 +89,7 @@ impl AiService {
             ensure_session_exists(&conn, session_id)?;
             let count: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM messages WHERE session_id = ?1",
+                    "SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND is_opening = 0",
                     [session_id],
                     |row| row.get(0),
                 )
@@ -127,7 +127,7 @@ impl AiService {
         ensure_session_exists(&conn, session_id)?;
         let count: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM messages WHERE session_id = ?1",
+                "SELECT COUNT(*) FROM messages WHERE session_id = ?1 AND is_opening = 0",
                 [session_id],
                 |row| row.get(0),
             )
@@ -453,6 +453,9 @@ impl AiService {
             Ok(total) => total,
             Err(_) => return,
         };
+        if total % 2 != 0 {
+            return;
+        }
         let schedule = match self.schedule_session_arc(session_id) {
             Ok(schedule) => schedule,
             Err(_) => return,
@@ -642,7 +645,7 @@ impl AiService {
 
     /// 立即用记忆模型整理某会话的记忆表（手动按钮；与自动整理共用同一管线与互斥）。
     ///
-    /// 输入：9 张表清理规则 + 按参考窗口关键词生成的注入快照 + 最近 N 条消息
+    /// 输入：10 张表清理规则 + 按参考窗口关键词生成的注入快照 + 最近 N 条消息
     /// （`ai.auto_ref_layers`，默认 3）；记忆模型可通过工具继续读取更多表。
     /// 成功后同步推进层基线，避免与自动整理重复处理同一批消息。
     pub fn update_memory_now(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
@@ -764,11 +767,15 @@ impl AiService {
         ensure_session_exists(&self.inner.conn.lock().unwrap(), session_id)?;
         let layers = read_auto_ref_layers(&self.inner.config_path);
         let all_messages = self.load_messages(session_id)?;
-        if all_messages.is_empty() {
+        let layer_messages: Vec<&MessageRow> = all_messages
+            .iter()
+            .filter(|message| !message.is_opening)
+            .collect();
+        if layer_messages.is_empty() {
             return Err("当前会话还没有消息，无法整理记忆表".into());
         }
-        let start = all_messages.len().saturating_sub(layers);
-        let recent = &all_messages[start..];
+        let start = layer_messages.len().saturating_sub(layers);
+        let recent = &layer_messages[start..];
         let keyword_context = recent
             .iter()
             .map(|row| row.content.as_str())
@@ -1052,7 +1059,7 @@ pub(super) fn recover_schedule_rows(conn: &Connection, config_path: &Path) -> Re
                      JOIN memory_schedule_state ms ON ms.session_id = s.id
                      WHERE ms.state = 'idle'
                        AND (
-                         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id)
+                         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id AND m.is_opening = 0)
                          - ms.processed_layers
                        ) >= ?1",
                 )

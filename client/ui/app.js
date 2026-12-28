@@ -143,6 +143,7 @@
   const aiHudOpenMemory = $("aiHudOpenMemory");
   const aiHudCanvas = $("aiHudCanvas");
   const aiHudMiniCanvas = $("aiHudMiniCanvas");
+  const aiHudContext = $("aiHudContext");
   const aiHudCountdown = $("aiHudCountdown");
   const aiHudLevel = $("aiHudLevel");
   const aiHudRemaining = $("aiHudRemaining");
@@ -174,6 +175,7 @@
   const aiPersonaEditor = $("aiPersonaEditor");
   const aiPersonaName = $("aiPersonaName");
   const aiPersonaContent = $("aiPersonaContent");
+  const aiPersonaOpening = $("aiPersonaOpening");
   const aiPersonaSave = $("aiPersonaSave");
   const aiPersonaCancel = $("aiPersonaCancel");
   const aiWorldbookList = $("aiWorldbookList");
@@ -327,6 +329,15 @@
   let aiHudExpanded = false;
   let aiHudMiniRaf = 0;
   let aiHudMiniActive = false;
+  let aiHudGlobal = {
+    sessionId: null,
+    location: "",
+    curTime: "",
+    elapsed: "",
+    isLewd: "",
+  };
+  let aiHudGlobalLoading = false;
+  let aiHudGlobalLastFetch = 0;
   let aiHudMemory = { sessionId: null, tables: [], selectedId: null, rows: [] };
   const pendingControlRequests = new Map();
   let aiHudMemoryRequestSeq = 0;
@@ -1038,6 +1049,13 @@
     if (options.streaming) row.classList.add("is-streaming");
     const col = document.createElement("div");
     col.className = "ai-bubble-col";
+    if (Number.isInteger(options.layer)) {
+      const layer = document.createElement("span");
+      layer.className = "ai-layer";
+      layer.textContent = `#${options.layer}`;
+      layer.title = `第 ${options.layer} 层`;
+      col.appendChild(layer);
+    }
     const bubble = document.createElement("div");
     bubble.className = "ai-bubble";
     const initialContent = typeof message.content === "string" ? message.content : "";
@@ -1068,8 +1086,10 @@
       empty.textContent = emptyText || "还没有消息，发送第一条消息开始角色扮演。";
       aiMessages.appendChild(empty);
     } else {
+      let layer = 0;
       aiMessagesList.forEach((message) => {
-        aiMessages.appendChild(createMessageNode(message).row);
+        const messageLayer = message.is_opening ? 0 : ++layer;
+        aiMessages.appendChild(createMessageNode(message, { layer: messageLayer }).row);
       });
     }
     scrollAiToBottom();
@@ -1087,7 +1107,7 @@
 
   function canRegenerate() {
     const last = aiMessagesList[aiMessagesList.length - 1];
-    return Boolean(last && last.role === "assistant");
+    return Boolean(last && last.role === "assistant" && !last.is_opening);
   }
 
   function setAiMemoryStatus(sessionId, next) {
@@ -1195,7 +1215,7 @@
   }
 
   function drawHudGrid(ctx, w, h) {
-    ctx.strokeStyle = hudColor("--hud-grid", "rgba(228, 97, 143, 0.10)");
+    ctx.strokeStyle = hudColor("--hud-grid", "rgba(180, 35, 106, 0.10)");
     ctx.lineWidth = 1;
     for (let i = 1; i < 8; i += 1) {
       const x = (w * i) / 8;
@@ -1219,7 +1239,7 @@
     for (const [x, y] of points) ctx.lineTo(x, y);
     ctx.lineTo(w, h);
     ctx.closePath();
-    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(228, 97, 143, 0.16)");
+    ctx.fillStyle = hudColor("--hud-wave-fill", "rgba(232, 62, 140, 0.14)");
     ctx.fill();
 
     ctx.beginPath();
@@ -1228,8 +1248,8 @@
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = active
-      ? hudColor("--hud-wave-line", "#e4618f")
-      : hudColor("--hud-muted", "rgba(228, 97, 143, 0.45)");
+      ? hudColor("--hud-wave-line", "#e83e8c")
+      : hudColor("--hud-muted", "rgba(180, 35, 106, 0.45)");
     ctx.lineWidth = 2;
     ctx.lineJoin = "round";
     ctx.stroke();
@@ -1237,13 +1257,13 @@
 
   function drawHudPlayhead(ctx, h, playhead, sampleStrength) {
     if (playhead == null) return;
-    ctx.strokeStyle = hudColor("--hud-playhead", "rgba(243, 183, 207, 0.75)");
+    ctx.strokeStyle = hudColor("--hud-playhead", "rgba(180, 35, 106, 0.75)");
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(playhead, 8);
     ctx.lineTo(playhead, h - 8);
     ctx.stroke();
-    ctx.fillStyle = hudColor("--hud-dot", "#e4618f");
+    ctx.fillStyle = hudColor("--hud-dot", "#e83e8c");
     ctx.beginPath();
     ctx.arc(playhead, h - 8 - sampleStrength(playhead) * (h - 24), 3, 0, Math.PI * 2);
     ctx.fill();
@@ -1389,7 +1409,7 @@
       points.forEach(([x, y]) => ctx.lineTo(x, y));
       ctx.lineTo(w, h);
       ctx.closePath();
-      ctx.fillStyle = hudColor("--hud-bar-wave-fill", "rgba(43, 18, 32, 0.14)");
+      ctx.fillStyle = hudColor("--hud-bar-wave-fill", "rgba(232, 62, 140, 0.14)");
       ctx.fill();
     }
     ctx.beginPath();
@@ -1398,8 +1418,8 @@
       else ctx.lineTo(x, y);
     });
     ctx.strokeStyle = vibration.active
-      ? hudColor("--hud-bar-fg", "#2b1220")
-      : hudColor("--hud-bar-fg-muted", "rgba(43, 18, 32, 0.72)");
+      ? hudColor("--hud-bar-wave-line", "#e83e8c")
+      : hudColor("--hud-bar-wave-muted", "rgba(180, 35, 106, 0.45)");
     ctx.lineWidth = vibration.active ? 2 : 1.5;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -1533,6 +1553,65 @@
     return view;
   }
 
+  function renderAiHudContext() {
+    if (!aiHudContext) return;
+    const location = (aiHudGlobal.location || "").trim();
+    const curTime = (aiHudGlobal.curTime || "").trim();
+    const parts = [];
+    parts.push(location ? `地点 ${location}` : "地点 --");
+    parts.push(curTime ? `时间 ${curTime}` : "时间 --");
+    aiHudContext.textContent = parts.join(" · ");
+  }
+
+  async function loadAiHudGlobalData(force = false) {
+    if (!api || activeAiSessionId == null) {
+      aiHudGlobal = {
+        sessionId: null,
+        location: "",
+        curTime: "",
+        elapsed: "",
+        isLewd: "",
+      };
+      aiHudGlobalLastFetch = 0;
+      renderAiHudContext();
+      return;
+    }
+    const sid = Number(activeAiSessionId);
+    if (!force && aiHudGlobalLoading) return;
+    if (!force && aiHudGlobal.sessionId === sid && Date.now() - aiHudGlobalLastFetch < 5000) {
+      return;
+    }
+    aiHudGlobalLoading = true;
+    try {
+      const data = await api.memory_table_rows(sid, "global_data");
+      if (Number(activeAiSessionId) !== sid) return;
+      const row = Array.isArray(data && data.rows) ? data.rows[0] : null;
+      aiHudGlobal = {
+        sessionId: sid,
+        location: row && typeof row["当前详细地点"] === "string" ? row["当前详细地点"] : "",
+        curTime: row && typeof row["当前时间"] === "string" ? row["当前时间"] : "",
+        elapsed: row && typeof row["经过的时间"] === "string" ? row["经过的时间"] : "",
+        isLewd: row && typeof row["是否色色"] === "string" ? row["是否色色"] : "",
+      };
+      aiHudGlobalLastFetch = Date.now();
+      renderAiHudContext();
+    } catch (err) {
+      if (Number(activeAiSessionId) === sid) {
+        aiHudGlobal = {
+          sessionId: sid,
+          location: "",
+          curTime: "",
+          elapsed: "",
+          isLewd: "",
+        };
+        aiHudGlobalLastFetch = Date.now();
+        renderAiHudContext();
+      }
+    } finally {
+      aiHudGlobalLoading = false;
+    }
+  }
+
   function renderAiControlStatus(deviceState) {
     const session = activeAiSession();
     if (!session) {
@@ -1542,10 +1621,23 @@
       aiControlText.textContent = "";
       aiHudMiniActive = false;
       stopAiHudMiniAnimation();
+      renderAiHudContext();
       return;
     }
     aiHud.hidden = false;
     aiControlStatus.hidden = false;
+    renderAiHudContext();
+    if (aiHudGlobal.sessionId !== session.id) {
+      aiHudGlobal = {
+        sessionId: null,
+        location: "",
+        curTime: "",
+        elapsed: "",
+        isLewd: "",
+      };
+      aiHudGlobalLastFetch = 0;
+    }
+    void loadAiHudGlobalData();
     const control = aiControlState;
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
     const view = deriveAiHudView(deviceState, control, wave);
@@ -1930,6 +2022,7 @@
       String(activeAiSessionId) === String(sessionId)
     ) {
       void refreshUsage();
+      void loadAiHudGlobalData(true);
     }
     updateChatControls();
   }
@@ -2218,8 +2311,10 @@
     aiCurrentRequestId = requestId;
     aiStreamContent = "";
     aiInput.value = "";
-    createLocalMessage("user", text);
+    const baseLayer = aiMessagesList.filter((message) => !message.is_opening).length;
+    createLocalMessage("user", text, { layer: baseLayer + 1 });
     const streamNode = createLocalMessage("assistant", "", {
+      layer: baseLayer + 2,
       streaming: true,
       getContent: () => aiStreamContent,
     });
@@ -2319,6 +2414,7 @@
     aiCurrentRequestId = requestId;
     aiStreamContent = "";
     const streamNode = createLocalMessage("assistant", "", {
+      layer: aiMessagesList.filter((message) => !message.is_opening).length,
       streaming: true,
       getContent: () => aiStreamContent,
     });
@@ -2902,6 +2998,7 @@
     aiEditingPersonaId = persona ? persona.id : null;
     aiPersonaName.value = persona ? persona.name : "";
     aiPersonaContent.value = persona ? persona.content : "";
+    aiPersonaOpening.value = persona ? persona.opening || "" : "";
     aiPersonaEditor.hidden = false;
     aiPersonaAdd.hidden = true;
     hideAiSettingsError();
@@ -2914,6 +3011,7 @@
     aiPersonaAdd.hidden = false;
     aiPersonaName.value = "";
     aiPersonaContent.value = "";
+    aiPersonaOpening.value = "";
   }
 
   function openWorldbookEditor(worldbook) {
@@ -3037,6 +3135,7 @@
     if (aiHudExpanded) {
       renderAiControlStatus(state);
       void loadAiHudMemory();
+      void loadAiHudGlobalData(true);
     }
   });
 
@@ -3292,6 +3391,7 @@
     if (!api || aiBusy) return;
     const name = aiPersonaName.value.trim();
     const content = aiPersonaContent.value.trim();
+    const opening = aiPersonaOpening.value.trim();
     if (!name) {
       showAiSettingsError("人设名称不能为空。");
       return;
@@ -3306,8 +3406,8 @@
     try {
       const next =
         aiEditingPersonaId == null
-          ? await api.persona_create(name, content)
-          : await api.persona_update(aiEditingPersonaId, name, content);
+          ? await api.persona_create(name, content, opening)
+          : await api.persona_update(aiEditingPersonaId, name, content, opening);
       if (next) applyAiState(next);
       closePersonaEditor();
     } catch (err) {
@@ -3969,9 +4069,10 @@
       ai_retry_memory: (sessionId, requestId) =>
         invoke("ai_retry_memory", { sessionId, requestId }),
       ai_skip_memory: (sessionId) => invoke("ai_skip_memory", { sessionId }),
-      persona_create: (name, content) => invoke("persona_create", { name, content }),
-      persona_update: (id, name, content) =>
-        invoke("persona_update", { id, name, content }),
+      persona_create: (name, content, opening = "") =>
+        invoke("persona_create", { name, content, opening }),
+      persona_update: (id, name, content, opening = "") =>
+        invoke("persona_update", { id, name, content, opening }),
       persona_delete: (id) => invoke("persona_delete", { id }),
       worldbook_create: (name, content) =>
         invoke("worldbook_create", { name, content }),
@@ -4003,6 +4104,10 @@
         invoke("ai_update_memory", { sessionId, requestId }),
     };
   }
+
+  window.addEventListener("focus", () => {
+    if (ready && activeAiSessionId != null) void loadAiHudGlobalData(true);
+  });
 
   function init() {
     if (ready) return;

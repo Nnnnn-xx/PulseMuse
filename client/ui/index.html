@@ -306,11 +306,14 @@
         <div class="ai-hud" id="aiHud" hidden>
           <button type="button" class="ai-hud-bar" id="aiControlStatus" aria-expanded="false" aria-controls="aiHudPanel">
             <span class="ai-hud-pulse" aria-hidden="true"></span>
-            <span class="ai-hud-label">震动</span>
-            <span class="ai-hud-summary" id="aiControlText">待机</span>
-            <span class="ai-hud-mini" aria-hidden="true">
-              <canvas id="aiHudMiniCanvas"></canvas>
+            <span class="ai-hud-status">
+              <span class="ai-hud-label">震动</span>
+              <span class="ai-hud-summary" id="aiControlText">待机</span>
+              <span class="ai-hud-mini" aria-hidden="true">
+                <canvas id="aiHudMiniCanvas"></canvas>
+              </span>
             </span>
+            <span class="ai-hud-context" id="aiHudContext">地点 -- · 时间 --</span>
             <span class="ai-hud-chevron" aria-hidden="true">⌄</span>
           </button>
           <div class="ai-hud-panel" id="aiHudPanel" hidden>
@@ -319,11 +322,13 @@
                 <span class="ai-hud-kicker">实时控制</span>
                 <span class="ai-hud-title" id="aiHudTitle">设备待机</span>
               </div>
-              <button type="button" class="ai-hud-open" id="aiHudOpenMemory">打开记忆表</button>
+              <div class="ai-hud-head-right">
+                <span class="ai-hud-countdown" id="aiHudCountdown">--</span>
+                <button type="button" class="ai-hud-open" id="aiHudOpenMemory">打开记忆表</button>
+              </div>
             </div>
             <div class="ai-hud-wave-wrap">
               <canvas id="aiHudCanvas" aria-label="震动波形"></canvas>
-              <div class="ai-hud-countdown" id="aiHudCountdown">--</div>
             </div>
             <div class="ai-hud-stats">
               <div class="ai-hud-stat"><span>强度</span><strong id="aiHudLevel">--</strong></div>
@@ -623,6 +628,11 @@
             <div class="form-field">
               <label class="field-label" for="aiPersonaContent">人设内容</label>
               <textarea id="aiPersonaContent" class="textarea" rows="5" placeholder="描述 AI 要扮演的角色……"></textarea>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiPersonaOpening">开场白（可选）</label>
+              <textarea id="aiPersonaOpening" class="textarea" rows="4" placeholder="创建会话时由 AI 先发出的第 0 层消息；可写时间、地点、背景或 AI 的话……"></textarea>
+              <p class="form-hint">开场白记为第 0 层，不计入用户/AI 的记忆层数；创建会话时自动作为第一条 AI 消息插入。</p>
             </div>
             <div class="modal-actions">
               <button type="button" class="btn btn-ghost" id="aiPersonaCancel">取消</button>

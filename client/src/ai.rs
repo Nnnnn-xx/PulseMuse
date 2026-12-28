@@ -228,6 +228,7 @@ impl AiService {
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
                  name TEXT NOT NULL,
                  content TEXT NOT NULL,
+                 opening TEXT NOT NULL DEFAULT '',
                  created_at INTEGER NOT NULL,
                  updated_at INTEGER NOT NULL
              );
@@ -259,6 +260,7 @@ impl AiService {
                  session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
                  role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
                  content TEXT NOT NULL,
+                 is_opening INTEGER NOT NULL DEFAULT 0,
                  created_at INTEGER NOT NULL,
                  updated_at INTEGER NOT NULL
              );
@@ -270,6 +272,18 @@ impl AiService {
             "sessions",
             "user_card_id",
             "user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT",
+        )?;
+        ensure_column(
+            &conn,
+            "personas",
+            "opening",
+            "opening TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "messages",
+            "is_opening",
+            "is_opening INTEGER NOT NULL DEFAULT 0",
         )?;
         seed_builtin_persona(&conn)?;
         memory::init_schema(&conn)?;
@@ -297,7 +311,7 @@ impl AiService {
     pub fn get_state(&self) -> Result<Value, String> {
         let (personas, worldbooks, user_cards, mut sessions) = {
         let conn = self.inner.conn.lock().unwrap();
-        let personas = list_cards(&conn, "personas", "人设")?;
+            let personas = list_personas(&conn)?;
         let worldbooks = list_cards(&conn, "worldbooks", "世界书")?;
         let user_cards = list_cards(&conn, "user_cards", "主角卡")?;
         let sessions = conn
@@ -701,18 +715,39 @@ impl AiService {
         self.get_state()
     }
 
+    #[allow(dead_code)] // 旧版人设 API，保留给测试与无开场白调用
     pub fn create_persona(&self, name: &str, content: &str) -> Result<Value, String> {
+        self.create_persona_with_opening(name, content, "")
+    }
+
+    pub fn create_persona_with_opening(
+        &self,
+        name: &str,
+        content: &str,
+        opening: &str,
+    ) -> Result<Value, String> {
         {
             let conn = self.inner.conn.lock().unwrap();
-            cards::create_persona(&conn, name, content)?;
+            cards::create_persona(&conn, name, content, opening)?;
         }
         self.get_state()
     }
 
+    #[allow(dead_code)] // 旧版人设 API，保留给测试与无开场白调用
     pub fn update_persona(&self, id: i64, name: &str, content: &str) -> Result<Value, String> {
+        self.update_persona_with_opening(id, name, content, "")
+    }
+
+    pub fn update_persona_with_opening(
+        &self,
+        id: i64,
+        name: &str,
+        content: &str,
+        opening: &str,
+    ) -> Result<Value, String> {
         {
             let conn = self.inner.conn.lock().unwrap();
-            cards::update_persona(&conn, id, name, content)?;
+            cards::update_persona(&conn, id, name, content, opening)?;
         }
         self.get_state()
     }
@@ -811,7 +846,7 @@ impl AiService {
         self.get_state()
     }
 
-    /// 列出某会话的 9 张核心记忆表（含行数、当前注入方式、列定义与完整规则）。
+    /// 列出某会话的 10 张核心记忆表（含行数、当前注入方式、列定义与完整规则）。
     pub fn memory_list_tables(&self, session_id: i64) -> Result<Value, String> {
         let conn = self.inner.conn.lock().unwrap();
         ensure_session_exists(&conn, session_id)?;
@@ -958,6 +993,22 @@ impl AiService {
 
 pub(super) fn summary_count(summary: &Value, key: &str) -> usize {
     summary.get(key).and_then(Value::as_u64).unwrap_or(0) as usize
+}
+
+fn list_personas(conn: &Connection) -> Result<Vec<Value>, String> {
+    conn.prepare("SELECT id, name, content, opening FROM personas ORDER BY id ASC")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| {
+                Ok(json!({
+                    "id": row.get::<_, i64>(0)?,
+                    "name": row.get::<_, String>(1)?,
+                    "content": row.get::<_, String>(2)?,
+                    "opening": row.get::<_, String>(3)?,
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| format!("读取人设失败：{e}"))
 }
 
 fn list_cards(conn: &Connection, table: &str, label: &str) -> Result<Vec<Value>, String> {

@@ -296,8 +296,13 @@ fn ai_skip_memory(ai: State<'_, AiService>, session_id: i64) -> Result<Value, St
 }
 
 #[tauri::command]
-fn persona_create(ai: State<'_, AiService>, name: String, content: String) -> Result<Value, String> {
-    ai.create_persona(&name, &content)
+fn persona_create(
+    ai: State<'_, AiService>,
+    name: String,
+    content: String,
+    opening: String,
+) -> Result<Value, String> {
+    ai.create_persona_with_opening(&name, &content, &opening)
 }
 
 #[tauri::command]
@@ -306,8 +311,9 @@ fn persona_update(
     id: i64,
     name: String,
     content: String,
+    opening: String,
 ) -> Result<Value, String> {
-    ai.update_persona(id, &name, &content)
+    ai.update_persona_with_opening(id, &name, &content, &opening)
 }
 
 #[tauri::command]

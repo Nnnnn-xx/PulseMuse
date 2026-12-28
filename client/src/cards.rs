@@ -85,12 +85,42 @@ fn delete_card(conn: &Connection, card: &CardTable, id: i64) -> Result<(), Strin
     Ok(())
 }
 
-pub fn create_persona(conn: &Connection, name: &str, content: &str) -> Result<(), String> {
-    create_card(conn, &PERSONAS, name, content)
+pub fn create_persona(
+    conn: &Connection,
+    name: &str,
+    content: &str,
+    opening: &str,
+) -> Result<(), String> {
+    let name = required(name, "人设名称不能为空")?;
+    let content = required(content, "人设内容不能为空")?;
+    conn.execute(
+        "INSERT INTO personas (name, content, opening, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?4)",
+        rusqlite::params![name, content, opening.trim(), now_ts()],
+    )
+    .map_err(|e| format!("保存人设失败：{e}"))?;
+    Ok(())
 }
 
-pub fn update_persona(conn: &Connection, id: i64, name: &str, content: &str) -> Result<(), String> {
-    update_card(conn, &PERSONAS, id, name, content)
+pub fn update_persona(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    content: &str,
+    opening: &str,
+) -> Result<(), String> {
+    let name = required(name, "人设名称不能为空")?;
+    let content = required(content, "人设内容不能为空")?;
+    let changed = conn
+        .execute(
+            "UPDATE personas SET name = ?1, content = ?2, opening = ?3, updated_at = ?4 WHERE id = ?5",
+            rusqlite::params![name, content, opening.trim(), now_ts(), id],
+        )
+        .map_err(|e| format!("更新人设失败：{e}"))?;
+    if changed == 0 {
+        return Err("人设不存在".into());
+    }
+    Ok(())
 }
 
 pub fn delete_persona(conn: &Connection, id: i64) -> Result<(), String> {

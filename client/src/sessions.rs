@@ -7,6 +7,7 @@ pub struct MessageRow {
     pub id: i64,
     pub role: String,
     pub content: String,
+    pub is_opening: bool,
     pub created_at: i64,
 }
 
@@ -16,6 +17,7 @@ impl MessageRow {
             "id": self.id,
             "role": self.role,
             "content": self.content,
+            "is_opening": self.is_opening,
             "created_at": self.created_at,
         })
     }
@@ -53,17 +55,17 @@ pub fn create_session(
         .filter(|n| !n.is_empty())
         .unwrap_or("新会话")
         .to_string();
-    let persona_exists: Option<i64> = conn
+    let persona_opening: Option<String> = conn
         .query_row(
-            "SELECT id FROM personas WHERE id = ?1",
+            "SELECT opening FROM personas WHERE id = ?1",
             [persona_id],
             |row| row.get(0),
         )
         .optional()
         .map_err(|e| format!("检查人设失败：{e}"))?;
-    if persona_exists.is_none() {
+    let Some(persona_opening) = persona_opening else {
         return Err("请选择有效的人设".into());
-    }
+    };
     if let Some(worldbook_id) = worldbook_id {
         let worldbook_exists: Option<i64> = conn
             .query_row(
@@ -95,7 +97,12 @@ pub fn create_session(
         rusqlite::params![session_name, persona_id, worldbook_id, user_card_id, now_ts()],
     )
     .map_err(|e| format!("保存会话失败：{e}"))?;
-    Ok(conn.last_insert_rowid())
+    let session_id = conn.last_insert_rowid();
+    let opening = persona_opening.trim();
+    if !opening.is_empty() {
+        insert_opening_message(conn, session_id, opening)?;
+    }
+    Ok(session_id)
 }
 
 pub fn rename_session(conn: &Connection, id: i64, name: &str) -> Result<(), String> {
@@ -191,7 +198,7 @@ pub fn session_context(conn: &Connection, session_id: i64) -> Result<SessionCont
 
 pub fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageRow>, String> {
     conn.prepare(
-        "SELECT id, role, content, created_at
+        "SELECT id, role, content, is_opening, created_at
          FROM messages WHERE session_id = ?1 ORDER BY id ASC",
     )
     .and_then(|mut stmt| {
@@ -200,7 +207,8 @@ pub fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageRo
                 id: row.get(0)?,
                 role: row.get(1)?,
                 content: row.get(2)?,
-                created_at: row.get(3)?,
+                is_opening: row.get::<_, i64>(3)? != 0,
+                created_at: row.get(4)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -214,11 +222,29 @@ pub fn insert_message(
     role: &str,
     content: &str,
 ) -> Result<i64, String> {
+    insert_message_with_kind(conn, session_id, role, content, false)
+}
+
+pub fn insert_opening_message(
+    conn: &Connection,
+    session_id: i64,
+    content: &str,
+) -> Result<i64, String> {
+    insert_message_with_kind(conn, session_id, "assistant", content, true)
+}
+
+fn insert_message_with_kind(
+    conn: &Connection,
+    session_id: i64,
+    role: &str,
+    content: &str,
+    is_opening: bool,
+) -> Result<i64, String> {
     let ts = now_ts();
     conn.execute(
-        "INSERT INTO messages (session_id, role, content, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?4)",
-        rusqlite::params![session_id, role, content, ts],
+        "INSERT INTO messages (session_id, role, content, is_opening, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        rusqlite::params![session_id, role, content, if is_opening { 1 } else { 0 }, ts],
     )
     .map_err(|e| format!("保存消息失败：{e}"))?;
     Ok(conn.last_insert_rowid())

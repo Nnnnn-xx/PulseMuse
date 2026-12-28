@@ -576,7 +576,7 @@ impl AiService {
         let role = require_role_model_config(&self.inner.config_path, AiRole::Chat)?;
         let history = self.load_messages(session_id)?;
         let old_message = match history.last() {
-            Some(row) if row.role == "assistant" => row,
+            Some(row) if row.role == "assistant" && !row.is_opening => row,
             _ => return Err("没有可重新生成的 AI 回复".into()),
         };
         let cancel = Arc::new(AtomicBool::new(false));

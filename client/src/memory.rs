@@ -86,6 +86,9 @@ pub enum Format {
     TimeSpan,
     DiaryTime,
     DiaryContent,
+    SceneTime,
+    ElapsedTime,
+    YesNo,
 }
 
 impl Format {
@@ -99,6 +102,9 @@ impl Format {
             Format::TimeSpan => "格式 YYYY-MM-DD HH:MM ~ YYYY-MM-DD HH:MM",
             Format::DiaryTime => "格式 YYYY-MM-DD HH:MM",
             Format::DiaryContent => "可见正文≤400字（不含特殊标记标签），原始长度≤1000字；仅允许白名单特殊标记",
+            Format::SceneTime => "格式 YYYY-MM-DD HH:MM 周几（周一至周日）",
+            Format::ElapsedTime => "格式 {数值}{单位}，多单位用空格连接；单位：纪元、千年、百年、年、月、周、天、小时、分",
+            Format::YesNo => "枚举：是、否",
         }
     }
 }
@@ -194,7 +200,7 @@ fn with_default(mut col: ColumnDef, default: ColumnDefault) -> ColumnDef {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UniqueKey {
-    ProtagonistSingleton,
+    Singleton,
     Name(&'static str),
     UnorderedPair(&'static str, &'static str),
     Code(&'static str),
@@ -204,7 +210,7 @@ pub enum UniqueKey {
 impl UniqueKey {
     pub fn description(&self) -> String {
         match self {
-            UniqueKey::ProtagonistSingleton => "单行（row_id=1）".into(),
+            UniqueKey::Singleton => "单行（row_id=1）".into(),
             UniqueKey::Name(col) => (*col).to_string(),
             UniqueKey::UnorderedPair(a, b) => format!("{a}+{b}（无序对，{a} ≠ {b}）"),
             UniqueKey::Code(col) => (*col).to_string(),
@@ -615,6 +621,39 @@ const CHRONICLE_RULES: &str = r#"轮次日志。每轮交互结束后立刻插�
 【删除】
 禁止删除。"#;
 
+const GLOBAL_DATA_RULES: &str = r#"记录当前主角所在地点及时间相关参数。此表有且仅有一行。
+
+【列定义】
+- 列1: 当前详细地点（地点涉及多个层级时，用“-”分隔，如“星海商圈-陶艺店”；优先使用已探索地点中的规范名称）
+- 列2: 上轮场景时间（初始化时为 NULL）
+- 列3: 经过的时间
+- 列4: 当前时间
+- 列5: 是否色色（判断当前是否为 NSFW 场景，取值必须为“是”或“否”）
+
+【时间格式】
+上轮场景时间 / 当前时间：YYYY-MM-DD HH:MM 周几
+经过的时间：{数值}{单位}，多单位用空格连接；单位集合：[纪元, 千年, 百年, 年, 月, 周, 天, 小时, 分]
+示例：“3小时20分” | “2天” | “3年6月”
+时间计算公式：当前时间 = 上轮场景时间 + 经过的时间
+- 初始化时上轮场景时间为 NULL，当前时间直接填写初始时间，无需计算
+- 每轮推进时，将上一轮的当前时间赋值给上轮场景时间，填写本次经过的时间，再计算新的当前时间
+
+【初始化】
+插入唯一的一行，填入开局时的剧内日期、初始时间和初始位置。
+1. 用户明确给出开局日期和时间时，以用户给出的剧内时间为准。
+2. 用户只给出日期时，时间可按剧情需要补为合理时间，如 09:00。
+3. 用户没有给出日期时，由当前故事设定自然生成一个开局日期。
+4. 上轮场景时间初始化时可为 NULL。
+5. 经过的时间初始化时填“0分”。
+
+【更新】
+每轮推进时更新上轮场景时间、经过的时间和当前时间，以及地点变动。
+所有字段均不可写 NULL 或空串（上轮场景时间初始化时除外）。
+根据当前剧情判定当前是否即将进入色情/性爱内容，是否色色取值限定“是”或“否”。
+
+【新增/删除】
+禁止新增或删除，只允许更新唯一的一行。"#;
+
 fn build_tables() -> Vec<MemoryTableDef> {
     vec![
         MemoryTableDef {
@@ -632,7 +671,7 @@ fn build_tables() -> Vec<MemoryTableDef> {
                 ),
                 int_col("瑟瑟能量", 0, None),
             ],
-            unique_key: UniqueKey::ProtagonistSingleton,
+            unique_key: UniqueKey::Singleton,
             single_row: true,
             default_injection: InjectionMode::Full,
             index_columns: vec!["姓名", "近况"],
@@ -833,6 +872,27 @@ fn build_tables() -> Vec<MemoryTableDef> {
             ai_normal_delete: false,
             rules: CHRONICLE_RULES,
         },
+        MemoryTableDef {
+            id: "global_data",
+            name: "全局数据表",
+            columns: vec![
+                str_col("当前详细地点", 100, true),
+                with_format(str_col("上轮场景时间", 30, false), Format::SceneTime),
+                with_format(str_col("经过的时间", 40, true), Format::ElapsedTime),
+                with_format(str_col("当前时间", 30, true), Format::SceneTime),
+                with_default(
+                    with_format(str_col("是否色色", 2, true), Format::YesNo),
+                    ColumnDefault::Text("否"),
+                ),
+            ],
+            unique_key: UniqueKey::Singleton,
+            single_row: true,
+            default_injection: InjectionMode::Full,
+            index_columns: vec!["当前详细地点", "当前时间"],
+            keyword_columns: vec!["当前详细地点"],
+            ai_normal_delete: false,
+            rules: GLOBAL_DATA_RULES,
+        },
     ]
 }
 
@@ -857,7 +917,7 @@ pub fn table_def(table_id: &str) -> Result<&'static MemoryTableDef, String> {
 }
 
 static MEMORY_RULES_PROMPT: LazyLock<String> = LazyLock::new(|| {
-    let mut out = String::from("以下是内置的 9 张核心记忆表定义、更新规则与写法示例：");
+    let mut out = String::from("以下是内置的 10 张核心记忆表定义、更新规则与写法示例：");
     for def in tables() {
         out.push_str("\n\n### ");
         out.push_str(def.name);
@@ -1059,8 +1119,65 @@ pub fn validate_format(format: Format, column: &str, text: &str) -> Result<(), S
                 validate_diary_content(text, column)?;
             }
         }
+        Format::SceneTime => {
+            if !text.is_empty() && !parse_scene_time(text) {
+                return Err(format!(
+                    "{column} 格式错误：必须为 YYYY-MM-DD HH:MM 周几（周一至周日）（实际“{text}”）"
+                ));
+            }
+        }
+        Format::ElapsedTime => {
+            if !parse_elapsed_time(text) {
+                return Err(format!(
+                    "{column} 格式错误：必须为 {{数值}}{{单位}}，多单位用空格连接；单位：纪元、千年、百年、年、月、周、天、小时、分（实际“{text}”）"
+                ));
+            }
+        }
+        Format::YesNo => {
+            if !text.is_empty() && text != "是" && text != "否" {
+                return Err(format!("{column} 必须是“是”或“否”（实际“{text}”）"));
+            }
+        }
     }
     Ok(())
+}
+
+fn parse_scene_time(text: &str) -> bool {
+    let parts: Vec<&str> = text.split_whitespace().collect();
+    if parts.len() != 3 {
+        return false;
+    }
+    parse_ymd(parts[0]).is_some()
+        && parse_hm(parts[1])
+        && matches!(parts[2], "周一" | "周二" | "周三" | "周四" | "周五" | "周六" | "周日")
+}
+
+fn parse_elapsed_time(text: &str) -> bool {
+    let compact: String = text.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if compact.is_empty() {
+        return false;
+    }
+    let units = ["纪元", "千年", "百年", "小时", "年", "月", "周", "天", "分"];
+    let mut rest = compact.as_str();
+    let mut count = 0;
+    while !rest.is_empty() {
+        let digits_len = rest.chars().take_while(|ch| ch.is_ascii_digit()).count();
+        if digits_len == 0 {
+            return false;
+        }
+        let byte_len = rest
+            .char_indices()
+            .nth(digits_len)
+            .map(|(index, _)| index)
+            .unwrap_or(rest.len());
+        let (_, after_digits) = rest.split_at(byte_len);
+        let Some(unit) = units.iter().find(|unit| after_digits.starts_with(**unit)) else {
+            return false;
+        };
+        rest = &after_digits[unit.len()..];
+        count += 1;
+    }
+    count > 0
 }
 
 fn validate_diary_content(text: &str, column: &str) -> Result<(), String> {
@@ -1284,7 +1401,7 @@ fn unique_key_value_desc(def: &MemoryTableDef, fields: &Map<String, Value>) -> S
                 format!("“{av} / {bv}”")
             }
         }
-        UniqueKey::ProtagonistSingleton | UniqueKey::AutoRowId => String::new(),
+        UniqueKey::Singleton | UniqueKey::AutoRowId => String::new(),
     }
 }
 
@@ -1294,7 +1411,7 @@ fn find_unique_match(
     rows: &BTreeMap<i64, StoredRow>,
 ) -> Option<i64> {
     match def.unique_key {
-        UniqueKey::ProtagonistSingleton | UniqueKey::AutoRowId => None,
+        UniqueKey::Singleton | UniqueKey::AutoRowId => None,
         UniqueKey::Name(col) => {
             let value = field_string(fields, col)?;
             rows.values()
@@ -1331,7 +1448,7 @@ fn validate_unique_in_rows(
     rows: &BTreeMap<i64, StoredRow>,
 ) -> Result<(), String> {
     match def.unique_key {
-        UniqueKey::ProtagonistSingleton => Ok(()),
+        UniqueKey::Singleton => Ok(()),
         UniqueKey::AutoRowId => Ok(()),
         UniqueKey::Name(col) => {
             let value = fields
@@ -1795,7 +1912,7 @@ fn upsert_rows_inner(
         let outcome = (|| -> Result<(i64, bool, Map<String, Value>), String> {
             let (provided_row_id, input_fields) = parse_row_input(def, raw)?;
             let target = match def.unique_key {
-                UniqueKey::ProtagonistSingleton => {
+                UniqueKey::Singleton => {
                     if existing.contains_key(&1) {
                         Some(1)
                     } else {
@@ -2312,7 +2429,7 @@ pub fn memory_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": TOOL_TABLE_LIST,
-                "description": "列出内置的 9 张核心记忆表（表 ID、中文名、列、唯一键、默认/当前注入方式、行数与清理后的完整规则）。只读。",
+                "description": "列出内置的 10 张核心记忆表（表 ID、中文名、列、唯一键、默认/当前注入方式、行数与清理后的完整规则）。只读。",
                 "parameters": {
                     "type": "object",
                     "properties": {},
@@ -2558,7 +2675,7 @@ pub fn execute_memory_write_tool(
 // ---------------------------------------------------------------------------
 
 /// 记忆模型固定规则：不由用户 Skill 编辑，普通整理只允许按权限矩阵改写。
-pub const MEMORY_MODEL_FIXED_RULES: &str = "你是独立记忆整理模型，只负责按 9 张核心记忆表的规则增量整理本会话的记忆表。
+pub const MEMORY_MODEL_FIXED_RULES: &str = "你是独立记忆整理模型，只负责按 10 张核心记忆表的规则增量整理本会话的记忆表。
 1. 只能通过 table_list、table_describe、table_read、table_upsert、table_delete 工具读写记忆表；不要向用户输出对话回复。
 2. 先依据【记忆表规则】与【当前记忆表快照】判断需要更新哪些表，再用 table_read 查询快照未包含的已有行。
 3. 使用 table_upsert 按 row_id 或唯一键匹配更新，不存在则插入；更新只需提供变化列（部分合并），插入由存储层分配 row_id（主角信息表固定 row_id=1）。
@@ -2611,7 +2728,7 @@ mod tests {
     #[test]
     fn core_tables_are_fixed_ordered_and_cleaned() {
         let defs = tables();
-        assert_eq!(defs.len(), 9);
+        assert_eq!(defs.len(), 10);
         let ids: Vec<&str> = defs.iter().map(|def| def.id).collect();
         assert_eq!(
             ids,
@@ -2624,7 +2741,8 @@ mod tests {
                 "instant_physiology",
                 "nsfw_info",
                 "romance_diary",
-                "chronicle"
+                "chronicle",
+                "global_data"
             ]
         );
         let names: Vec<&str> = defs.iter().map(|def| def.name).collect();
@@ -2639,7 +2757,8 @@ mod tests {
                 "即时生理反应表",
                 "NSFW信息表",
                 "恋爱日记表",
-                "纪要表"
+                "纪要表",
+                "全局数据表"
             ]
         );
         let rules_all = memory_rules_prompt();
@@ -2731,6 +2850,12 @@ mod tests {
                 InjectionMode::IndexKeyword,
                 vec!["编码索引", "时间跨度", "概览"],
                 vec!["编码索引"],
+            ),
+            (
+                "global_data",
+                InjectionMode::Full,
+                vec!["当前详细地点", "当前时间"],
+                vec!["当前详细地点"],
             ),
         ];
         for (id, mode, index, keywords) in expected {

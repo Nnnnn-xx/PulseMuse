@@ -1218,13 +1218,16 @@ async function runPhase1(ctx) {
   await waitExpr(main, `!document.getElementById('aiPersonaEditor').hidden`, 3000, "second persona editor open");
   await setField(main, "aiPersonaName", "临时人设");
   await setField(main, "aiPersonaContent", "临时人设内容，稍后会被编辑和删除。");
+  await setField(main, "aiPersonaOpening", "2026-02-03 09:00 周二\n星海商圈-陶艺店\n「你来了。」");
   await click(main, "aiPersonaSave");
   await waitExpr(main, `document.getElementById('aiPersonaEditor').hidden === true`, 5000, "second persona saved");
   await manageItemClick(main, "aiPersonaList", "临时人设", "编辑");
   await waitExpr(main, `!document.getElementById('aiPersonaEditor').hidden`, 3000, "persona edit editor open");
   eq(await getValue(main, "aiPersonaName"), "临时人设", "persona edit prefilled");
+  includes(await getValue(main, "aiPersonaOpening"), "星海商圈-陶艺店", "persona opening prefilled");
   await setField(main, "aiPersonaName", "临时人设改");
   await setField(main, "aiPersonaContent", "临时人设修改后的内容。");
+  await setField(main, "aiPersonaOpening", "2026-02-03 09:00 周二\n星海商圈-陶艺店\n「你来了。」");
   await click(main, "aiPersonaSave");
   await waitExpr(main, `document.getElementById('aiPersonaEditor').hidden === true`, 5000, "persona updated");
   let pNames = await manageItemNames(main, "aiPersonaList");
@@ -1768,6 +1771,10 @@ async function runPhase2(ctx, ids) {
   assert(duringSend.brCount >= 1, "user newline rendered as <br>");
   await waitChatIdle(main, 2, 12000, "first streamed reply complete");
   await waitExpr(main, `document.querySelector('#aiMessages .ai-msg:last-child .ai-bubble').textContent.includes('原始 HTML')`, 4000, "markdown reply content");
+  const messageLayers = await main.evaluate(
+    "Array.from(document.querySelectorAll('#aiMessages .ai-layer')).map((el) => el.textContent)"
+  );
+  eq(messageLayers.join(","), "#1,#2", "message layer labels show #1 and #2");
   eq(fake.requests[logBeforeNormal].reasoning_effort, "high", "reasoning effort sent to main model");
   const renderInfo = await main.evaluate(`(() => {
     const rows = document.querySelectorAll('#aiMessages .ai-msg');
@@ -1951,12 +1958,14 @@ async function runPhase2(ctx, ids) {
     const bar = document.getElementById('aiControlStatus');
     const mini = document.getElementById('aiHudMiniCanvas');
     return {
-      background: getComputedStyle(bar).backgroundColor,
+      backgroundImage: getComputedStyle(bar).backgroundImage,
+      pink: getComputedStyle(document.documentElement).getPropertyValue('--hud-pink').trim(),
       miniWidth: mini.getBoundingClientRect().width,
       miniHeight: mini.getBoundingClientRect().height,
     };
   })()`);
-  eq(hudBar.background, "rgb(228, 97, 143)", "HUD bar uses requested pink #e4618f");
+  assert(hudBar.backgroundImage.includes("gradient"), `HUD bar uses light pink gradient: ${hudBar.backgroundImage}`);
+  eq(hudBar.pink, "#e83e8c", "HUD accent uses previous light pink");
   assert(hudBar.miniWidth > 0 && hudBar.miniHeight > 0, `HUD mini waveform visible: ${JSON.stringify(hudBar)}`);
   await click(main, "aiControlStatus");
   await waitExpr(main, `!document.getElementById('aiHudPanel').hidden && document.getElementById('aiHudTables').children.length >= 9 && document.getElementById('aiHudCanvas').width > 0`, 5000, "HUD expands with waveform canvas and memory tables");
@@ -1989,7 +1998,7 @@ async function runPhase2(ctx, ids) {
   const memOpen = await openMemoryTarget(app.cdpPort);
   const mem = memOpen.target;
   ctx.memory = mem;
-  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 15000, "memory window 9 tables loaded");
+  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 10`, 15000, "memory window 10 tables loaded");
   const memTheme = await mem.evaluate("document.documentElement.dataset.theme");
   assert(memTheme === "light" || memTheme === "dark", "memory window applies theme");
   const pageTargets = (await listTargets(app.cdpPort)).filter((t) => t.type === "page");
@@ -2006,12 +2015,24 @@ async function runPhase2(ctx, ids) {
     "NSFW信息表",
     "恋爱日记表",
     "纪要表",
+    "全局数据表",
   ];
-  eq(initialTables.map((t) => t.name).join(","), expectedTableNames.join(","), "9 core table names");
+  eq(initialTables.map((t) => t.name).join(","), expectedTableNames.join(","), "10 core table names");
   eq(initialTables.find((t) => t.id === "romance_targets").count, "1 行", "romance table row count from manual update");
   eq(initialTables.find((t) => t.id === "romance_targets").mode, "索引+关键词命中", "romance default injection mode label");
   eq(initialTables.find((t) => t.id === "protagonist_info").mode, "整表注入", "protagonist default injection mode label");
   eq(initialTables.find((t) => t.id === "chronicle").mode, "索引+关键词命中", "chronicle default injection mode label");
+  await selectMemoryTable(mem, "global_data");
+  await addMemoryDraft(
+    mem,
+    {
+      "当前详细地点": "星海商圈-陶艺店",
+      "经过的时间": "0分",
+      "当前时间": "2026-02-03 09:00 周二",
+      "是否色色": "否",
+    },
+    "global_data"
+  );
   // Select romance table, inspect grid and edit a cell.
   await selectMemoryTable(mem, "romance_targets");
   await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "romance row rendered");
@@ -2100,7 +2121,7 @@ async function runPhase2(ctx, ids) {
   );
   eq(settingsRows.length, 1, "romance injection setting stored");
   eq(settingsRows[0].injection_mode, "full", "romance injection_mode DB full");
-  step("memory window: 9 tables, cell edit/add/delete/rules/injection", "validations + DB");
+  step("memory window: 10 tables, cell edit/add/delete/rules/injection", "validations + DB");
 
   // Add long chronicle row and set full injection (for budget compression test).
   await selectMemoryTable(mem, "chronicle");
@@ -2135,7 +2156,7 @@ async function runPhase2(ctx, ids) {
   await waitExpr(mem, `document.getElementById('memorySession').textContent.includes('第二线')`, 8000, "memory window switched to second session");
   const pageTargetsReuse = (await listTargets(app.cdpPort)).filter((t) => t.type === "page");
   eq(pageTargetsReuse.length, 2, "memory window reused (still 2 page targets)");
-  await waitExpr(mem, `document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 5000, "second session memory tables loaded");
+  await waitExpr(mem, `document.querySelectorAll('#memoryTableList .memory-table-item').length === 10`, 5000, "second session memory tables loaded");
   eq((await memoryListInfo(mem)).find((t) => t.id === "romance_targets").count, "0 行", "second session has empty memory tables");
   await selectSession(main, mainId);
   await waitExpr(main, `document.getElementById('aiWorldbookChip').textContent === '世界书：海边学园'`, 4000, "main session active again");
@@ -2403,6 +2424,13 @@ async function runPhase2(ctx, ids) {
     6000,
     "memory window closed"
   );
+  await main.evaluate("window.dispatchEvent(new Event('focus'))");
+  await waitExpr(
+    main,
+    `document.getElementById('aiHudContext').textContent.includes('星海商圈-陶艺店') && document.getElementById('aiHudContext').textContent.includes('2026-02-03 09:00 周二')`,
+    5000,
+    "collapsed HUD shows global data location and time"
+  );
   const stateAfterMemClose = await getStateViaTauri(main);
   assert(
     stateAfterMemClose.service.enabled === true,
@@ -2501,7 +2529,7 @@ async function runPhase3(ctx, ids, expected) {
   await click(main, "aiMemoryBtn");
   const memOpen = await openMemoryTarget(app.cdpPort);
   const mem = memOpen.target;
-  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 15000, "memory window tables loaded after restart");
+  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 10`, 15000, "memory window tables loaded after restart");
   const info = await memoryListInfo(mem);
   eq(info.find((t) => t.id === "romance_targets").count, "1 行", "romance row persisted after restart");
   eq(info.find((t) => t.id === "romance_targets").mode, "整表注入", "romance injection mode persisted after restart");

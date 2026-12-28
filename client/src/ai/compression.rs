@@ -176,7 +176,7 @@ impl AiService {
         Ok(())
     }
 
-    /// 单次压缩尝试：按 9 张表逐表分块读取当前行；纪要/恋爱日记表额外携带窗口外旧对话。
+    /// 单次压缩尝试：按 10 张表逐表分块读取当前行；纪要/恋爱日记表额外携带窗口外旧对话。
     pub(super) fn run_compression_attempt(
         &self,
         session_id: i64,
