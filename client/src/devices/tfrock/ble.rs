@@ -5,7 +5,7 @@ use std::time::Duration;
 use btleplug::api::{
     Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, ValueNotification, WriteType,
 };
-use btleplug::platform::{Manager, Peripheral};
+use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures::stream::Stream;
 use futures::{FutureExt, StreamExt};
 use uuid::Uuid;
@@ -26,8 +26,14 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// 扫描附近有名称的 BLE 设备，按信号强度从强到弱返回。
-pub async fn scan_devices(timeout_secs: u64) -> Result<Vec<DiscoveredDevice>, String> {
+struct ScannedPeripheral {
+    peripheral: Peripheral,
+    address: String,
+    name: Option<String>,
+    rssi: Option<i16>,
+}
+
+async fn first_adapter() -> Result<Adapter, String> {
     let manager = Manager::new()
         .await
         .map_err(|e| format!("蓝牙初始化失败：{e}"))?;
@@ -35,48 +41,73 @@ pub async fn scan_devices(timeout_secs: u64) -> Result<Vec<DiscoveredDevice>, St
         .adapters()
         .await
         .map_err(|e| format!("获取蓝牙适配器失败：{e}"))?;
-    let adapter = adapters
+    adapters
         .into_iter()
         .next()
-        .ok_or_else(|| "未找到蓝牙适配器；请确认 Windows 蓝牙已打开".to_string())?;
+        .ok_or_else(|| "未找到蓝牙适配器；请确认 Windows 蓝牙已打开".to_string())
+}
+
+async fn scan_peripherals<F>(
+    timeout_secs: u64,
+    mut stop_when: F,
+) -> Result<Vec<ScannedPeripheral>, String>
+where
+    F: FnMut(&HashMap<String, ScannedPeripheral>) -> bool,
+{
+    let adapter = first_adapter().await?;
     adapter
         .start_scan(ScanFilter::default())
         .await
         .map_err(|e| format!("蓝牙扫描失败：{e}"))?;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-    let mut found: HashMap<String, DiscoveredDevice> = HashMap::new();
+    let mut found: HashMap<String, ScannedPeripheral> = HashMap::new();
     loop {
         if let Ok(list) = adapter.peripherals().await {
             for peripheral in list {
                 let Ok(Some(props)) = peripheral.properties().await else {
                     continue;
                 };
-                let Some(name) = props.local_name.filter(|name| !name.trim().is_empty()) else {
-                    continue;
-                };
                 let address = props.address.to_string();
-                let entry = DiscoveredDevice {
+                let entry = ScannedPeripheral {
+                    peripheral,
                     address: address.clone(),
-                    name,
+                    name: props.local_name,
                     rssi: props.rssi,
                 };
-                found
-                    .entry(address)
-                    .and_modify(|existing| {
-                        if entry.rssi.unwrap_or(i16::MIN) > existing.rssi.unwrap_or(i16::MIN) {
-                            *existing = entry.clone();
-                        }
+                let replace = found
+                    .get(&address)
+                    .map(|existing| {
+                        entry.rssi.unwrap_or(i16::MIN) > existing.rssi.unwrap_or(i16::MIN)
                     })
-                    .or_insert(entry);
+                    .unwrap_or(true);
+                if replace {
+                    found.insert(address, entry);
+                }
             }
         }
-        if tokio::time::Instant::now() >= deadline {
+        if stop_when(&found) || tokio::time::Instant::now() >= deadline {
             break;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     let _ = adapter.stop_scan().await;
-    let mut devices: Vec<DiscoveredDevice> = found.into_values().collect();
+    Ok(found.into_values().collect())
+}
+
+/// 扫描附近有名称的 BLE 设备，按信号强度从强到弱返回。
+pub async fn scan_devices(timeout_secs: u64) -> Result<Vec<DiscoveredDevice>, String> {
+    let scanned = scan_peripherals(timeout_secs, |_| false).await?;
+    let mut devices: Vec<DiscoveredDevice> = scanned
+        .into_iter()
+        .filter_map(|item| {
+            let name = item.name.filter(|name| !name.trim().is_empty())?;
+            Some(DiscoveredDevice {
+                address: item.address,
+                name,
+                rssi: item.rssi,
+            })
+        })
+        .collect();
     devices.sort_by(|a, b| {
         b.rssi
             .unwrap_or(i16::MIN)
@@ -91,63 +122,29 @@ impl Toy {
         name: &str,
         timeout_secs: u64,
     ) -> Result<(Toy, Option<Status>), String> {
-        let manager = Manager::new().await.map_err(|e| format!("蓝牙初始化失败：{e}"))?;
-        let adapters = manager
-            .adapters()
-            .await
-            .map_err(|e| format!("获取蓝牙适配器失败：{e}"))?;
-        let adapter = adapters
+        let matches = |item: &ScannedPeripheral| match address {
+            Some(addr) => item.address.eq_ignore_ascii_case(addr),
+            None => item
+                .name
+                .as_deref()
+                .map(|candidate| candidate.eq_ignore_ascii_case(name))
+                .unwrap_or(false),
+        };
+        let scanned = scan_peripherals(timeout_secs, |found| {
+            found.values().any(&matches)
+        })
+        .await?;
+        let peripheral = scanned
             .into_iter()
-            .next()
-            .ok_or_else(|| "未找到蓝牙适配器；请确认 Windows 蓝牙已打开".to_string())?;
-
-        adapter
-            .start_scan(ScanFilter::default())
-            .await
-            .map_err(|e| format!("蓝牙扫描失败：{e}"))?;
-
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-        let mut found: Option<Peripheral> = None;
-        loop {
-            if let Ok(list) = adapter.peripherals().await {
-                let mut best: Option<(i16, Peripheral)> = None;
-                for p in list {
-                    let Ok(Some(props)) = p.properties().await else {
-                        continue;
-                    };
-                    let matched = match address {
-                        Some(addr) => props.address.to_string().eq_ignore_ascii_case(addr),
-                        None => props
-                            .local_name
-                            .as_deref()
-                            .map(|n| n.eq_ignore_ascii_case(name))
-                            .unwrap_or(false),
-                    };
-                    if matched {
-                        let rssi = props.rssi.unwrap_or(i16::MIN);
-                        if best.as_ref().map(|(r, _)| rssi > *r).unwrap_or(true) {
-                            best = Some((rssi, p));
-                        }
-                    }
-                }
-                if let Some((_, p)) = best {
-                    found = Some(p);
-                    break;
-                }
-            }
-            if tokio::time::Instant::now() >= deadline {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-        let _ = adapter.stop_scan().await;
-
-        let peripheral = found.ok_or_else(|| match address {
-            Some(addr) => format!("未找到地址为 {addr} 的设备；确认玩具已开机并靠近电脑"),
-            None => format!(
-                "未找到名为 {name:?} 的设备；确认玩具已开机，或关闭手机上的春风元力 App 后重试"
-            ),
-        })?;
+            .filter(matches)
+            .max_by_key(|item| item.rssi.unwrap_or(i16::MIN))
+            .map(|item| item.peripheral)
+            .ok_or_else(|| match address {
+                Some(addr) => format!("未找到地址为 {addr} 的设备；确认玩具已开机并靠近电脑"),
+                None => format!(
+                    "未找到名为 {name:?} 的设备；确认玩具已开机，或关闭手机上的春风元力 App 后重试"
+                ),
+            })?;
 
         peripheral
             .connect()

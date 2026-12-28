@@ -47,9 +47,14 @@ use crate::config::{
     read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
     read_auto_ref_layers_raw, read_context_budget, read_model_config, read_model_registry,
     read_reasoning_effort, read_skill, read_system_prompt, require_role_model_config,
-    substitute_user_placeholders, user_card_prompt, validate_reasoning_effort,
-    write_model_registry, AiRole, ModelEntry, ProviderEntry, RoleModelConfig, RoleSelection,
+    substitute_user_placeholders, user_card_prompt, write_chat_reasoning_effort,
+    write_model_registry, AiRole, ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig,
+    RoleSelection,
 };
+fn next_id<T>(items: &[T], id: impl Fn(&T) -> i64) -> i64 {
+    items.iter().map(id).max().unwrap_or(0) + 1
+}
+
 /// 发送前等待后台记忆整理的默认上限；超时转为可重试/可跳过的失败状态。
 pub const DEFAULT_MEMORY_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// 自动整理后台任务的请求标识前缀，用于前端区分自动与手动整理。
@@ -329,7 +334,7 @@ impl AiService {
                 }
             }
         }
-        let registry = model_registry_value(&self.inner.config_path);
+        let registry = model_registry_value(&self.inner.config_path)?;
         let providers = registry.get("providers").cloned().unwrap_or_else(|| json!([]));
         let models = registry.get("models").cloned().unwrap_or_else(|| json!([]));
         let roles = registry.get("roles").cloned().unwrap_or_else(|| json!({}));
@@ -355,6 +360,7 @@ impl AiService {
         }))
     }
 
+    #[allow(dead_code)] // 旧版配置 API，保留给测试与旧配置兼容路径
     pub fn set_main_model(
         &self,
         base_url: &str,
@@ -375,6 +381,7 @@ impl AiService {
     }
 
     /// 保存独立记忆模型配置（trim；调用前要求 Base URL 与模型名称，API Key 可为空）。
+    #[allow(dead_code)] // 旧版配置 API，保留给测试与旧配置兼容路径
     pub fn set_memory_model(
         &self,
         base_url: &str,
@@ -395,6 +402,7 @@ impl AiService {
     }
 
     /// 一键把当前主模型配置复制到记忆模型配置并持久化。
+    #[allow(dead_code)] // 旧版配置 API，保留给测试与旧配置兼容路径
     pub fn copy_main_model_to_memory(&self) -> Result<Value, String> {
         let cfg = read_model_config(&self.inner.config_path, "main_model");
         self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
@@ -417,7 +425,7 @@ impl AiService {
             return Err("供应商 Base URL 需以 http:// 或 https:// 开头".into());
         }
         ensure_model_registry(&self.inner.config_path)?;
-        let mut registry = read_model_registry(&self.inner.config_path);
+        let mut registry = read_model_registry(&self.inner.config_path)?;
         if let Some(id) = id {
             let provider = registry
                 .providers
@@ -428,13 +436,7 @@ impl AiService {
             provider.base_url = base_url.to_string();
             provider.api_key = api_key.trim().to_string();
         } else {
-            let next_id = registry
-                .providers
-                .iter()
-                .map(|provider| provider.id)
-                .max()
-                .unwrap_or(0)
-                + 1;
+            let next_id = next_id(&registry.providers, |provider| provider.id);
             registry.providers.push(ProviderEntry {
                 id: next_id,
                 name,
@@ -449,7 +451,7 @@ impl AiService {
     /// 删除供应商，同时移除其模型并清空引用这些模型的角色。
     pub fn delete_provider(&self, id: i64) -> Result<Value, String> {
         ensure_model_registry(&self.inner.config_path)?;
-        let mut registry = read_model_registry(&self.inner.config_path);
+        let mut registry = read_model_registry(&self.inner.config_path)?;
         let before = registry.providers.len();
         registry.providers.retain(|provider| provider.id != id);
         if registry.providers.len() == before {
@@ -462,11 +464,7 @@ impl AiService {
             .map(|model| model.id)
             .collect();
         registry.models.retain(|model| model.provider_id != id);
-        for selection in [
-            &mut registry.roles.chat,
-            &mut registry.roles.memory,
-            &mut registry.roles.assist,
-        ] {
+        for selection in registry.roles.selections_mut() {
             if selection
                 .model_id
                 .map(|model_id| removed_models.contains(&model_id))
@@ -482,7 +480,7 @@ impl AiService {
     /// 把勾选的模型加入模型列表；同一供应商下重复模型会跳过。
     pub fn add_models(&self, provider_id: i64, models: &[String]) -> Result<Value, String> {
         ensure_model_registry(&self.inner.config_path)?;
-        let mut registry = read_model_registry(&self.inner.config_path);
+        let mut registry = read_model_registry(&self.inner.config_path)?;
         if !registry
             .providers
             .iter()
@@ -502,13 +500,7 @@ impl AiService {
             {
                 continue;
             }
-            let next_id = registry
-                .models
-                .iter()
-                .map(|entry| entry.id)
-                .max()
-                .unwrap_or(0)
-                + 1;
+            let next_id = next_id(&registry.models, |entry| entry.id);
             registry.models.push(ModelEntry {
                 id: next_id,
                 provider_id,
@@ -522,17 +514,13 @@ impl AiService {
     /// 从模型列表移除模型，并清空引用它的角色。
     pub fn remove_model(&self, id: i64) -> Result<Value, String> {
         ensure_model_registry(&self.inner.config_path)?;
-        let mut registry = read_model_registry(&self.inner.config_path);
+        let mut registry = read_model_registry(&self.inner.config_path)?;
         let before = registry.models.len();
         registry.models.retain(|model| model.id != id);
         if registry.models.len() == before {
             return Err("模型不存在".into());
         }
-        for selection in [
-            &mut registry.roles.chat,
-            &mut registry.roles.memory,
-            &mut registry.roles.assist,
-        ] {
+        for selection in registry.roles.selections_mut() {
             if selection.model_id == Some(id) {
                 selection.model_id = None;
             }
@@ -541,15 +529,15 @@ impl AiService {
         self.get_state()
     }
 
-    /// 保存三个 AI 角色的模型选择与默认思考强度。
+    /// 保存 AI 角色的模型选择与默认思考强度；允许只提交部分角色。
     pub fn set_roles(&self, roles: &Value) -> Result<Value, String> {
         ensure_model_registry(&self.inner.config_path)?;
-        let mut registry = read_model_registry(&self.inner.config_path);
-        let mut next = registry.roles.clone();
+        let mut registry = read_model_registry(&self.inner.config_path)?;
+        let mut updated = false;
         for role in [AiRole::Chat, AiRole::Memory, AiRole::Assist] {
-            let value = roles
-                .get(role.key())
-                .ok_or_else(|| format!("缺少{}角色设置", role.label()))?;
+            let Some(value) = roles.get(role.key()) else {
+                continue;
+            };
             let model_id = match value.get("model_id") {
                 Some(Value::Null) | None => None,
                 Some(raw) => Some(
@@ -565,21 +553,18 @@ impl AiService {
             let effort = value
                 .get("reasoning_effort")
                 .and_then(Value::as_str)
-                .unwrap_or(role.default_effort())
-                .trim()
-                .to_string();
-            validate_reasoning_effort(&effort)?;
-            let selection = RoleSelection {
+                .map(ReasoningEffort::parse)
+                .transpose()?
+                .unwrap_or_else(|| ReasoningEffort::default_for(role));
+            *registry.roles.selection_mut(role) = RoleSelection {
                 model_id,
                 reasoning_effort: effort,
             };
-            match role {
-                AiRole::Chat => next.chat = selection,
-                AiRole::Memory => next.memory = selection,
-                AiRole::Assist => next.assist = selection,
-            }
+            updated = true;
         }
-        registry.roles = next;
+        if !updated {
+            return Err("没有可保存的角色设置".into());
+        }
         write_model_registry(&self.inner.config_path, &registry)?;
         self.get_state()
     }
@@ -637,19 +622,12 @@ impl AiService {
     }
 
     pub fn set_reasoning_effort(&self, effort: &str) -> Result<Value, String> {
-        let effort = match effort.trim() {
+        let raw = match effort.trim() {
             "" => "low",
             value => value,
         };
-        validate_reasoning_effort(effort)?;
-        let mut patch = json!({ "ai": { "reasoning_effort": effort } });
-        if settings::load_config(&self.inner.config_path)
-            .pointer("/ai/roles")
-            .is_some()
-        {
-            patch["ai"]["roles"] = json!({ "chat": { "reasoning_effort": effort } });
-        }
-        update_config(&self.inner.config_path, &patch)?;
+        let effort = ReasoningEffort::parse(raw)?;
+        write_chat_reasoning_effort(&self.inner.config_path, effort)?;
         self.get_state()
     }
 

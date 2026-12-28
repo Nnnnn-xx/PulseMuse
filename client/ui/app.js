@@ -2713,46 +2713,40 @@
     }
   }
 
-  function confirmDeleteProvider(provider) {
+  function confirmDeleteAiItem(title, message, action) {
     if (!api || aiBusy) return;
-    askConfirm(
+    askConfirm(title, message, async () => {
+      if (!api || aiBusy) return;
+      aiBusy = true;
+      try {
+        const next = await action();
+        if (next) applyAiState(next);
+        hideAiSettingsError();
+      } catch (err) {
+        showAiSettingsError(errText(err));
+      } finally {
+        aiBusy = false;
+      }
+    });
+  }
+
+  function confirmDeleteProvider(provider) {
+    confirmDeleteAiItem(
       "删除供应商",
       `确定删除供应商「${provider.name}」吗？其模型会一并移除，引用这些模型的角色会被清空。`,
       async () => {
-        if (!api || aiBusy) return;
-        aiBusy = true;
-        try {
-          const next = await api.ai_provider_delete(provider.id);
-          if (aiEditingProviderId === provider.id) closeProviderEditor();
-          if (next) applyAiState(next);
-          hideAiSettingsError();
-        } catch (err) {
-          showAiSettingsError(errText(err));
-        } finally {
-          aiBusy = false;
-        }
+        const next = await api.ai_provider_delete(provider.id);
+        if (aiEditingProviderId === provider.id) closeProviderEditor();
+        return next;
       }
     );
   }
 
   function confirmDeleteModel(model) {
-    if (!api || aiBusy) return;
-    askConfirm(
+    confirmDeleteAiItem(
       "删除模型",
       `确定删除模型「${model.model}」吗？引用它的角色会被清空。`,
-      async () => {
-        if (!api || aiBusy) return;
-        aiBusy = true;
-        try {
-          const next = await api.ai_model_remove(model.id);
-          if (next) applyAiState(next);
-          hideAiSettingsError();
-        } catch (err) {
-          showAiSettingsError(errText(err));
-        } finally {
-          aiBusy = false;
-        }
-      }
+      () => api.ai_model_remove(model.id)
     );
   }
 

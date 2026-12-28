@@ -130,42 +130,35 @@ pub fn models_url(base_url: &str) -> String {
     format!("{}/models", base_url.trim().trim_end_matches('/'))
 }
 
-pub fn parse_models_response(body: &str) -> Result<Vec<String>, String> {
-    let value: Value =
-        serde_json::from_str(body).map_err(|e| format!("模型列表响应解析失败：{e}"))?;
-    let mut models: Vec<String> = Vec::new();
-    let mut push = |raw: &str| {
+fn model_id_from_item(item: &Value) -> Option<&str> {
+    item.get("id")
+        .and_then(Value::as_str)
+        .or_else(|| item.get("name").and_then(Value::as_str))
+        .or_else(|| item.as_str())
+}
+
+fn collect_models(items: &[Value], models: &mut Vec<String>) {
+    for item in items {
+        let Some(raw) = model_id_from_item(item) else {
+            continue;
+        };
         let id = raw.trim();
         if !id.is_empty() && !models.iter().any(|existing| existing == id) {
             models.push(id.to_string());
         }
-    };
+    }
+}
+
+pub fn parse_models_response(body: &str) -> Result<Vec<String>, String> {
+    let value: Value =
+        serde_json::from_str(body).map_err(|e| format!("模型列表响应解析失败：{e}"))?;
+    let mut models: Vec<String> = Vec::new();
     if let Some(data) = value.get("data").and_then(Value::as_array) {
-        for item in data {
-            if let Some(id) = item.get("id").and_then(Value::as_str) {
-                push(id);
-            } else if let Some(id) = item.as_str() {
-                push(id);
-            }
-        }
+        collect_models(data, &mut models);
     } else if let Some(data) = value.as_array() {
-        for item in data {
-            if let Some(id) = item.get("id").and_then(Value::as_str) {
-                push(id);
-            } else if let Some(id) = item.as_str() {
-                push(id);
-            }
-        }
+        collect_models(data, &mut models);
     } else if let Some(data) = value.get("models").and_then(Value::as_array) {
-        for item in data {
-            if let Some(id) = item.get("id").and_then(Value::as_str) {
-                push(id);
-            } else if let Some(id) = item.get("name").and_then(Value::as_str) {
-                push(id);
-            } else if let Some(id) = item.as_str() {
-                push(id);
-            }
-        }
+        collect_models(data, &mut models);
     }
     if models.is_empty() {
         return Err("供应商未返回可用模型".to_string());

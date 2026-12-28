@@ -30,10 +30,57 @@ pub struct ModelEntry {
     pub model: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReasoningEffort {
+    None,
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim() {
+            "none" => Ok(Self::None),
+            "low" => Ok(Self::Low),
+            "medium" => Ok(Self::Medium),
+            "high" => Ok(Self::High),
+            _ => Err("思考等级只能是 low、medium、high 或 none".to_string()),
+        }
+    }
+
+    pub fn parse_or_default(raw: &str, default: Self) -> Self {
+        Self::parse(raw).unwrap_or(default)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    pub fn as_option(self) -> Option<String> {
+        match self {
+            Self::None => None,
+            other => Some(other.as_str().to_string()),
+        }
+    }
+
+    pub fn default_for(role: AiRole) -> Self {
+        match role {
+            AiRole::Chat | AiRole::Assist => Self::Low,
+            AiRole::Memory => Self::None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoleSelection {
     pub model_id: Option<i64>,
-    pub reasoning_effort: String,
+    pub reasoning_effort: ReasoningEffort,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,6 +88,28 @@ pub struct RoleSelections {
     pub chat: RoleSelection,
     pub memory: RoleSelection,
     pub assist: RoleSelection,
+}
+
+impl RoleSelections {
+    pub fn selection(&self, role: AiRole) -> &RoleSelection {
+        match role {
+            AiRole::Chat => &self.chat,
+            AiRole::Memory => &self.memory,
+            AiRole::Assist => &self.assist,
+        }
+    }
+
+    pub fn selection_mut(&mut self, role: AiRole) -> &mut RoleSelection {
+        match role {
+            AiRole::Chat => &mut self.chat,
+            AiRole::Memory => &mut self.memory,
+            AiRole::Assist => &mut self.assist,
+        }
+    }
+
+    pub fn selections_mut(&mut self) -> [&mut RoleSelection; 3] {
+        [&mut self.chat, &mut self.memory, &mut self.assist]
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,15 +127,6 @@ pub enum AiRole {
 }
 
 impl AiRole {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        match raw.trim() {
-            "chat" => Ok(Self::Chat),
-            "memory" => Ok(Self::Memory),
-            "assist" => Ok(Self::Assist),
-            _ => Err("角色只能是 chat、memory 或 assist".to_string()),
-        }
-    }
-
     pub fn key(self) -> &'static str {
         match self {
             Self::Chat => "chat",
@@ -82,36 +142,11 @@ impl AiRole {
             Self::Assist => "辅助写卡",
         }
     }
-
-    pub fn default_effort(self) -> &'static str {
-        match self {
-            Self::Chat | Self::Assist => "low",
-            Self::Memory => "none",
-        }
-    }
 }
 
 pub struct RoleModelConfig {
     pub config: ModelConfig,
     pub reasoning_effort: Option<String>,
-}
-
-pub fn validate_reasoning_effort(raw: &str) -> Result<(), String> {
-    match raw.trim() {
-        "none" | "low" | "medium" | "high" => Ok(()),
-        _ => Err("思考等级只能是 low、medium、high 或 none".to_string()),
-    }
-}
-
-fn normalize_effort(raw: &str, default: &str) -> Option<String> {
-    match raw.trim() {
-        "none" => None,
-        "low" | "medium" | "high" => Some(raw.trim().to_string()),
-        _ => match default {
-            "none" => None,
-            other => Some(other.to_string()),
-        },
-    }
 }
 
 pub fn user_card_prompt(name: Option<&str>, content: Option<&str>) -> String {
@@ -223,25 +258,47 @@ fn parse_models(cfg: &Value) -> Option<Vec<ModelEntry>> {
     )
 }
 
-fn parse_role_selection(value: Option<&Value>, fallback: &RoleSelection) -> RoleSelection {
+fn empty_role_selections() -> RoleSelections {
+    RoleSelections {
+        chat: RoleSelection {
+            model_id: None,
+            reasoning_effort: ReasoningEffort::Low,
+        },
+        memory: RoleSelection {
+            model_id: None,
+            reasoning_effort: ReasoningEffort::None,
+        },
+        assist: RoleSelection {
+            model_id: None,
+            reasoning_effort: ReasoningEffort::Low,
+        },
+    }
+}
+
+fn parse_role_selection(
+    value: Option<&Value>,
+    role: &str,
+    fallback: &RoleSelection,
+) -> Result<RoleSelection, String> {
     let Some(value) = value else {
-        return fallback.clone();
+        return Ok(fallback.clone());
     };
     let model_id = match value.get("model_id") {
         Some(Value::Null) | None => None,
-        Some(raw) => raw.as_i64(),
+        Some(raw) => Some(
+            raw.as_i64()
+                .ok_or_else(|| format!("角色 {role} 的 model_id 必须是整数"))?,
+        ),
     };
     let reasoning_effort = value
         .get("reasoning_effort")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(&fallback.reasoning_effort)
-        .to_string();
-    RoleSelection {
+        .map(|raw| ReasoningEffort::parse_or_default(raw, fallback.reasoning_effort))
+        .unwrap_or(fallback.reasoning_effort);
+    Ok(RoleSelection {
         model_id,
         reasoning_effort,
-    }
+    })
 }
 
 fn derive_legacy_registry(cfg: &Value) -> ModelRegistry {
@@ -250,13 +307,8 @@ fn derive_legacy_registry(cfg: &Value) -> ModelRegistry {
     let legacy_effort = cfg
         .pointer("/ai/reasoning_effort")
         .and_then(Value::as_str)
-        .unwrap_or("low")
-        .trim()
-        .to_string();
-    let legacy_effort = match legacy_effort.as_str() {
-        "none" | "low" | "medium" | "high" => legacy_effort,
-        _ => "low".to_string(),
-    };
+        .map(|raw| ReasoningEffort::parse_or_default(raw, ReasoningEffort::Low))
+        .unwrap_or(ReasoningEffort::Low);
     let mut providers: Vec<ProviderEntry> = Vec::new();
     let mut models: Vec<ModelEntry> = Vec::new();
     let mut ensure_provider = |name: &str, config: &ModelConfig| -> Option<i64> {
@@ -302,11 +354,11 @@ fn derive_legacy_registry(cfg: &Value) -> ModelRegistry {
         roles: RoleSelections {
             chat: RoleSelection {
                 model_id: main_model_id,
-                reasoning_effort: legacy_effort.clone(),
+                reasoning_effort: legacy_effort,
             },
             memory: RoleSelection {
                 model_id: memory_model_id,
-                reasoning_effort: "none".to_string(),
+                reasoning_effort: ReasoningEffort::None,
             },
             assist: RoleSelection {
                 model_id: main_model_id,
@@ -316,64 +368,83 @@ fn derive_legacy_registry(cfg: &Value) -> ModelRegistry {
     }
 }
 
-pub fn read_model_registry(config_path: &Path) -> ModelRegistry {
+pub fn read_model_registry(config_path: &Path) -> Result<ModelRegistry, String> {
     let cfg = load_config(config_path);
-    let derived = derive_legacy_registry(&cfg);
-    let providers = parse_providers(&cfg).unwrap_or(derived.providers);
-    let models = parse_models(&cfg).unwrap_or(derived.models);
+    let has_stored = cfg.pointer("/ai/providers").is_some()
+        || cfg.pointer("/ai/models").is_some()
+        || cfg.pointer("/ai/roles").is_some();
+    if !has_stored {
+        return Ok(derive_legacy_registry(&cfg));
+    }
+    let providers = parse_providers(&cfg).unwrap_or_default();
+    let models = parse_models(&cfg).unwrap_or_default();
+    let fallback = empty_role_selections();
     let roles = match cfg.pointer("/ai/roles") {
         Some(Value::Object(_)) => RoleSelections {
-            chat: parse_role_selection(cfg.pointer("/ai/roles/chat"), &derived.roles.chat),
-            memory: parse_role_selection(cfg.pointer("/ai/roles/memory"), &derived.roles.memory),
-            assist: parse_role_selection(cfg.pointer("/ai/roles/assist"), &derived.roles.assist),
+            chat: parse_role_selection(cfg.pointer("/ai/roles/chat"), "chat", &fallback.chat)?,
+            memory: parse_role_selection(
+                cfg.pointer("/ai/roles/memory"),
+                "memory",
+                &fallback.memory,
+            )?,
+            assist: parse_role_selection(
+                cfg.pointer("/ai/roles/assist"),
+                "assist",
+                &fallback.assist,
+            )?,
         },
-        _ => derived.roles,
+        _ => fallback,
     };
-    ModelRegistry {
+    Ok(ModelRegistry {
         providers,
         models,
         roles,
+    })
+}
+
+fn provider_value(provider: &ProviderEntry) -> Value {
+    json!({
+        "id": provider.id,
+        "name": provider.name,
+        "base_url": provider.base_url,
+        "api_key": provider.api_key,
+    })
+}
+
+fn model_value(model: &ModelEntry, provider_name: Option<&str>) -> Value {
+    let mut value = json!({
+        "id": model.id,
+        "provider_id": model.provider_id,
+        "model": model.model,
+    });
+    if let Some(name) = provider_name {
+        value["provider_name"] = json!(name);
     }
+    value
+}
+
+fn roles_value(roles: &RoleSelections) -> Value {
+    let role_value = |selection: &RoleSelection| {
+        json!({
+            "model_id": selection.model_id,
+            "reasoning_effort": selection.reasoning_effort.as_str(),
+        })
+    };
+    json!({
+        "chat": role_value(&roles.chat),
+        "memory": role_value(&roles.memory),
+        "assist": role_value(&roles.assist),
+    })
 }
 
 pub fn write_model_registry(config_path: &Path, registry: &ModelRegistry) -> Result<(), String> {
-    let providers: Vec<Value> = registry
-        .providers
-        .iter()
-        .map(|provider| {
-            json!({
-                "id": provider.id,
-                "name": provider.name,
-                "base_url": provider.base_url,
-                "api_key": provider.api_key,
-            })
-        })
-        .collect();
+    let providers: Vec<Value> = registry.providers.iter().map(provider_value).collect();
     let models: Vec<Value> = registry
         .models
         .iter()
-        .map(|model| {
-            json!({
-                "id": model.id,
-                "provider_id": model.provider_id,
-                "model": model.model,
-            })
-        })
+        .map(|model| model_value(model, None))
         .collect();
-    let roles = json!({
-        "chat": {
-            "model_id": registry.roles.chat.model_id,
-            "reasoning_effort": registry.roles.chat.reasoning_effort,
-        },
-        "memory": {
-            "model_id": registry.roles.memory.model_id,
-            "reasoning_effort": registry.roles.memory.reasoning_effort,
-        },
-        "assist": {
-            "model_id": registry.roles.assist.model_id,
-            "reasoning_effort": registry.roles.assist.reasoning_effort,
-        },
-    });
+    let roles = roles_value(&registry.roles);
     update_config(
         config_path,
         &json!({
@@ -394,12 +465,12 @@ pub fn ensure_model_registry(config_path: &Path) -> Result<(), String> {
     if has_all {
         return Ok(());
     }
-    let registry = read_model_registry(config_path);
+    let registry = read_model_registry(config_path)?;
     write_model_registry(config_path, &registry)
 }
 
-pub fn model_registry_value(config_path: &Path) -> Value {
-    let registry = read_model_registry(config_path);
+pub fn model_registry_value(config_path: &Path) -> Result<Value, String> {
+    let registry = read_model_registry(config_path)?;
     let provider_name = |id: i64| {
         registry
             .providers
@@ -408,45 +479,17 @@ pub fn model_registry_value(config_path: &Path) -> Value {
             .map(|provider| provider.name.clone())
             .unwrap_or_default()
     };
-    let providers: Vec<Value> = registry
-        .providers
-        .iter()
-        .map(|provider| {
-            json!({
-                "id": provider.id,
-                "name": provider.name,
-                "base_url": provider.base_url,
-                "api_key": provider.api_key,
-            })
-        })
-        .collect();
+    let providers: Vec<Value> = registry.providers.iter().map(provider_value).collect();
     let models: Vec<Value> = registry
         .models
         .iter()
-        .map(|model| {
-            json!({
-                "id": model.id,
-                "provider_id": model.provider_id,
-                "provider_name": provider_name(model.provider_id),
-                "model": model.model,
-            })
-        })
+        .map(|model| model_value(model, Some(&provider_name(model.provider_id))))
         .collect();
-    let role_value = |selection: &RoleSelection| {
-        json!({
-            "model_id": selection.model_id,
-            "reasoning_effort": selection.reasoning_effort,
-        })
-    };
-    json!({
+    Ok(json!({
         "providers": providers,
         "models": models,
-        "roles": {
-            "chat": role_value(&registry.roles.chat),
-            "memory": role_value(&registry.roles.memory),
-            "assist": role_value(&registry.roles.assist),
-        },
-    })
+        "roles": roles_value(&registry.roles),
+    }))
 }
 
 pub fn require_role_model_config(
@@ -479,12 +522,8 @@ pub fn require_role_model_config(
             }
         };
     }
-    let registry = read_model_registry(config_path);
-    let selection = match role {
-        AiRole::Chat => &registry.roles.chat,
-        AiRole::Memory => &registry.roles.memory,
-        AiRole::Assist => &registry.roles.assist,
-    };
+    let registry = read_model_registry(config_path)?;
+    let selection = registry.roles.selection(role);
     let model_id = selection
         .model_id
         .ok_or_else(|| format!("请先在 AI 设置的角色中为{}选择模型", role.label()))?;
@@ -516,7 +555,7 @@ pub fn require_role_model_config(
             model: model.model.clone(),
             api_key: provider.api_key.clone(),
         },
-        reasoning_effort: normalize_effort(&selection.reasoning_effort, role.default_effort()),
+        reasoning_effort: selection.reasoning_effort.as_option(),
     })
 }
 
@@ -547,24 +586,27 @@ pub fn read_system_prompt(config_path: &Path) -> String {
 
 pub fn read_reasoning_effort(config_path: &Path) -> Option<String> {
     let cfg = load_config(config_path);
-    if let Some(raw) = cfg
+    let raw = cfg
         .pointer("/ai/roles/chat/reasoning_effort")
         .and_then(Value::as_str)
-    {
-        return normalize_effort(raw, "low");
+        .or_else(|| {
+            cfg.get("ai")
+                .and_then(|ai| ai.get("reasoning_effort"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("low");
+    ReasoningEffort::parse_or_default(raw, ReasoningEffort::Low).as_option()
+}
+
+pub fn write_chat_reasoning_effort(
+    config_path: &Path,
+    effort: ReasoningEffort,
+) -> Result<(), String> {
+    let mut patch = json!({ "ai": { "reasoning_effort": effort.as_str() } });
+    if load_config(config_path).pointer("/ai/roles").is_some() {
+        patch["ai"]["roles"] = json!({ "chat": { "reasoning_effort": effort.as_str() } });
     }
-    let value = cfg
-        .get("ai")
-        .and_then(|ai| ai.get("reasoning_effort"))
-        .and_then(Value::as_str)
-        .unwrap_or("low")
-        .trim()
-        .to_string();
-    match value.as_str() {
-        "none" => None,
-        "medium" | "high" => Some(value),
-        _ => Some("low".to_string()),
-    }
+    update_config(config_path, &patch)
 }
 
 pub fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig {

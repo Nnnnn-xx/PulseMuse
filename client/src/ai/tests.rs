@@ -134,12 +134,11 @@
             .save_provider(None, "供应商 A", "http://127.0.0.1:9/v1", "sk-a")
             .unwrap();
         let provider_id = state["providers"][0]["id"].as_i64().unwrap();
-        let state = svc
-            .add_models(
-                provider_id,
-                &["chat-model".to_string(), "assist-model".to_string()],
-            )
-            .unwrap();
+        svc.add_models(
+            provider_id,
+            &["chat-model".to_string(), "assist-model".to_string()],
+        )
+        .unwrap();
         let state = svc
             .add_models(provider_id, &["chat-model".to_string()])
             .unwrap();
@@ -179,6 +178,16 @@
         assert_eq!(assist_request.model, "assist-model");
         assert_eq!(assist_request.reasoning_effort.as_deref(), Some("medium"));
 
+        let state = svc
+            .set_roles(&json!({
+                "chat": {"model_id": chat_id, "reasoning_effort": "medium"},
+            }))
+            .unwrap();
+        assert_eq!(state["roles"]["chat"]["reasoning_effort"], "medium");
+        assert_eq!(state["roles"]["assist"]["model_id"], assist_id);
+        assert_eq!(state["roles"]["assist"]["reasoning_effort"], "medium");
+        assert!(svc.set_roles(&json!({})).is_err());
+
         let reopened = service(&env);
         let state = reopened.get_state().unwrap();
         assert_eq!(state["providers"][0]["name"], "供应商 A");
@@ -214,6 +223,38 @@
         assert_eq!(cfg["ai"]["providers"].as_array().unwrap().len(), 3);
         assert_eq!(cfg["ai"]["models"].as_array().unwrap().len(), 2);
         assert_eq!(cfg["ai"]["roles"]["chat"]["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn partial_registry_config_does_not_mix_legacy_ids() {
+        let env = TempEnv::new("registry-partial");
+        std::fs::write(
+            env.config(),
+            r#"{"ai":{"main_model":{"base_url":"http://legacy/v1","model":"legacy-model","api_key":"k"},"providers":[{"id":10,"name":"P","base_url":"http://p/v1","api_key":"k"}],"models":[{"id":20,"provider_id":10,"model":"m"}]}}"#,
+        )
+        .unwrap();
+        let svc = service(&env);
+        let state = svc.get_state().unwrap();
+        assert_eq!(state["providers"].as_array().unwrap().len(), 1);
+        assert_eq!(state["providers"][0]["id"], 10);
+        assert_eq!(state["models"].as_array().unwrap().len(), 1);
+        assert_eq!(state["models"][0]["id"], 20);
+        assert!(state["roles"]["chat"]["model_id"].is_null());
+        assert!(state["roles"]["memory"]["model_id"].is_null());
+        assert!(state["roles"]["assist"]["model_id"].is_null());
+    }
+
+    #[test]
+    fn malformed_role_model_id_is_reported() {
+        let env = TempEnv::new("registry-malformed");
+        std::fs::write(
+            env.config(),
+            r#"{"ai":{"providers":[],"models":[],"roles":{"chat":{"model_id":"bad","reasoning_effort":"low"}}}}"#,
+        )
+        .unwrap();
+        let svc = service(&env);
+        let err = svc.get_state().unwrap_err();
+        assert!(err.contains("model_id"), "{err}");
     }
 
     #[test]
