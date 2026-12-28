@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -9,7 +10,8 @@ use futures::stream::Stream;
 use futures::{FutureExt, StreamExt};
 use uuid::Uuid;
 
-use crate::protocol::{self, Status};
+use super::protocol::{self, Status};
+use crate::device::DiscoveredDevice;
 
 pub struct Toy {
     peripheral: Peripheral,
@@ -22,6 +24,65 @@ pub struct Toy {
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+/// 扫描附近有名称的 BLE 设备，按信号强度从强到弱返回。
+pub async fn scan_devices(timeout_secs: u64) -> Result<Vec<DiscoveredDevice>, String> {
+    let manager = Manager::new()
+        .await
+        .map_err(|e| format!("蓝牙初始化失败：{e}"))?;
+    let adapters = manager
+        .adapters()
+        .await
+        .map_err(|e| format!("获取蓝牙适配器失败：{e}"))?;
+    let adapter = adapters
+        .into_iter()
+        .next()
+        .ok_or_else(|| "未找到蓝牙适配器；请确认 Windows 蓝牙已打开".to_string())?;
+    adapter
+        .start_scan(ScanFilter::default())
+        .await
+        .map_err(|e| format!("蓝牙扫描失败：{e}"))?;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
+    let mut found: HashMap<String, DiscoveredDevice> = HashMap::new();
+    loop {
+        if let Ok(list) = adapter.peripherals().await {
+            for peripheral in list {
+                let Ok(Some(props)) = peripheral.properties().await else {
+                    continue;
+                };
+                let Some(name) = props.local_name.filter(|name| !name.trim().is_empty()) else {
+                    continue;
+                };
+                let address = props.address.to_string();
+                let entry = DiscoveredDevice {
+                    address: address.clone(),
+                    name,
+                    rssi: props.rssi,
+                };
+                found
+                    .entry(address)
+                    .and_modify(|existing| {
+                        if entry.rssi.unwrap_or(i16::MIN) > existing.rssi.unwrap_or(i16::MIN) {
+                            *existing = entry.clone();
+                        }
+                    })
+                    .or_insert(entry);
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let _ = adapter.stop_scan().await;
+    let mut devices: Vec<DiscoveredDevice> = found.into_values().collect();
+    devices.sort_by(|a, b| {
+        b.rssi
+            .unwrap_or(i16::MIN)
+            .cmp(&a.rssi.unwrap_or(i16::MIN))
+    });
+    Ok(devices)
 }
 
 impl Toy {
