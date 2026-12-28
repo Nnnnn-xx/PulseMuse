@@ -772,7 +772,7 @@ async function selectMemoryTable(mem, tableId) {
   })()`);
   await waitExpr(
     mem,
-    `document.getElementById('memoryTableId').textContent === ${JSON.stringify(tableId)} && !document.getElementById('memoryDetail').hidden`,
+    `document.getElementById('memoryDetail').dataset.tableId === ${JSON.stringify(tableId)} && !document.getElementById('memoryDetail').hidden`,
     8000,
     `memory table ${tableId} selected`
   );
@@ -1973,25 +1973,21 @@ async function runPhase2(ctx, ids) {
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("tables")), "table_list read-only tool result returned tables");
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("\"queued\":true")), "stop tool result queued until reply display");
   assert(toolMainReqs[1].tools.join(",") === "vibrate,wave,stop,get_status,table_list,table_describe,table_read", "main tools remain read-only on followup");
-  await waitExpr(main, `!document.getElementById('aiControlStatus').hidden && document.getElementById('aiControlStatus').dataset.tone === 'ok' && document.getElementById('aiControlText').textContent.includes('已停止')`, 5000, "AI control status bar shows applied stop after reply");
-  const hudBar = await main.evaluate(`(() => {
-    const bar = document.getElementById('aiControlStatus');
-    const mini = document.getElementById('aiHudMiniCanvas');
+  await waitExpr(main, `!document.getElementById('aiHudPanel').hidden && document.getElementById('aiHudTitle').textContent.includes('已停止')`, 5000, "AI control status panel shows applied stop after reply");
+  const hudPanel = await main.evaluate(`(() => {
+    const panel = document.getElementById('aiHudPanel');
     return {
-      backgroundImage: getComputedStyle(bar).backgroundImage,
+      backgroundImage: getComputedStyle(panel).backgroundImage,
       pink: getComputedStyle(document.documentElement).getPropertyValue('--hud-pink').trim(),
-      miniWidth: mini.getBoundingClientRect().width,
-      miniHeight: mini.getBoundingClientRect().height,
+      canvasWidth: document.getElementById('aiHudCanvas').getBoundingClientRect().width,
+      canvasHeight: document.getElementById('aiHudCanvas').getBoundingClientRect().height,
     };
   })()`);
-  assert(hudBar.backgroundImage.includes("gradient"), `HUD bar uses light pink gradient: ${hudBar.backgroundImage}`);
-  eq(hudBar.pink, "#e83e8c", "HUD accent uses previous light pink");
-  assert(hudBar.miniWidth > 0 && hudBar.miniHeight > 0, `HUD mini waveform visible: ${JSON.stringify(hudBar)}`);
-  await click(main, "aiControlStatus");
-  await waitExpr(main, `!document.getElementById('aiHudPanel').hidden && document.getElementById('aiHudTables').children.length >= 9 && document.getElementById('aiHudCanvas').width > 0`, 5000, "HUD expands with waveform canvas and memory tables");
+  assert(hudPanel.backgroundImage.includes("gradient"), `HUD panel uses light pink gradient: ${hudPanel.backgroundImage}`);
+  eq(hudPanel.pink, "#e83e8c", "HUD accent uses previous light pink");
+  assert(hudPanel.canvasWidth > 0 && hudPanel.canvasHeight > 0, `HUD waveform canvas visible: ${JSON.stringify(hudPanel)}`);
+  await waitExpr(main, `document.getElementById('aiHudTables').children.length >= 9`, 5000, "HUD shows memory tables");
   assert((await getText(main, "aiHudTables")).includes("主角信息"), "HUD shows memory table names");
-  await click(main, "aiControlStatus");
-  await waitExpr(main, `document.getElementById('aiHudPanel').hidden`, 5000, "HUD collapses");
   step("main model toy tool call + readable disconnected tool result", "vibrate 设备未连接 + table_list ok + deferred stop applied + HUD memory");
 
   // ---- Manual memory update tool upsert + DB verification ----
@@ -2012,14 +2008,12 @@ async function runPhase2(ctx, ids) {
   eq(ariaData["姓名"], "Aria", "DB romance row 姓名");
   eq(ariaData["一句话介绍"], "转校生", "DB romance row 一句话介绍");
   step("manual memory update tool upsert + DB verification", `row_id=${romanceRows[0].row_id}`);
-  await click(main, "aiControlStatus");
   await waitExpr(
     main,
     `document.getElementById('aiHudTables').textContent.includes('恋爱对象表 1')`,
     5000,
     "HUD memory counts refresh after update"
   );
-  await click(main, "aiControlStatus");
 
   // ---- Independent memory table window (second CDP target) ----
   await click(main, "aiMemoryBtn");

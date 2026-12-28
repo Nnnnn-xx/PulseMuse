@@ -12,7 +12,6 @@
   const memoryEmpty = $("memoryEmpty");
   const memoryDetail = $("memoryDetail");
   const memoryTableName = $("memoryTableName");
-  const memoryTableId = $("memoryTableId");
   const memoryRowCount = $("memoryRowCount");
   const memoryInjectionMode = $("memoryInjectionMode");
   const memoryRulesBtn = $("memoryRulesBtn");
@@ -266,14 +265,11 @@
 
       const meta = document.createElement("span");
       meta.className = "memory-table-item-meta";
-      const idText = document.createElement("span");
-      idText.className = "memory-table-item-id";
-      idText.textContent = table.id;
       const mode = document.createElement("span");
       mode.className = "memory-table-item-mode";
       mode.dataset.mode = table.injection_mode || "";
       mode.textContent = table.injection_mode_label || table.injection_mode || "";
-      meta.append(idText, mode);
+      meta.append(mode);
 
       btn.append(top, meta);
       btn.addEventListener("click", () => {
@@ -426,8 +422,8 @@
     }
     memoryEmpty.hidden = true;
     memoryDetail.hidden = false;
+    memoryDetail.dataset.tableId = tableDef.id;
     memoryTableName.textContent = tableDef.name;
-    memoryTableId.textContent = tableDef.id;
     memoryRowCount.textContent = `${rows.length} 行`;
     memoryInjectionMode.value = tableDef.injection_mode || "full";
     const singleRowFull = Boolean(tableDef.single_row) && rows.length > 0;

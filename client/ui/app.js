@@ -144,15 +144,15 @@
   const aiUsageSegments = $("aiUsageSegments");
   const aiCompressionBar = $("aiCompressionBar");
   const aiCompressionStatus = $("aiCompressionStatus");
-  const aiControlStatus = $("aiControlStatus");
-  const aiControlText = $("aiControlText");
+  const aiControlStatus = null;
+  const aiControlText = null;
   const aiHud = $("aiHud");
   const aiHudPanel = $("aiHudPanel");
   const aiHudTitle = $("aiHudTitle");
   const aiHudOpenMemory = $("aiHudOpenMemory");
   const aiHudStopBtn = $("aiHudStopBtn");
   const aiHudCanvas = $("aiHudCanvas");
-  const aiHudMiniCanvas = $("aiHudMiniCanvas");
+  const aiHudMiniCanvas = null;
   const aiHudContext = $("aiHudContext");
   const aiHudCountdown = $("aiHudCountdown");
   const aiHudLevel = $("aiHudLevel");
@@ -338,7 +338,7 @@
   let aiUsageExpanded = false;
   let aiUsageInputTimer = null;
   let aiControlState = null;
-  let aiHudExpanded = false;
+  let aiHudExpanded = true;
   let aiHudMiniRaf = 0;
   let aiHudMiniActive = false;
   let aiHudHistory = [];
@@ -948,6 +948,24 @@
     text = text.replace(/\*\*([^\n*]+)\*\*/g, "<strong>$1</strong>");
     text = text.replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
     text = text.replace(/(^|[^A-Za-z0-9_])_([^_\n]+)_/g, "$1<em>$2</em>");
+    const allowedMarks = new Set([
+      "emphasis",
+      "censored",
+      "strikethrough",
+      "highlight",
+      "underline",
+      "handwritten",
+      "messy",
+    ]);
+    text = text.replace(
+      /&lt;span class=(?:&quot;|')([a-z]+)(?:&quot;|')&gt;/g,
+      (match, cls) =>
+        allowedMarks.has(cls) ? `<span class="ai-mark ai-mark-${cls}">` : match
+    );
+    if (text.includes('class="ai-mark')) {
+      text = text.replace(/&lt;\/span&gt;/g, "</span>");
+    }
+    text = text.replace(/&lt;br\s*\/?&gt;/g, "<br>");
     text = text.replace(
       /(&quot;|“)([\s\S]*?)(&quot;|”)/g,
       '<span class="ai-dialogue">$1$2$3</span>'
@@ -1673,16 +1691,10 @@
     const session = activeAiSession();
     if (!session) {
       aiHud.hidden = true;
-      aiControlStatus.hidden = true;
-      aiControlStatus.dataset.tone = "";
-      aiControlText.textContent = "";
-      aiHudMiniActive = false;
-      stopAiHudMiniAnimation();
       renderAiHudContext();
       return;
     }
     aiHud.hidden = false;
-    aiControlStatus.hidden = false;
     renderAiHudContext();
     if (aiHudGlobal.sessionId !== session.id) {
       aiHudGlobal = {
@@ -1698,19 +1710,14 @@
     const control = aiControlState;
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
     const view = deriveAiHudView(deviceState, control, wave);
-    aiControlStatus.dataset.tone = view.tone;
-    aiControlText.textContent = view.summary;
     aiHudTitle.textContent = view.title;
     aiHudMode.textContent = view.mode;
     aiHudLevel.textContent = view.levelText;
     aiHudRemaining.textContent = view.remainingText;
     aiHudLoop.textContent = view.loopText;
     aiHudCountdown.textContent = view.countdown;
+    aiHudCountdown.hidden = view.countdown === "--";
     drawAiHudWave(deviceState, control, wave);
-    const vibration = hudVibrationState(deviceState, control, wave);
-    aiHudMiniActive = vibration.active;
-    drawAiHudMiniWave(performance.now() / 1000);
-    syncAiHudMiniAnimation(vibration.active);
   }
 
   async function loadAiHudRows(tableId) {
@@ -2974,6 +2981,7 @@
     });
     renderAiSessionMeta();
     renderAiSessionList();
+    void loadAiHudMemory(true);
     renderProviderList();
     renderModelList();
     renderRoleSelects();
@@ -3379,16 +3387,7 @@
     }
   });
 
-  aiControlStatus.addEventListener("click", () => {
-    aiHudExpanded = !aiHudExpanded;
-    aiHudPanel.hidden = !aiHudExpanded;
-    aiControlStatus.setAttribute("aria-expanded", String(aiHudExpanded));
-    if (aiHudExpanded) {
-      renderAiControlStatus(state);
-      void loadAiHudMemory(true);
-      void loadAiHudGlobalData(true);
-    }
-  });
+  aiHudPanel.hidden = false;
 
   aiHudStopBtn.addEventListener("click", async () => {
     if (!api) return;
