@@ -54,9 +54,6 @@
   const meter = $("meter");
   const statusPill = $("statusPill");
   const statusText = $("statusText");
-  const connAlert = $("connAlert");
-  const connError = $("connError");
-  const retryBtn = $("retryBtn");
   const soundAlert = $("soundAlert");
   const soundError = $("soundError");
 
@@ -254,6 +251,7 @@
     { strength: 50, seconds: 10 },
     { strength: 10, seconds: 20 },
   ];
+  let lastDeviceError = "";
   let state = {
     phase: "connecting",
     error: null,
@@ -409,10 +407,7 @@
   heatToggle.addEventListener("change", () => {
     send(() => api.set_heat(heatToggle.checked));
   });
-  retryBtn.addEventListener("click", () => {
-    connAlert.hidden = true;
-    send(() => api.reconnect());
-  });
+  statusPill.addEventListener("click", () => selectTab(0));
 
   function makeNumberWrap(value, unitText, ariaLabel, className) {
     const wrap = document.createElement("label");
@@ -4048,17 +4043,23 @@
       label = parts.join(" · ");
     } else if (s.error) {
       tone = "error";
-      label = "连接失败";
+      label = "连接设备";
+    } else {
+      label = "连接设备";
     }
     statusPill.dataset.tone = tone;
     statusText.textContent = label;
-    statusPill.title = label;
+    statusPill.title = "查看设备连接";
+    statusPill.setAttribute("aria-label", "查看设备连接");
 
-    if (s.phase === "disconnected" && s.error) {
-      connError.textContent = s.error;
-      connAlert.hidden = false;
-    } else {
-      connAlert.hidden = true;
+    const connErrorText = s.phase === "disconnected" && s.error ? s.error : "";
+    if (connErrorText !== lastDeviceError) {
+      lastDeviceError = connErrorText;
+      if (connErrorText) {
+        deviceScanHint.textContent = connErrorText;
+      } else if (s.phase === "connected") {
+        deviceScanHint.textContent = "";
+      }
     }
 
     const connected = s.phase === "connected";

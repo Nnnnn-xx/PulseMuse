@@ -872,7 +872,7 @@ async function runPhase1(ctx) {
   eq(basicInfo.modeCount, 10, "10 preset mode buttons");
   eq(basicInfo.modeLabels.join(","), "1,2,3,4,5,6,7,8,9,10", "mode button labels");
   assert(basicInfo.modesDisabled, "preset mode buttons disabled while disconnected");
-  assert(basicInfo.retryExists, "retry button exists");
+  assert(!basicInfo.retryExists, "duplicate connection retry alert removed");
   await main.evaluate(`(() => { const el = document.getElementById('levelSlider'); el.value = '37'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
   eq(await getText(main, "levelValue"), "37 / 50", "level slider label updates on input");
   await main.evaluate(`(() => { const el = document.getElementById('levelSlider'); el.value = '20'; el.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

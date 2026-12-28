@@ -26,10 +26,10 @@
         <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
       </div>
       <div class="topbar-actions">
-        <div class="status-pill" id="statusPill" data-tone="connecting" role="status" aria-live="polite">
+        <button type="button" class="status-pill status-pill-btn" id="statusPill" data-tone="connecting" aria-label="查看设备连接" title="查看设备连接">
           <span class="status-dot" aria-hidden="true"></span>
           <span class="status-text" id="statusText">正在连接…</span>
-        </div>
+        </button>
         <button type="button" class="btn btn-ghost topbar-settings" id="globalSettingsBtn" aria-label="打开设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"/>
@@ -40,14 +40,6 @@
       </div>
     </header>
 
-    <div class="alert" id="connAlert" role="alert" hidden>
-      <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="9"/>
-        <path d="M12 8v5M12 16.5v.01"/>
-      </svg>
-      <span class="alert-text" id="connError"></span>
-      <button type="button" class="btn btn-small" id="retryBtn">重新连接</button>
-    </div>
 
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
       <div class="control-grid">
@@ -317,49 +309,6 @@
         <div class="ai-chat" id="aiChat" hidden>
           <div class="ai-messages" id="aiMessages" role="log" aria-live="polite" aria-label="会话消息"></div>
         </div>
-        <div class="ai-hud" id="aiHud" hidden>
-          <button type="button" class="ai-hud-bar" id="aiControlStatus" aria-expanded="false" aria-controls="aiHudPanel">
-            <span class="ai-hud-pulse" aria-hidden="true"></span>
-            <span class="ai-hud-status">
-              <span class="ai-hud-label">震动</span>
-              <span class="ai-hud-summary" id="aiControlText">待机</span>
-              <span class="ai-hud-mini" aria-hidden="true">
-                <canvas id="aiHudMiniCanvas"></canvas>
-              </span>
-            </span>
-            <span class="ai-hud-context" id="aiHudContext">地点 -- · 时间 --</span>
-            <svg class="ai-hud-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-          </button>
-          <div class="ai-hud-panel" id="aiHudPanel" hidden>
-            <div class="ai-hud-head">
-              <div class="ai-hud-heading">
-                <span class="ai-hud-kicker">实时控制</span>
-                <span class="ai-hud-title" id="aiHudTitle">设备待机</span>
-              </div>
-              <div class="ai-hud-head-right">
-                <span class="ai-hud-countdown" id="aiHudCountdown">--</span>
-                <button type="button" class="ai-hud-open" id="aiHudOpenMemory">打开记忆表</button>
-              </div>
-            </div>
-            <div class="ai-hud-wave-wrap">
-              <canvas id="aiHudCanvas" aria-label="震动波形"></canvas>
-            </div>
-            <div class="ai-hud-stats">
-              <div class="ai-hud-stat"><span>强度</span><strong id="aiHudLevel">--</strong></div>
-              <div class="ai-hud-stat"><span>剩余</span><strong id="aiHudRemaining">--</strong></div>
-              <div class="ai-hud-stat"><span>模式</span><strong id="aiHudMode">待机</strong></div>
-              <div class="ai-hud-stat"><span>循环</span><strong id="aiHudLoop">关</strong></div>
-            </div>
-            <div class="ai-hud-memory">
-              <div class="ai-hud-memory-head">
-                <span>记忆表</span>
-                <span class="ai-hud-memory-meta" id="aiHudMemoryMeta"></span>
-              </div>
-              <div class="ai-hud-tables" id="aiHudTables"></div>
-              <div class="ai-hud-rows" id="aiHudRows"></div>
-            </div>
-          </div>
-        </div>
         <div class="ai-composer" id="aiComposer" hidden>
           <label class="sr-only" for="aiInput">输入消息</label>
           <textarea id="aiInput" class="textarea ai-input" rows="2" placeholder="输入消息，Enter 发送，Shift+Enter 换行" disabled></textarea>
@@ -393,6 +342,49 @@
           </svg>
           <span class="alert-text" id="aiError"></span>
         </div>
+          </div>
+          <div class="ai-hud" id="aiHud" hidden>
+            <button type="button" class="ai-hud-bar" id="aiControlStatus" aria-expanded="false" aria-controls="aiHudPanel">
+              <span class="ai-hud-pulse" aria-hidden="true"></span>
+              <span class="ai-hud-status">
+                <span class="ai-hud-label">震动</span>
+                <span class="ai-hud-summary" id="aiControlText">待机</span>
+                <span class="ai-hud-mini" aria-hidden="true">
+                  <canvas id="aiHudMiniCanvas"></canvas>
+                </span>
+              </span>
+              <span class="ai-hud-context" id="aiHudContext">地点 -- · 时间 --</span>
+              <svg class="ai-hud-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="ai-hud-panel" id="aiHudPanel" hidden>
+              <div class="ai-hud-head">
+                <div class="ai-hud-heading">
+                  <span class="ai-hud-kicker">实时控制</span>
+                  <span class="ai-hud-title" id="aiHudTitle">设备待机</span>
+                </div>
+                <div class="ai-hud-head-right">
+                  <span class="ai-hud-countdown" id="aiHudCountdown">--</span>
+                  <button type="button" class="ai-hud-open" id="aiHudOpenMemory">打开记忆表</button>
+                </div>
+              </div>
+              <div class="ai-hud-wave-wrap">
+                <canvas id="aiHudCanvas" aria-label="震动波形"></canvas>
+              </div>
+              <div class="ai-hud-stats">
+                <div class="ai-hud-stat"><span>强度</span><strong id="aiHudLevel">--</strong></div>
+                <div class="ai-hud-stat"><span>剩余</span><strong id="aiHudRemaining">--</strong></div>
+                <div class="ai-hud-stat"><span>模式</span><strong id="aiHudMode">待机</strong></div>
+                <div class="ai-hud-stat"><span>循环</span><strong id="aiHudLoop">关</strong></div>
+              </div>
+              <div class="ai-hud-memory">
+                <div class="ai-hud-memory-head">
+                  <span>记忆表</span>
+                  <span class="ai-hud-memory-meta" id="aiHudMemoryMeta"></span>
+                </div>
+                <div class="ai-hud-tables" id="aiHudTables"></div>
+                <div class="ai-hud-rows" id="aiHudRows"></div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
