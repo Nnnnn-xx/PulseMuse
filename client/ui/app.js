@@ -1165,15 +1165,6 @@
     const sessionKey = String(session.id);
     const status = aiMemoryStatusBySession.get(sessionKey);
     if (!status || !status.retry) return;
-    const pendingForSession =
-      aiPendingSendSessionId != null &&
-      String(aiPendingSendSessionId) === sessionKey &&
-      typeof aiPendingSendText === "string"
-        ? aiPendingSendText
-        : "";
-    const inputText = aiInput.value;
-    const queuedRaw = pendingForSession || inputText;
-    const queuedText = queuedRaw && queuedRaw.trim() ? queuedRaw : null;
     hideAiError();
     const requestId = `mem-${Date.now().toString(36)}-${++aiRequestSeq}`;
     await ensureAiEvents();
@@ -1193,7 +1184,6 @@
       autoFailure: true,
     });
     updateChatControls();
-    let resendText = null;
     try {
       const result = await api.ai_retry_memory(session.id, requestId);
       if (aiMemoryRequestId === requestId) {
@@ -1209,7 +1199,6 @@
         aiMemorySessionId = null;
         aiMemoryRequestId = null;
         aiMemoryRetryRequestId = null;
-        resendText = queuedText;
       }
     } catch (err) {
       if (aiMemoryRequestId === requestId) {
@@ -1230,9 +1219,6 @@
       }
     } finally {
       updateChatControls();
-    }
-    if (resendText && String(activeAiSessionId) === sessionKey) {
-      await sendAiText(resendText);
     }
   }
 
