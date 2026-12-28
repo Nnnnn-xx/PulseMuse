@@ -448,6 +448,37 @@ impl AiService {
         self.get_state()
     }
 
+    /// 保存供应商，并把本次勾选的模型一并加入模型列表。
+    pub fn save_provider_with_models(
+        &self,
+        id: Option<i64>,
+        name: &str,
+        base_url: &str,
+        api_key: &str,
+        models: &[String],
+    ) -> Result<Value, String> {
+        let state = self.save_provider(id, name, base_url, api_key)?;
+        let provider_id = match id {
+            Some(id) => id,
+            None => state["providers"]
+                .as_array()
+                .and_then(|providers| {
+                    providers.iter().rev().find(|provider| {
+                        provider["name"] == name.trim()
+                            && provider["base_url"] == base_url.trim()
+                            && provider["api_key"] == api_key.trim()
+                    })
+                })
+                .and_then(|provider| provider["id"].as_i64())
+                .ok_or_else(|| "保存供应商后未找到记录".to_string())?,
+        };
+        if models.is_empty() {
+            Ok(state)
+        } else {
+            self.add_models(provider_id, models)
+        }
+    }
+
     /// 删除供应商，同时移除其模型并清空引用这些模型的角色。
     pub fn delete_provider(&self, id: i64) -> Result<Value, String> {
         ensure_model_registry(&self.inner.config_path)?;

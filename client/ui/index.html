@@ -371,26 +371,43 @@
   </main>
 
   <div class="modal-backdrop" id="aiSettingsModal" hidden>
-    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
+    <div class="modal modal-settings" role="dialog" aria-modal="true" aria-labelledby="aiSettingsTitle">
       <div class="modal-head">
-        <h2 id="aiSettingsTitle">AI 设置</h2>
+        <div>
+          <h2 id="aiSettingsTitle">AI 设置</h2>
+          <p class="modal-subtitle">模型、角色、内容与对话行为分开配置</p>
+        </div>
         <button type="button" class="icon-btn" id="aiSettingsClose" aria-label="关闭设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
-      <div class="modal-tabs" role="group" aria-label="AI 设置分类">
-        <button type="button" class="tab" data-ai-settings-tab="appearance" aria-pressed="true">外观</button>
-        <button type="button" class="tab" data-ai-settings-tab="providers" aria-pressed="false">供应商</button>
-        <button type="button" class="tab" data-ai-settings-tab="models" aria-pressed="false">模型</button>
-        <button type="button" class="tab" data-ai-settings-tab="roles" aria-pressed="false">角色</button>
-        <button type="button" class="tab" data-ai-settings-tab="userCards" aria-pressed="false">主角卡</button>
-        <button type="button" class="tab" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
-        <button type="button" class="tab" data-ai-settings-tab="worldbooks" aria-pressed="false">世界书</button>
-        <button type="button" class="tab" data-ai-settings-tab="assist" aria-pressed="false">AI 写卡</button>
-        <button type="button" class="tab" data-ai-settings-tab="system" aria-pressed="false">系统提示词</button>
-        <button type="button" class="tab" data-ai-settings-tab="skill" aria-pressed="false">控制规则</button>
-      </div>
-      <div class="modal-body">
+      <div class="ai-settings-layout">
+        <nav class="ai-settings-nav" aria-label="AI 设置分类">
+          <div class="ai-settings-group">
+            <span class="ai-settings-group-label">模型与角色</span>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="providers" aria-pressed="true">供应商</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="models" aria-pressed="false">模型列表</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="roles" aria-pressed="false">角色分配</button>
+          </div>
+          <div class="ai-settings-group">
+            <span class="ai-settings-group-label">对话与记忆</span>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="context" aria-pressed="false">上下文与记忆</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="system" aria-pressed="false">系统提示词</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="skill" aria-pressed="false">控制规则</button>
+          </div>
+          <div class="ai-settings-group">
+            <span class="ai-settings-group-label">内容</span>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="userCards" aria-pressed="false">主角卡</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="worldbooks" aria-pressed="false">世界书</button>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="assist" aria-pressed="false">AI 写卡</button>
+          </div>
+          <div class="ai-settings-group">
+            <span class="ai-settings-group-label">外观</span>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="appearance" aria-pressed="false">主题</button>
+          </div>
+        </nav>
+        <div class="modal-body ai-settings-body">
         <section class="ai-settings-section" data-ai-settings-panel="appearance">
           <div class="form-field">
             <label class="field-label" for="aiThemeSelect">界面主题</label>
@@ -404,47 +421,51 @@
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="providers" hidden>
-          <p class="form-hint">添加 OpenAI 兼容供应商，填写名称、Base URL 和 API Key 后可获取模型列表；一个供应商可以添加多个模型。</p>
+          <p class="form-hint">添加 OpenAI 兼容供应商。填写名称、Base URL 和 API Key 后获取模型，勾选要用的模型，再保存供应商。</p>
           <div class="ai-manage-list" id="aiProviderList"></div>
           <button type="button" class="btn btn-ghost btn-add" id="aiProviderAdd">添加供应商</button>
           <div class="ai-inline-editor" id="aiProviderEditor" hidden>
-            <div class="form-field">
-              <label class="field-label" for="aiProviderName">供应商名称</label>
-              <span class="input-wrap"><input type="text" id="aiProviderName" maxlength="60" autocomplete="off"></span>
+            <div class="ai-provider-fields">
+              <div class="form-field">
+                <label class="field-label" for="aiProviderName">供应商名称</label>
+                <span class="input-wrap"><input type="text" id="aiProviderName" maxlength="60" autocomplete="off"></span>
+              </div>
+              <div class="form-field">
+                <label class="field-label" for="aiProviderBaseUrl">Base URL</label>
+                <span class="input-wrap">
+                  <input type="url" id="aiProviderBaseUrl" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off">
+                </span>
+              </div>
+              <div class="form-field">
+                <label class="field-label" for="aiProviderApiKey">API Key（可选）</label>
+                <span class="input-wrap input-wrap-key">
+                  <input type="password" id="aiProviderApiKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
+                </span>
+              </div>
             </div>
-            <div class="form-field">
-              <label class="field-label" for="aiProviderBaseUrl">Base URL</label>
-              <span class="input-wrap">
-                <input type="url" id="aiProviderBaseUrl" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off">
-              </span>
-            </div>
-            <div class="form-field">
-              <label class="field-label" for="aiProviderApiKey">API Key（可选）</label>
-              <span class="input-wrap input-wrap-key">
-                <input type="password" id="aiProviderApiKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
-              </span>
+            <div class="ai-provider-fetch">
+              <div class="ai-provider-fetch-head">
+                <div>
+                  <strong>模型</strong>
+                  <p class="form-hint" id="aiProviderFetchHint">填写 Base URL 和 API Key 后获取模型</p>
+                </div>
+                <button type="button" class="btn" id="aiProviderFetch">获取模型</button>
+              </div>
+              <div class="ai-model-picker" id="aiProviderModels" hidden></div>
             </div>
             <div class="modal-actions">
               <span class="form-hint" id="aiProviderSaved" hidden>已保存</span>
               <button type="button" class="btn btn-ghost" id="aiProviderCancel">取消</button>
               <button type="button" class="btn btn-primary" id="aiProviderSave">保存供应商</button>
             </div>
-            <div class="ai-provider-fetch">
-              <div class="modal-actions">
-                <span class="form-hint" id="aiProviderFetchHint">保存后可从供应商获取可用模型。</span>
-                <button type="button" class="btn" id="aiProviderFetch">获取模型</button>
-              </div>
-              <div class="ai-model-picker" id="aiProviderModels" hidden></div>
-              <div class="modal-actions" id="aiProviderAddModelsActions" hidden>
-                <span class="form-hint" id="aiProviderModelsSaved" hidden>已添加到模型列表</span>
-                <button type="button" class="btn btn-primary" id="aiProviderAddModels">添加到模型列表</button>
-              </div>
-            </div>
           </div>
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="models" hidden>
-          <p class="form-hint">已添加的模型可供角色选择；删除模型会清空引用它的角色。</p>
+          <div class="ai-section-head">
+            <p class="form-hint">已添加的模型可供角色选择；删除模型会清空引用它的角色。</p>
+            <button type="button" class="btn btn-ghost" id="aiGoRolesBtn">去角色分配</button>
+          </div>
           <div class="ai-manage-list" id="aiModelList"></div>
         </section>
 
@@ -453,7 +474,10 @@
           <div class="ai-role-list">
             <div class="ai-role-card">
               <div class="ai-role-head">
-                <strong>主对话</strong>
+                <div class="ai-role-title">
+                  <span class="ai-role-dot" id="aiRoleChatDot"></span>
+                  <strong>主对话</strong>
+                </div>
                 <span>角色扮演对话与重新生成；输入框下方的思考等级会同步这里的默认值。</span>
               </div>
               <div class="ai-role-fields">
@@ -474,7 +498,10 @@
             </div>
             <div class="ai-role-card">
               <div class="ai-role-head">
-                <strong>记忆整理</strong>
+                <div class="ai-role-title">
+                  <span class="ai-role-dot" id="aiRoleMemoryDot"></span>
+                  <strong>记忆整理</strong>
+                </div>
                 <span>立即更新记忆表、自动整理与超预算压缩。</span>
               </div>
               <div class="ai-role-fields">
@@ -495,7 +522,10 @@
             </div>
             <div class="ai-role-card">
               <div class="ai-role-head">
-                <strong>辅助写卡</strong>
+                <div class="ai-role-title">
+                  <span class="ai-role-dot" id="aiRoleAssistDot"></span>
+                  <strong>辅助写卡</strong>
+                </div>
                 <span>AI 写卡页签中生成人设卡、世界书或主角卡。</span>
               </div>
               <div class="ai-role-fields">
@@ -517,35 +547,45 @@
           </div>
           <div class="modal-actions">
             <span class="form-hint" id="aiRolesSaved" hidden>已保存</span>
-            <button type="button" class="btn btn-primary" id="aiRolesSave">保存角色设置</button>
+            <button type="button" class="btn btn-primary" id="aiRolesSave">保存角色分配</button>
           </div>
-          <div class="form-field">
-            <label class="field-label" for="aiContextBudget">上下文预算（tokens，默认 500000）</label>
-            <span class="input-wrap">
-              <input type="number" id="aiContextBudget" min="1" step="1" value="500000" inputmode="numeric">
-            </span>
-            <p class="form-hint">客户端估算上限；超预算时先由记忆模型压缩记忆表（最多两次），仍超出则阻止发送并展示分项占用，不截断最近对话。</p>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="context" hidden>
+          <p class="form-hint">控制上下文预算与记忆整理节奏；超预算时由记忆整理角色压缩记忆表。</p>
+          <div class="ai-settings-block">
+            <h3>上下文预算</h3>
+            <div class="form-field">
+              <label class="field-label" for="aiContextBudget">上下文预算（tokens，默认 500000）</label>
+              <span class="input-wrap">
+                <input type="number" id="aiContextBudget" min="1" step="1" value="500000" inputmode="numeric">
+              </span>
+              <p class="form-hint">客户端估算上限；超预算时先由记忆整理角色压缩记忆表（最多两次），仍超出则阻止发送并展示分项占用，不截断最近对话。</p>
+            </div>
+            <div class="modal-actions">
+              <span class="form-hint" id="aiContextBudgetSaved" hidden>已保存</span>
+              <button type="button" class="btn btn-primary" id="aiContextBudgetSaveBtn">保存预算</button>
+            </div>
           </div>
-          <div class="modal-actions">
-            <span class="form-hint" id="aiContextBudgetSaved" hidden>已保存</span>
-            <button type="button" class="btn btn-primary" id="aiContextBudgetSaveBtn">保存预算</button>
-          </div>
-          <p class="form-hint">每条用户/AI 消息各计 1 层。每次 AI 回复完成后，若距上次整理新增层数达到间隔，后台会用记忆整理角色整理；下一条消息发送前会等待未完成的整理。整理参考层数控制送入记忆模型的最近消息条数（用户与 AI 均包含）。</p>
-          <div class="form-field">
-            <label class="field-label" for="aiMemoryIntervalLayers">自动整理间隔（层，默认 2）</label>
-            <span class="input-wrap">
-              <input type="number" id="aiMemoryIntervalLayers" min="1" step="1" value="2" inputmode="numeric">
-            </span>
-          </div>
-          <div class="form-field">
-            <label class="field-label" for="aiMemoryRefLayers">整理参考层数（层，默认 3）</label>
-            <span class="input-wrap">
-              <input type="number" id="aiMemoryRefLayers" min="1" step="1" value="3" inputmode="numeric">
-            </span>
-          </div>
-          <div class="modal-actions">
-            <span class="form-hint" id="aiMemoryScheduleSaved" hidden>已保存</span>
-            <button type="button" class="btn btn-primary" id="aiMemoryScheduleSaveBtn">保存自动整理设置</button>
+          <div class="ai-settings-block">
+            <h3>自动整理</h3>
+            <p class="form-hint">每条用户/AI 消息各计 1 层。每次 AI 回复完成后，若距上次整理新增层数达到间隔，后台会用记忆整理角色整理；下一条消息发送前会等待未完成的整理。整理参考层数控制送入记忆整理角色的最近消息条数（用户与 AI 均包含）。</p>
+            <div class="form-field">
+              <label class="field-label" for="aiMemoryIntervalLayers">自动整理间隔（层，默认 2）</label>
+              <span class="input-wrap">
+                <input type="number" id="aiMemoryIntervalLayers" min="1" step="1" value="2" inputmode="numeric">
+              </span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiMemoryRefLayers">整理参考层数（层，默认 3）</label>
+              <span class="input-wrap">
+                <input type="number" id="aiMemoryRefLayers" min="1" step="1" value="3" inputmode="numeric">
+              </span>
+            </div>
+            <div class="modal-actions">
+              <span class="form-hint" id="aiMemoryScheduleSaved" hidden>已保存</span>
+              <button type="button" class="btn btn-primary" id="aiMemoryScheduleSaveBtn">保存自动整理设置</button>
+            </div>
           </div>
         </section>
 
@@ -608,7 +648,7 @@
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="assist" hidden>
-          <p class="form-hint">使用「辅助写卡」角色配置的模型和内置写卡提示词，辅助生成人设卡、世界书或主角卡；生成后可继续修改并保存。</p>
+          <p class="form-hint">使用「角色分配」中「辅助写卡」角色配置的模型和内置写卡提示词，辅助生成人设卡、世界书或主角卡；生成后可继续修改并保存。</p>
           <div class="form-field">
             <label class="field-label" for="aiAssistKind">写卡类型</label>
             <select id="aiAssistKind" class="select">
@@ -641,7 +681,7 @@
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="system" hidden>
-          <p class="form-hint">系统提示词位于每次主模型请求的最前面，用于调整文风与写作规则；保存后对下一次请求立即生效。控制规则（Skill）、主角卡、人设、世界书和记忆表规则会按固定顺序追加在后面。</p>
+          <p class="form-hint">系统提示词位于每次主对话请求的最前面，用于调整文风与写作规则；保存后对下一次请求立即生效。控制规则（Skill）、主角卡、人设、世界书和记忆表规则会按固定顺序追加在后面。</p>
           <div class="form-field">
             <label class="field-label" for="aiSystemPrompt">系统提示词</label>
             <textarea id="aiSystemPrompt" class="textarea ai-skill-textarea" rows="14" spellcheck="false"></textarea>
@@ -671,6 +711,7 @@
             <path d="M12 8v5M12 16.5v.01"/>
           </svg>
           <span class="alert-text" id="aiSettingsError"></span>
+        </div>
         </div>
       </div>
     </div>

@@ -610,8 +610,16 @@ async function addProviderModel(main, { name, baseUrl, apiKey, model }) {
   await setField(main, "aiProviderName", name);
   await setField(main, "aiProviderBaseUrl", baseUrl);
   await setField(main, "aiProviderApiKey", apiKey);
-  await click(main, "aiProviderSave");
-  await waitSavedHint(main, "aiProviderSaved", 5000, `provider ${name} saved`);
+  const keyDims = await main.evaluate(`(() => {
+    const input = document.getElementById('aiProviderApiKey');
+    const wrap = input.closest('.input-wrap');
+    return {
+      height: wrap.getBoundingClientRect().height,
+      width: input.getBoundingClientRect().width,
+    };
+  })()`);
+  assert(keyDims.height >= 30, `api key input height ${keyDims.height}`);
+  assert(keyDims.width >= 200, `api key input width ${keyDims.width}`);
   await click(main, "aiProviderFetch");
   await waitExpr(
     main,
@@ -629,8 +637,8 @@ async function addProviderModel(main, { name, baseUrl, apiKey, model }) {
     input.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   })()`);
-  await click(main, "aiProviderAddModels");
-  await waitSavedHint(main, "aiProviderModelsSaved", 5000, `model ${model} added`);
+  await click(main, "aiProviderSave");
+  await waitSavedHint(main, "aiProviderSaved", 5000, `provider ${name} saved with ${model}`);
   await click(main, "aiProviderCancel");
 }
 
@@ -1083,23 +1091,28 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.getElementById('newSessionModal').hidden`, 4000, "new session modal closed");
   step("AI tab empty state and missing user-card session block");
 
-  // ---- AI settings: 10 tabs, appearance/providers/models/roles/skill/persona/worldbook/user-card/assist/system ----
+  // ---- AI settings: 11 grouped tabs ----
   await openAiSettings(main);
   const setTabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[data-ai-settings-tab]')).map((b) => b.textContent.trim())"
   );
-  eq(setTabs.join("/"), "外观/供应商/模型/角色/主角卡/人设/世界书/AI 写卡/系统提示词/控制规则", "10 AI settings tabs");
+  eq(
+    setTabs.join("/"),
+    "供应商/模型列表/角色分配/上下文与记忆/系统提示词/控制规则/主角卡/人设/世界书/AI 写卡/主题",
+    "11 AI settings tabs"
+  );
   for (const [tab, panel] of [
-    ["appearance", "appearance"],
     ["providers", "providers"],
     ["models", "models"],
     ["roles", "roles"],
+    ["context", "context"],
+    ["system", "system"],
+    ["skill", "skill"],
     ["userCards", "userCards"],
     ["personas", "personas"],
     ["worldbooks", "worldbooks"],
     ["assist", "assist"],
-    ["system", "system"],
-    ["skill", "skill"],
+    ["appearance", "appearance"],
   ]) {
     await switchAiSettingsTab(main, tab);
     const visiblePanels = await main.evaluate(
@@ -1116,7 +1129,7 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.documentElement.dataset.theme === 'light'`, 4000, "light theme applied");
   await setSelect(main, "aiThemeSelect", "system");
   await waitExpr(main, `document.documentElement.dataset.theme === (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`, 4000, "system theme applied");
-  step("AI settings 10 tabs and theme switching");
+  step("AI settings 11 grouped tabs and theme switching");
 
   // Providers, models, roles, budget, and schedule.
   await addProviderModel(main, {
@@ -1136,7 +1149,13 @@ async function runPhase1(ctx) {
     "Array.from(document.querySelectorAll('#aiModelList .ai-manage-name')).map((el) => el.textContent)"
   );
   eq(modelNames.join(","), "main-model,memory-model", "model list contains fetched models");
-  await switchAiSettingsTab(main, "roles");
+  await click(main, "aiGoRolesBtn");
+  await waitExpr(
+    main,
+    `document.querySelector('[data-ai-settings-panel="roles"]').hidden === false`,
+    4000,
+    "go roles button opens role assignment"
+  );
   await setSelectByText(main, "aiRoleChatModel", "main-model");
   await setSelect(main, "aiRoleChatEffort", "low");
   await setSelectByText(main, "aiRoleMemoryModel", "memory-model");
@@ -1151,6 +1170,7 @@ async function runPhase1(ctx) {
   eq(cfg.ai.roles.chat.reasoning_effort, "low", "config chat effort");
   eq(cfg.ai.roles.memory.reasoning_effort, "none", "config memory effort");
   eq(cfg.ai.roles.assist.reasoning_effort, "low", "config assist effort");
+  await switchAiSettingsTab(main, "context");
   eq(await getValue(main, "aiContextBudget"), "500000", "default context budget 500000");
   await setField(main, "aiContextBudget", "0");
   await click(main, "aiContextBudgetSaveBtn");
@@ -1656,6 +1676,7 @@ async function runPhase2(ctx, ids) {
   eq(roleUi.chatEffort, "low", "persisted chat effort in UI");
   eq(roleUi.memoryEffort, "none", "persisted memory effort in UI");
   eq(roleUi.assistEffort, "low", "persisted assist effort in UI");
+  await switchAiSettingsTab(main, "context");
   eq(await getValue(main, "aiContextBudget"), "123456", "persisted budget 123456 after restart");
   eq(await getValue(main, "aiMemoryIntervalLayers"), "3", "persisted interval 3 after restart");
   eq(await getValue(main, "aiMemoryRefLayers"), "4", "persisted ref 4 after restart");
@@ -1670,14 +1691,14 @@ async function runPhase2(ctx, ids) {
   await switchAiSettingsTab(main, "skill");
   eq(await getValue(main, "aiSkill"), ctx.customSkill, "persisted custom skill after restart");
   const skillTabs = await main.evaluate("document.querySelectorAll('[data-ai-settings-tab]').length");
-  eq(skillTabs, 10, "10 settings tabs after restart");
+  eq(skillTabs, 11, "11 settings tabs after restart");
 
   // Set budget to 500000 and schedule interval high for controlled main chat tests.
-  await switchAiSettingsTab(main, "roles");
+  await switchAiSettingsTab(main, "context");
   await setField(main, "aiContextBudget", "500000");
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "budget 500000 saved");
-  await switchAiSettingsTab(main, "roles");
+  await switchAiSettingsTab(main, "context");
   await setField(main, "aiMemoryIntervalLayers", "20");
   await setField(main, "aiMemoryRefLayers", "3");
   await click(main, "aiMemoryScheduleSaveBtn");
@@ -2158,7 +2179,7 @@ async function runPhase2(ctx, ids) {
   const compressBudget = usageBefore.used - 80;
   assert(compressBudget > 0, `compression test budget positive: ${compressBudget}`);
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "roles");
+  await switchAiSettingsTab(main, "context");
   await setField(main, "aiContextBudget", String(compressBudget));
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "compression test budget saved");

@@ -102,16 +102,17 @@
   const aiProviderFetch = $("aiProviderFetch");
   const aiProviderFetchHint = $("aiProviderFetchHint");
   const aiProviderModels = $("aiProviderModels");
-  const aiProviderAddModelsActions = $("aiProviderAddModelsActions");
-  const aiProviderAddModels = $("aiProviderAddModels");
-  const aiProviderModelsSaved = $("aiProviderModelsSaved");
   const aiModelList = $("aiModelList");
+  const aiGoRolesBtn = $("aiGoRolesBtn");
   const aiRoleChatModel = $("aiRoleChatModel");
   const aiRoleChatEffort = $("aiRoleChatEffort");
+  const aiRoleChatDot = $("aiRoleChatDot");
   const aiRoleMemoryModel = $("aiRoleMemoryModel");
   const aiRoleMemoryEffort = $("aiRoleMemoryEffort");
+  const aiRoleMemoryDot = $("aiRoleMemoryDot");
   const aiRoleAssistModel = $("aiRoleAssistModel");
   const aiRoleAssistEffort = $("aiRoleAssistEffort");
+  const aiRoleAssistDot = $("aiRoleAssistDot");
   const aiRolesSave = $("aiRolesSave");
   const aiRolesSaved = $("aiRolesSaved");
   const aiMemoryBar = $("aiMemoryBar");
@@ -2444,6 +2445,9 @@
     aiRoleChatEffort.value = aiState.roles.chat.reasoning_effort || "low";
     aiRoleMemoryEffort.value = aiState.roles.memory.reasoning_effort || "none";
     aiRoleAssistEffort.value = aiState.roles.assist.reasoning_effort || "low";
+    aiRoleChatDot.classList.toggle("is-configured", Boolean(aiRoleChatModel.value));
+    aiRoleMemoryDot.classList.toggle("is-configured", Boolean(aiRoleMemoryModel.value));
+    aiRoleAssistDot.classList.toggle("is-configured", Boolean(aiRoleAssistModel.value));
   }
 
   function applyAiState(raw, options = {}) {
@@ -2576,9 +2580,8 @@
     aiFetchedProviderId = null;
     aiProviderModels.replaceChildren();
     aiProviderModels.hidden = true;
-    aiProviderAddModelsActions.hidden = true;
-    aiProviderModelsSaved.hidden = true;
-    aiProviderFetchHint.textContent = "保存后可从供应商获取可用模型。";
+    aiProviderFetchHint.textContent = "填写 Base URL 和 API Key 后获取模型";
+    updateProviderSaveLabel();
   }
 
   function openProviderEditor(provider) {
@@ -2588,6 +2591,7 @@
     aiProviderBaseUrl.value = provider ? provider.base_url : "";
     aiProviderApiKey.value = provider ? provider.api_key : "";
     aiProviderSaved.hidden = true;
+    aiProviderSaved.textContent = "已保存";
     resetProviderFetch();
     aiProviderEditor.hidden = false;
     aiProviderAdd.hidden = true;
@@ -2606,18 +2610,19 @@
     resetProviderFetch();
   }
 
-  function updateProviderAddModelsButton() {
+  function updateProviderSaveLabel() {
     const selected = aiProviderModels.querySelectorAll(
       "input[type=checkbox]:checked:not(:disabled)"
-    );
-    aiProviderAddModels.disabled = selected.length === 0;
+    ).length;
+    aiProviderSave.textContent =
+      selected > 0 ? `保存供应商并添加 ${selected} 个模型` : "保存供应商";
   }
 
   function renderFetchedProviderModels() {
     aiProviderModels.replaceChildren();
     const existing = new Set(
       aiState.models
-        .filter((model) => model.provider_id === aiFetchedProviderId)
+        .filter((model) => model.provider_id === aiEditingProviderId)
         .map((model) => model.model)
     );
     aiFetchedModels.forEach((name) => {
@@ -2629,23 +2634,30 @@
       input.value = name;
       input.checked = added;
       input.disabled = added;
-      input.addEventListener("change", updateProviderAddModelsButton);
+      input.addEventListener("change", updateProviderSaveLabel);
       const text = document.createElement("span");
       text.textContent = added ? `${name}（已添加）` : name;
       label.append(input, text);
       aiProviderModels.appendChild(label);
     });
     aiProviderModels.hidden = aiFetchedModels.length === 0;
-    aiProviderAddModelsActions.hidden = aiFetchedModels.length === 0;
-    aiProviderModelsSaved.hidden = true;
-    updateProviderAddModelsButton();
+    updateProviderSaveLabel();
   }
 
   async function saveProviderFromForm() {
     const name = aiProviderName.value.trim();
     const baseUrl = aiProviderBaseUrl.value.trim();
     const apiKey = aiProviderApiKey.value.trim();
-    const next = await api.ai_provider_save(aiEditingProviderId, name, baseUrl, apiKey);
+    const selected = Array.from(
+      aiProviderModels.querySelectorAll("input[type=checkbox]:checked:not(:disabled)")
+    ).map((input) => input.value);
+    const next = await api.ai_provider_save(
+      aiEditingProviderId,
+      name,
+      baseUrl,
+      apiKey,
+      selected
+    );
     if (next) applyAiState(next);
     if (aiEditingProviderId == null) {
       const saved = [...aiState.providers]
@@ -2658,58 +2670,37 @@
         );
       if (saved) aiEditingProviderId = saved.id;
     }
+    aiProviderSaved.textContent = selected.length
+      ? "已保存，模型已加入模型列表"
+      : "已保存";
     aiProviderSaved.hidden = false;
+    renderFetchedProviderModels();
     return aiEditingProviderId;
   }
 
   async function fetchProviderModels() {
     if (!api || aiBusy) return;
+    const baseUrl = aiProviderBaseUrl.value.trim();
+    if (!baseUrl) {
+      showAiSettingsError("请先填写 Base URL。");
+      return;
+    }
     aiBusy = true;
     aiProviderFetch.disabled = true;
     hideAiSettingsError();
     try {
-      const providerId = await saveProviderFromForm();
-      if (providerId == null) return;
       aiProviderFetchHint.textContent = "正在获取模型…";
-      const models = await api.ai_fetch_models(
-        aiProviderBaseUrl.value.trim(),
-        aiProviderApiKey.value.trim()
-      );
+      const models = await api.ai_fetch_models(baseUrl, aiProviderApiKey.value.trim());
       aiFetchedModels = Array.isArray(models) ? models : [];
-      aiFetchedProviderId = providerId;
+      aiFetchedProviderId = aiEditingProviderId;
       renderFetchedProviderModels();
-      aiProviderFetchHint.textContent = `获取到 ${aiFetchedModels.length} 个模型，勾选后添加到模型列表。`;
+      aiProviderFetchHint.textContent = `获取到 ${aiFetchedModels.length} 个模型，勾选后保存供应商即可加入模型列表`;
     } catch (err) {
       showAiSettingsError(errText(err));
       aiProviderFetchHint.textContent = "获取模型失败";
     } finally {
       aiBusy = false;
       aiProviderFetch.disabled = false;
-    }
-  }
-
-  async function addSelectedProviderModels() {
-    if (!api || aiBusy || aiFetchedProviderId == null) return;
-    const selected = Array.from(
-      aiProviderModels.querySelectorAll("input[type=checkbox]:checked:not(:disabled)")
-    ).map((input) => input.value);
-    if (!selected.length) {
-      showAiSettingsError("请先勾选要添加的模型。");
-      return;
-    }
-    aiBusy = true;
-    aiProviderAddModels.disabled = true;
-    hideAiSettingsError();
-    try {
-      const next = await api.ai_models_add(aiFetchedProviderId, selected);
-      if (next) applyAiState(next);
-      renderFetchedProviderModels();
-      aiProviderModelsSaved.hidden = false;
-    } catch (err) {
-      showAiSettingsError(errText(err));
-    } finally {
-      aiBusy = false;
-      updateProviderAddModelsButton();
     }
   }
 
@@ -2970,7 +2961,7 @@
   });
 
   aiProviderFetch.addEventListener("click", fetchProviderModels);
-  aiProviderAddModels.addEventListener("click", addSelectedProviderModels);
+  aiGoRolesBtn.addEventListener("click", () => switchAiSettingsTab("roles"));
 
   [aiRoleChatModel, aiRoleChatEffort, aiRoleMemoryModel, aiRoleMemoryEffort, aiRoleAssistModel, aiRoleAssistEffort].forEach(
     (select) => {
@@ -3818,8 +3809,8 @@
       connect_device: (address, name, kind) =>
         invoke("connect_device", { address, name, kind }),
       ai_get_state: () => invoke("ai_get_state"),
-      ai_provider_save: (id, name, baseUrl, apiKey) =>
-        invoke("ai_provider_save", { id, name, baseUrl, apiKey }),
+      ai_provider_save: (id, name, baseUrl, apiKey, models) =>
+        invoke("ai_provider_save", { id, name, baseUrl, apiKey, models }),
       ai_provider_delete: (id) => invoke("ai_provider_delete", { id }),
       ai_fetch_models: (baseUrl, apiKey) =>
         invoke("ai_fetch_models", { baseUrl, apiKey }),

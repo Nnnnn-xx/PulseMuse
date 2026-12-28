@@ -133,8 +133,9 @@ fn ai_provider_save(
     name: String,
     base_url: String,
     api_key: String,
+    models: Vec<String>,
 ) -> Result<Value, String> {
-    ai.save_provider(id, &name, &base_url, &api_key)
+    ai.save_provider_with_models(id, &name, &base_url, &api_key, &models)
 }
 
 #[tauri::command]

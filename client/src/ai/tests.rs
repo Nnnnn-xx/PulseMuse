@@ -202,6 +202,24 @@
     }
 
     #[test]
+    fn save_provider_with_models_adds_selected_models() {
+        let env = TempEnv::new("registry-save-models");
+        let svc = service(&env);
+        let state = svc
+            .save_provider_with_models(
+                None,
+                "供应商 C",
+                "http://127.0.0.1:9/v1",
+                "sk-c",
+                &["model-a".to_string(), "model-b".to_string()],
+            )
+            .unwrap();
+        assert_eq!(state["providers"].as_array().unwrap().len(), 1);
+        assert_eq!(state["models"].as_array().unwrap().len(), 2);
+        assert_eq!(state["models"][0]["provider_id"], state["providers"][0]["id"]);
+    }
+
+    #[test]
     fn legacy_model_config_is_exposed_as_registry_and_migrated_on_save() {
         let env = TempEnv::new("registry-migrate");
         std::fs::write(
