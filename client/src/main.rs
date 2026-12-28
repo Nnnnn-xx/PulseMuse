@@ -421,6 +421,20 @@ fn memory_injection_mode(
 }
 
 #[tauri::command]
+async fn ai_apply_pending_controls(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    request_id: String,
+) -> Result<Value, String> {
+    let service = ai.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.apply_pending_controls(session_id, &request_id)
+    })
+    .await
+    .map_err(|e| format!("执行 AI 设备控制失败：{e}"))?
+}
+
+#[tauri::command]
 async fn ai_update_memory(
     ai: State<'_, AiService>,
     session_id: i64,
@@ -507,6 +521,7 @@ fn main() {
             ai_send,
             ai_stop,
             ai_regenerate,
+            ai_apply_pending_controls,
             memory_open_window,
             memory_current_session,
             memory_list_tables,

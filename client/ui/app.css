@@ -1783,6 +1783,51 @@ h2,
   color: var(--err);
 }
 
+.ai-control-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ai-control-status[hidden] {
+  display: none;
+}
+
+.ai-control-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.ai-control-status[data-tone="ok"] .ai-control-dot {
+  background: var(--ok);
+}
+
+.ai-control-status[data-tone="error"] .ai-control-dot {
+  background: var(--err);
+}
+
+.ai-control-label {
+  flex: none;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.ai-control-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 900px) {
   .app {
     padding: 16px 16px 12px;

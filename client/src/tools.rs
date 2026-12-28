@@ -82,7 +82,7 @@ pub fn toy_tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: TOOL_VIBRATE,
-            description: "以指定强度持续震动，会取消当前正在播放的波形。仅在亲密/性爱情欲张力场景配合剧情时使用。",
+            description: "以指定强度震动，会取消当前正在播放的波形。建议始终传入 seconds（至少 10 秒），避免用户还没读完回复震动就结束；省略 seconds 则持续震动直到 stop。仅在亲密/性爱情欲张力场景配合剧情时使用。",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -91,6 +91,11 @@ pub fn toy_tool_specs() -> Vec<ToolSpec> {
                         "minimum": 0,
                         "maximum": 50,
                         "description": "震动强度 0..50；约 10-20 轻度、25-35 中等、40-50 强烈。"
+                    },
+                    "seconds": {
+                        "type": "number",
+                        "minimum": 10,
+                        "description": "可选，震动持续秒数（至少 10 秒）；省略则持续震动直到 stop。"
                     }
                 },
                 "required": ["level"],
@@ -188,18 +193,27 @@ fn require_connected(device: &dyn DeviceControl, tool: &str) -> Result<(), Strin
     }
 }
 
-fn tool_vibrate(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> {
+fn parse_vibrate_args(args: &Value) -> Result<(i64, Option<f64>), String> {
     let obj = object(args, TOOL_VIBRATE)?;
     let level = match obj.get("level").and_then(Value::as_i64) {
         Some(level) if (0..=50).contains(&level) => level,
         _ => return Err("vibrate 的 level 必须是 0..50 的整数".into()),
     };
-    require_connected(device, TOOL_VIBRATE)?;
-    device.vibrate(level)?;
-    Ok(json!({"ok": true, "action": TOOL_VIBRATE, "level": level}))
+    let seconds = match obj.get("seconds") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(number)) => {
+            let value = number
+                .as_f64()
+                .filter(|value| value.is_finite() && *value >= 10.0)
+                .ok_or_else(|| "vibrate 的 seconds 必须是 >= 10 的数字".to_string())?;
+            Some(value)
+        }
+        Some(_) => return Err("vibrate 的 seconds 必须是 >= 10 的数字".into()),
+    };
+    Ok((level, seconds))
 }
 
-fn tool_wave(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> {
+fn parse_wave_args(args: &Value) -> Result<(Vec<WaveStep>, bool), String> {
     let obj = object(args, TOOL_WAVE)?;
     let raw_steps = obj
         .get("steps")
@@ -211,6 +225,35 @@ fn tool_wave(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> 
         Some(Value::Bool(flag)) => *flag,
         Some(_) => return Err("wave 的 loop 必须是 true 或 false".into()),
     };
+    Ok((steps, loop_flag))
+}
+
+fn tool_vibrate(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> {
+    let (level, seconds) = parse_vibrate_args(args)?;
+    require_connected(device, TOOL_VIBRATE)?;
+    if let Some(seconds) = seconds {
+        // 定时震动复用波形单步：level 0..50 映射到 strength 0..100，结束后自动停止。
+        device.wave(
+            vec![WaveStep {
+                strength: level as f64 * 2.0,
+                seconds,
+            }],
+            false,
+        )?;
+        Ok(json!({
+            "ok": true,
+            "action": TOOL_VIBRATE,
+            "level": level,
+            "seconds": seconds
+        }))
+    } else {
+        device.vibrate(level)?;
+        Ok(json!({"ok": true, "action": TOOL_VIBRATE, "level": level}))
+    }
+}
+
+fn tool_wave(device: &dyn DeviceControl, args: &Value) -> Result<Value, String> {
+    let (steps, loop_flag) = parse_wave_args(args)?;
     require_connected(device, TOOL_WAVE)?;
     device.wave(steps.clone(), loop_flag)?;
     Ok(json!({
@@ -235,6 +278,21 @@ fn tool_get_status(device: &dyn DeviceControl) -> Result<Value, String> {
     }
     let status = device.status()?;
     Ok(status)
+}
+
+/// 主模型在回复显示前只校验并排队这些会产生震动的工具；`get_status` 仍立即执行。
+pub fn is_deferred_control_tool(name: &str) -> bool {
+    matches!(name, TOOL_VIBRATE | TOOL_WAVE | TOOL_STOP)
+}
+
+/// 校验玩具工具参数但不触碰设备；用于主模型延迟执行前先返回可读参数错误。
+pub fn validate_toy_tool(name: &str, args: &Value) -> Result<(), String> {
+    match name {
+        TOOL_VIBRATE => parse_vibrate_args(args).map(|_| ()),
+        TOOL_WAVE => parse_wave_args(args).map(|_| ()),
+        TOOL_STOP | TOOL_GET_STATUS => object(args, name).map(|_| ()),
+        other => Err(format!("未知工具：{other}")),
+    }
 }
 
 /// 执行一个玩具控制工具；返回模型可读的成功结果或错误文本。
@@ -470,6 +528,9 @@ mod tests {
         assert_eq!(vibrate["type"], "integer");
         assert_eq!(vibrate["minimum"], 0);
         assert_eq!(vibrate["maximum"], 50);
+        let vibrate_seconds = &defs[0]["function"]["parameters"]["properties"]["seconds"];
+        assert_eq!(vibrate_seconds["type"], "number");
+        assert_eq!(vibrate_seconds["minimum"], 10);
         let wave = &defs[1]["function"]["parameters"]["properties"];
         assert_eq!(wave["steps"]["items"]["properties"]["strength"]["maximum"], 100);
         assert_eq!(
@@ -514,6 +575,42 @@ mod tests {
         let err = execute_toy_tool(&device, "vibrate", &json!({"level": 10})).unwrap_err();
         assert!(err.contains("设备未连接"), "{err}");
         assert!(device.calls().is_empty());
+    }
+
+    #[test]
+    fn vibrate_seconds_maps_to_timed_wave_and_enforces_minimum_ten() {
+        let device = connected_device();
+        let result = execute_toy_tool(
+            &device,
+            "vibrate",
+            &json!({"level": 30, "seconds": 15}),
+        )
+        .unwrap();
+        assert_eq!(result["ok"], true);
+        assert_eq!(result["seconds"], 15.0);
+        assert_eq!(
+            device.calls(),
+            vec![DeviceCall::Wave(vec![(60.0, 15.0)], false)]
+        );
+
+        for invalid in [
+            json!({"level": 30, "seconds": 5}),
+            json!({"level": 30, "seconds": 0}),
+            json!({"level": 30, "seconds": "15"}),
+            json!({"level": 30, "seconds": -1}),
+        ] {
+            let device = connected_device();
+            let err = execute_toy_tool(&device, "vibrate", &invalid).unwrap_err();
+            assert!(err.contains("seconds") && err.contains("10"), "{err}");
+            assert!(device.calls().is_empty());
+        }
+
+        assert!(validate_toy_tool("vibrate", &json!({"level": 30, "seconds": 15})).is_ok());
+        assert!(validate_toy_tool("wave", &json!({"steps": [{"strength": 30, "seconds": 5}], "loop": false})).is_ok());
+        assert!(is_deferred_control_tool("vibrate"));
+        assert!(is_deferred_control_tool("wave"));
+        assert!(is_deferred_control_tool("stop"));
+        assert!(!is_deferred_control_tool("get_status"));
     }
 
     #[test]

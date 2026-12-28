@@ -21,7 +21,8 @@ use crate::prompts::{
 };
 use crate::settings::{load_config, update_config};
 use crate::tools::{
-    execute_toy_tool, parse_tool_arguments, toy_tool_definitions, DeviceControl, UnavailableDevice,
+    execute_toy_tool, is_deferred_control_tool, parse_tool_arguments, toy_tool_definitions,
+    validate_toy_tool, DeviceControl, UnavailableDevice,
 };
 
 /// 每条用户消息最多允许的工具调用轮数。
@@ -59,6 +60,14 @@ pub enum AiEvent {
         cancelled: bool,
         #[serde(rename = "message_id")]
         message_id: Option<i64>,
+    },
+    ControlApplied {
+        #[serde(rename = "session_id")]
+        session_id: i64,
+        #[serde(rename = "request_id")]
+        request_id: String,
+        action: String,
+        result: Value,
     },
     Error {
         #[serde(rename = "session_id")]
@@ -160,6 +169,22 @@ struct ActiveGeneration {
     cancel: Arc<AtomicBool>,
     request_id: String,
     token: u64,
+}
+
+#[derive(Clone, Debug)]
+struct PendingControl {
+    name: String,
+    args: Value,
+}
+
+struct PendingControls {
+    request_id: String,
+    actions: Vec<PendingControl>,
+}
+
+struct ToolLoopOutcome {
+    result: ChatResult,
+    pending_controls: Vec<PendingControl>,
 }
 
 #[derive(Clone, Debug)]
@@ -356,6 +381,7 @@ struct AiInner {
     events: Arc<dyn EventSink>,
     device: Arc<dyn DeviceControl>,
     active: Mutex<HashMap<i64, ActiveGeneration>>,
+    pending_controls: Mutex<HashMap<i64, PendingControls>>,
     next_generation: AtomicU64,
     schedules: Mutex<HashMap<i64, Arc<ScheduleSession>>>,
     memory_gates: Mutex<HashMap<i64, Arc<Mutex<()>>>>,
@@ -574,6 +600,7 @@ impl AiService {
                 events,
                 device,
                 active: Mutex::new(HashMap::new()),
+                pending_controls: Mutex::new(HashMap::new()),
                 next_generation: AtomicU64::new(1),
                 schedules: Mutex::new(schedules),
                 memory_gates: Mutex::new(HashMap::new()),
@@ -2500,6 +2527,7 @@ impl AiService {
         request_id: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<u64, String> {
+        self.clear_pending_controls(session_id);
         let mut active = self.inner.active.lock().unwrap();
         if active.contains_key(&session_id) {
             return Err("该会话正在生成回复，请先停止生成".into());
@@ -2520,6 +2548,30 @@ impl AiService {
         let mut active = self.inner.active.lock().unwrap();
         if active.get(&session_id).map(|generation| generation.token) == Some(token) {
             active.remove(&session_id);
+        }
+    }
+
+    fn clear_pending_controls(&self, session_id: i64) {
+        self.inner.pending_controls.lock().unwrap().remove(&session_id);
+    }
+
+    fn store_pending_controls(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        actions: Vec<PendingControl>,
+    ) {
+        let mut pending = self.inner.pending_controls.lock().unwrap();
+        if actions.is_empty() {
+            pending.remove(&session_id);
+        } else {
+            pending.insert(
+                session_id,
+                PendingControls {
+                    request_id: request_id.to_string(),
+                    actions,
+                },
+            );
         }
     }
 
@@ -2574,11 +2626,36 @@ impl AiService {
     }
 
     /// 把模型返回的工具调用交给共享工具层执行；任何失败都转成模型可读的工具结果文本。
-    fn execute_tool_call(&self, session_id: i64, call: &ToolCall) -> String {
+    ///
+    /// 会产生震动的工具（vibrate/wave/stop）只校验并排队，等最终回复显示后再由前端确认执行；
+    /// 只读记忆表工具与 get_status 仍立即执行，便于模型继续推理。
+    fn execute_tool_call(
+        &self,
+        session_id: i64,
+        call: &ToolCall,
+        pending_controls: &mut Vec<PendingControl>,
+    ) -> String {
         let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
             if memory::is_memory_read_tool(&call.function.name) {
                 let conn = self.inner.conn.lock().unwrap();
                 memory::execute_memory_read_tool(&conn, session_id, &call.function.name, &args)
+            } else if is_deferred_control_tool(&call.function.name) {
+                validate_toy_tool(&call.function.name, &args)?;
+                if matches!(call.function.name.as_str(), "vibrate" | "wave")
+                    && !self.inner.device.is_connected()
+                {
+                    return Err(format!("设备未连接，无法执行 {}", call.function.name));
+                }
+                pending_controls.push(PendingControl {
+                    name: call.function.name.clone(),
+                    args,
+                });
+                Ok(json!({
+                    "ok": true,
+                    "queued": true,
+                    "action": call.function.name,
+                    "note": "将在回复显示后执行"
+                }))
             } else {
                 execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)
             }
@@ -2599,7 +2676,7 @@ impl AiService {
         history: &[MessageRow],
         current_input: &str,
         cancel: Arc<AtomicBool>,
-    ) -> Result<ChatResult, String> {
+    ) -> Result<ToolLoopOutcome, String> {
         let skill = read_skill(&self.inner.config_path);
         let conversation: Vec<ChatMessage> = history
             .iter()
@@ -2622,13 +2699,17 @@ impl AiService {
         let mut messages = base.messages;
         let mut accumulated = String::new();
         let mut rounds = 0usize;
+        let mut pending_controls = Vec::new();
 
         loop {
             if cancel.load(Ordering::SeqCst) {
-                return Ok(ChatResult {
-                    content: accumulated,
-                    cancelled: true,
-                    ..Default::default()
+                return Ok(ToolLoopOutcome {
+                    result: ChatResult {
+                        content: accumulated,
+                        cancelled: true,
+                        ..Default::default()
+                    },
+                    pending_controls: Vec::new(),
                 });
             }
             let request = ChatRequest {
@@ -2641,20 +2722,26 @@ impl AiService {
             let result = self.stream_request(session_id, request_id, request, cancel.clone())?;
             accumulated.push_str(&result.content);
             if result.cancelled {
-                // 中断时不提交不完整的工具调用。
-                return Ok(ChatResult {
-                    content: accumulated,
-                    cancelled: true,
-                    finish_reason: result.finish_reason,
-                    tool_calls: Vec::new(),
+                // 中断时不提交不完整的工具调用，也不执行已排队的设备控制。
+                return Ok(ToolLoopOutcome {
+                    result: ChatResult {
+                        content: accumulated,
+                        cancelled: true,
+                        finish_reason: result.finish_reason,
+                        tool_calls: Vec::new(),
+                    },
+                    pending_controls: Vec::new(),
                 });
             }
             if result.tool_calls.is_empty() {
-                return Ok(ChatResult {
-                    content: accumulated,
-                    cancelled: false,
-                    finish_reason: result.finish_reason,
-                    tool_calls: Vec::new(),
+                return Ok(ToolLoopOutcome {
+                    result: ChatResult {
+                        content: accumulated,
+                        cancelled: false,
+                        finish_reason: result.finish_reason,
+                        tool_calls: Vec::new(),
+                    },
+                    pending_controls,
                 });
             }
             rounds += 1;
@@ -2664,10 +2751,13 @@ impl AiService {
                 ));
             }
             if cancel.load(Ordering::SeqCst) {
-                return Ok(ChatResult {
-                    content: accumulated,
-                    cancelled: true,
-                    ..Default::default()
+                return Ok(ToolLoopOutcome {
+                    result: ChatResult {
+                        content: accumulated,
+                        cancelled: true,
+                        ..Default::default()
+                    },
+                    pending_controls: Vec::new(),
                 });
             }
             messages.push(ChatMessage {
@@ -2678,13 +2768,17 @@ impl AiService {
             });
             for call in &result.tool_calls {
                 if cancel.load(Ordering::SeqCst) {
-                    return Ok(ChatResult {
-                        content: accumulated,
-                        cancelled: true,
-                        ..Default::default()
+                    return Ok(ToolLoopOutcome {
+                        result: ChatResult {
+                            content: accumulated,
+                            cancelled: true,
+                            ..Default::default()
+                        },
+                        pending_controls: Vec::new(),
                     });
                 }
-                let tool_content = self.execute_tool_call(session_id, call);
+                let tool_content =
+                    self.execute_tool_call(session_id, call, &mut pending_controls);
                 messages.push(ChatMessage {
                     role: "tool".into(),
                     content: tool_content,
@@ -2792,7 +2886,7 @@ impl AiService {
             Ok(rows) => rows,
             Err(err) => return finish_error(err),
         };
-        let result = self.run_tool_loop(
+        let outcome = self.run_tool_loop(
             session_id,
             &request_id,
             &cfg,
@@ -2801,9 +2895,9 @@ impl AiService {
             &content,
             cancel,
         );
-        match result {
-            Ok(result) if result.cancelled => {
-                let partial = result.content;
+        match outcome {
+            Ok(outcome) if outcome.result.cancelled => {
+                let partial = outcome.result.content;
                 let assistant_id = if partial.is_empty() {
                     None
                 } else {
@@ -2825,12 +2919,14 @@ impl AiService {
                 });
                 self.messages(session_id)
             }
-            Ok(result) => {
+            Ok(outcome) => {
+                let result = outcome.result;
                 let assistant_id =
                     match self.insert_message(session_id, "assistant", &result.content) {
                         Ok(id) => id,
                         Err(err) => return finish_error(err),
                     };
+                self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
                 self.maybe_schedule_auto_update(session_id);
                 self.end_generation(session_id, token);
                 self.inner.events.emit(AiEvent::Done {
@@ -2898,7 +2994,7 @@ impl AiService {
         ) {
             return finish_error(err);
         }
-        let result = self.run_tool_loop(
+        let outcome = self.run_tool_loop(
             session_id,
             &request_id,
             &cfg,
@@ -2907,9 +3003,9 @@ impl AiService {
             &current_input,
             cancel,
         );
-        match result {
-            Ok(result) if result.cancelled => {
-                let partial = result.content;
+        match outcome {
+            Ok(outcome) if outcome.result.cancelled => {
+                let partial = outcome.result.content;
                 if partial.is_empty() {
                     self.end_generation(session_id, token);
                     self.inner.events.emit(AiEvent::Done {
@@ -2935,10 +3031,12 @@ impl AiService {
                 });
                 self.messages(session_id)
             }
-            Ok(result) => {
+            Ok(outcome) => {
+                let result = outcome.result;
                 if let Err(err) = self.update_message_content(old_message.id, &result.content) {
                     return finish_error(err);
                 }
+                self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
                 self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
                 self.inner.events.emit(AiEvent::Done {
@@ -2954,8 +3052,41 @@ impl AiService {
         }
     }
 
+    /// 在最终回复已显示后，执行主模型排队等待的设备控制工具。
+    pub fn apply_pending_controls(
+        &self,
+        session_id: i64,
+        request_id: &str,
+    ) -> Result<Value, String> {
+        let request_id = required(request_id, "请求标识不能为空")?;
+        let pending = {
+            let mut map = self.inner.pending_controls.lock().unwrap();
+            match map.get(&session_id) {
+                Some(item) if item.request_id == request_id => map.remove(&session_id).unwrap(),
+                _ => return Ok(json!({"ok": true, "applied": 0, "results": []})),
+            }
+        };
+        let mut results = Vec::new();
+        for action in pending.actions {
+            let result = execute_toy_tool(self.inner.device.as_ref(), &action.name, &action.args);
+            let value = match result {
+                Ok(value) => value,
+                Err(err) => json!({"ok": false, "error": err}),
+            };
+            self.inner.events.emit(AiEvent::ControlApplied {
+                session_id,
+                request_id: request_id.clone(),
+                action: action.name,
+                result: value.clone(),
+            });
+            results.push(value);
+        }
+        Ok(json!({"ok": true, "applied": results.len(), "results": results}))
+    }
+
     /// 请求中止当前生成；已生成的部分由发送流程保留。没有生成时安全返回。
     pub fn stop_generation(&self, session_id: i64) -> Result<Value, String> {
+        self.clear_pending_controls(session_id);
         let stopped = {
             let active = self.inner.active.lock().unwrap();
             match active.get(&session_id) {
@@ -4194,12 +4325,8 @@ mod tests {
         assert_eq!(count, 2, "tool messages must stay transient");
         assert_eq!(
             device.calls(),
-            vec![
-                DeviceCall::Vibrate(30),
-                DeviceCall::Wave(vec![(40.0, 2.0)], true),
-                DeviceCall::Status,
-                DeviceCall::Stop,
-            ]
+            vec![DeviceCall::Status],
+            "device controls must wait until the reply is displayed"
         );
 
         let requests = model.requests();
@@ -4224,9 +4351,9 @@ mod tests {
         );
         assert_eq!(second.messages[3].role, "tool");
         assert_eq!(second.messages[3].tool_call_id.as_deref(), Some("call_1"));
-        assert!(second.messages[3].content.contains("\"ok\":true"));
+        assert!(second.messages[3].content.contains("\"queued\":true"));
         assert_eq!(second.messages[4].tool_call_id.as_deref(), Some("call_2"));
-        assert!(second.messages[4].content.contains("\"steps\":1"));
+        assert!(second.messages[4].content.contains("\"queued\":true"));
         assert_eq!(requests[2].messages.len(), 8);
         assert_eq!(requests[2].messages[5].role, "assistant");
         assert_eq!(requests[2].messages[5].content, "然后");
@@ -4247,6 +4374,23 @@ mod tests {
             sink.events().last(),
             Some(AiEvent::Done { content, cancelled: false, .. }) if content == "先这样然后完成。"
         ));
+
+        let applied = svc.apply_pending_controls(sid, "req-tools").unwrap();
+        assert_eq!(applied["applied"], 3);
+        assert_eq!(
+            device.calls(),
+            vec![
+                DeviceCall::Status,
+                DeviceCall::Vibrate(30),
+                DeviceCall::Wave(vec![(40.0, 2.0)], true),
+                DeviceCall::Stop,
+            ]
+        );
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            AiEvent::ControlApplied { action, result, .. }
+                if action == "vibrate" && result["ok"] == true
+        )));
 
         // 重新打开后仍只有用户与最终 AI 消息。
         let reopened = service(&env);
@@ -4345,7 +4489,7 @@ mod tests {
                 ("assistant".into(), "我继续陪你说话".into())
             ]
         );
-        assert_eq!(device.calls(), vec![DeviceCall::Stop]);
+        assert!(device.calls().is_empty(), "queued stop must wait for reply display");
         let second = &model.requests()[1];
         let tool_messages: Vec<&ChatMessage> = second
             .messages
@@ -4360,6 +4504,10 @@ mod tests {
         assert_eq!(status["connected"], false);
         let stopped: Value = serde_json::from_str(&tool_messages[3].content).unwrap();
         assert_eq!(stopped["ok"], true);
+        assert_eq!(stopped["queued"], true);
+        let applied = svc.apply_pending_controls(sid, "req-disconnected").unwrap();
+        assert_eq!(applied["applied"], 1);
+        assert_eq!(device.calls(), vec![DeviceCall::Stop]);
     }
 
     #[test]
@@ -4377,7 +4525,7 @@ mod tests {
             },
             Script::Chunks(vec!["设备有点问题，但不影响剧情".into()]),
         ];
-        let (svc, model, _) = chat_service_with_device(&env, scripts, device);
+        let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
         let (sid, _, _) = seed_session(&svc);
 
         let snapshot = svc.send_message(sid, "继续", "req-ble-fail").unwrap();
@@ -4396,7 +4544,7 @@ mod tests {
             .collect();
         assert_eq!(tool_messages.len(), 2);
         assert!(
-            tool_messages[0].content.contains("BLE 写入失败"),
+            tool_messages[0].content.contains("\"queued\":true"),
             "{}",
             tool_messages[0].content
         );
@@ -4405,6 +4553,15 @@ mod tests {
             "{}",
             tool_messages[1].content
         );
+        let applied = svc.apply_pending_controls(sid, "req-ble-fail").unwrap();
+        assert_eq!(applied["applied"], 1);
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            AiEvent::ControlApplied { action, result, .. }
+                if action == "vibrate"
+                    && result["ok"] == false
+                    && result["error"].as_str().unwrap_or("").contains("BLE 写入失败")
+        )));
     }
 
     #[test]
@@ -4429,6 +4586,9 @@ mod tests {
             ]
         );
         assert_eq!(model.requests().len(), 21);
+        assert!(device.calls().is_empty(), "queued controls wait for reply display");
+        let applied = svc.apply_pending_controls(sid, "req-20-ok").unwrap();
+        assert_eq!(applied["applied"], 20);
         assert_eq!(device.calls().len(), 20);
 
         let env = TempEnv::new("tools-cap-fail");
@@ -4444,13 +4604,56 @@ mod tests {
         let err = svc.send_message(sid, "开始", "req-21-fail").unwrap_err();
         assert!(err.contains("20") && err.contains("工具调用"), "{err}");
         assert_eq!(model.requests().len(), 21);
-        assert_eq!(device.calls().len(), 20);
+        assert!(device.calls().is_empty(), "failed generation must discard queued controls");
         assert!(contents(&svc.messages(sid).unwrap()).is_empty());
         assert!(matches!(
             sink.events().last(),
             Some(AiEvent::Error { request_id, message, .. })
                 if request_id == "req-21-fail" && message == &err
         ));
+    }
+
+    #[test]
+    fn vibrate_seconds_uses_timed_wave_and_rejects_under_ten_seconds() {
+        let env = TempEnv::new("tools-vibrate-seconds");
+        let device = Arc::new(RecordingDevice::new());
+        let scripts = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![
+                    tool_call("c1", "vibrate", "{\"level\":30,\"seconds\":15}"),
+                    tool_call("c2", "vibrate", "{\"level\":30,\"seconds\":5}"),
+                ],
+            },
+            Script::Chunks(vec!["回复".into()]),
+        ];
+        let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
+        let (sid, _, _) = seed_session(&svc);
+
+        svc.send_message(sid, "开始", "req-vib-sec").unwrap();
+        assert!(device.calls().is_empty());
+        let second = &model.requests()[1];
+        let tool_messages: Vec<&ChatMessage> = second
+            .messages
+            .iter()
+            .filter(|message| message.role == "tool")
+            .collect();
+        assert_eq!(tool_messages.len(), 2);
+        assert!(tool_messages[0].content.contains("\"queued\":true"));
+        assert!(tool_messages[1].content.contains("seconds"));
+        assert!(tool_messages[1].content.contains("10"));
+
+        let applied = svc.apply_pending_controls(sid, "req-vib-sec").unwrap();
+        assert_eq!(applied["applied"], 1);
+        assert_eq!(
+            device.calls(),
+            vec![DeviceCall::Wave(vec![(60.0, 15.0)], false)]
+        );
+        assert!(sink.events().iter().any(|event| matches!(
+            event,
+            AiEvent::ControlApplied { action, result, .. }
+                if action == "vibrate" && result["seconds"].as_f64() == Some(15.0)
+        )));
     }
 
     #[test]

@@ -1853,11 +1853,13 @@ async function runPhase2(ctx, ids) {
   const toolMainReqs = mainRequests(fake, logBeforeTool);
   assert(toolMainReqs.length === 2, `tool call loop made 2 main requests, got ${toolMainReqs.length}`);
   eq(toolMainReqs[0].last_user, TOOL_TEXT, "tool call initiated from tool test message");
-  assert(toolMainReqs[1].tool_results.length === 2, "second main request carries 2 tool results");
+  assert(toolMainReqs[1].tool_results.length === 3, "second main request carries 3 tool results");
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("设备未连接")), "vibrate tool result readable 设备未连接");
   assert(toolMainReqs[1].tool_results.some((t) => t.includes("tables")), "table_list read-only tool result returned tables");
+  assert(toolMainReqs[1].tool_results.some((t) => t.includes("\"queued\":true")), "stop tool result queued until reply display");
   assert(toolMainReqs[1].tools.join(",") === "vibrate,wave,stop,get_status,table_list,table_describe,table_read", "main tools remain read-only on followup");
-  step("main model toy tool call + readable disconnected tool result", "vibrate 设备未连接 + table_list ok");
+  await waitExpr(main, `!document.getElementById('aiControlStatus').hidden && document.getElementById('aiControlStatus').dataset.tone === 'ok' && document.getElementById('aiControlText').textContent.includes('已停止')`, 5000, "AI control status bar shows applied stop after reply");
+  step("main model toy tool call + readable disconnected tool result", "vibrate 设备未连接 + table_list ok + deferred stop applied");
 
   // ---- Manual memory update tool upsert + DB verification ----
   const logBeforeManual = fake.requests.length;

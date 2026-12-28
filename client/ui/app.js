@@ -110,6 +110,8 @@
   const aiUsageSegments = $("aiUsageSegments");
   const aiCompressionBar = $("aiCompressionBar");
   const aiCompressionStatus = $("aiCompressionStatus");
+  const aiControlStatus = $("aiControlStatus");
+  const aiControlText = $("aiControlText");
   const aiContextBudget = $("aiContextBudget");
   const aiContextBudgetSaveBtn = $("aiContextBudgetSaveBtn");
   const aiContextBudgetSaved = $("aiContextBudgetSaved");
@@ -236,6 +238,7 @@
   let aiUsageToken = 0;
   let aiUsageExpanded = false;
   let aiUsageInputTimer = null;
+  let aiControlState = null;
   const aiMemoryStatusBySession = new Map();
   const aiCompressionStatusBySession = new Map();
 
@@ -952,6 +955,74 @@
     }
   }
 
+  function renderAiControlStatus(deviceState) {
+    if (!aiControlState) {
+      aiControlStatus.hidden = true;
+      aiControlText.textContent = "";
+      aiControlStatus.dataset.tone = "";
+      return;
+    }
+    aiControlStatus.hidden = false;
+    const control = aiControlState;
+    if (control.error) {
+      aiControlStatus.dataset.tone = "error";
+      aiControlText.textContent = `控制失败：${control.error}`;
+      return;
+    }
+    const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
+    if (control.action === "stop") {
+      aiControlStatus.dataset.tone = "ok";
+      aiControlText.textContent = "已停止";
+      return;
+    }
+    if (control.action === "vibrate") {
+      const level = Number(control.level);
+      const seconds = Number(control.seconds);
+      if (Number.isFinite(seconds) && seconds > 0) {
+        if (wave.active) {
+          aiControlStatus.dataset.tone = "ok";
+          aiControlText.textContent = `震动中 · 强度 ${level} / 50 · 剩余 ${Math.max(0, Math.ceil(Number(wave.remaining) || 0))} 秒`;
+        } else {
+          aiControlStatus.dataset.tone = "ok";
+          aiControlText.textContent = `震动已结束 · 强度 ${level} / 50`;
+        }
+      } else {
+        aiControlStatus.dataset.tone = "ok";
+        aiControlText.textContent = `震动中 · 强度 ${level} / 50`;
+      }
+      return;
+    }
+    if (control.action === "wave") {
+      if (wave.active) {
+        aiControlStatus.dataset.tone = "ok";
+        const loopText = wave.loop ? " · 循环" : "";
+        aiControlText.textContent = `波形播放中 · 第 ${wave.index}/${wave.total} 步 · 强度 ${Math.round(Number(wave.strength) || 0)}% · 剩余 ${Math.max(0, Math.ceil(Number(wave.remaining) || 0))} 秒${loopText}`;
+      } else {
+        aiControlStatus.dataset.tone = "ok";
+        aiControlText.textContent = "波形已结束";
+      }
+      return;
+    }
+    aiControlStatus.hidden = true;
+  }
+
+  function handleControlApplied(payload) {
+    const result = (payload && payload.result) || {};
+    if (result.ok === false) {
+      aiControlState = {
+        action: payload.action,
+        error: result.error || "设备控制失败",
+      };
+    } else {
+      aiControlState = {
+        action: payload.action,
+        level: result.level,
+        seconds: result.seconds,
+      };
+    }
+    renderAiControlStatus(state);
+  }
+
   function setAiCompressionStatus(sessionId, next) {
     if (sessionId == null) return;
     const key = String(sessionId);
@@ -1228,6 +1299,10 @@
     }
     if (typeof payload.type === "string" && payload.type.startsWith("compression_")) {
       handleCompressionEvent(payload);
+      return;
+    }
+    if (payload.type === "control_applied") {
+      handleControlApplied(payload);
       return;
     }
     if (payload.type !== "delta") return;
@@ -1512,6 +1587,9 @@
       }
       renderAiMessages(snapshot.messages);
       void refreshUsage();
+      void api.ai_apply_pending_controls(session.id, requestId).catch((err) => {
+        console.error(err);
+      });
       return true;
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return false;
@@ -1605,6 +1683,9 @@
         updateChatControls();
       }
       void refreshUsage();
+      void api.ai_apply_pending_controls(session.id, requestId).catch((err) => {
+        console.error(err);
+      });
     } catch (err) {
       if (aiCurrentRequestId !== requestId) return;
       aiClearGenerationState();
@@ -2478,6 +2559,7 @@
     const waveActive = Boolean(wave.active);
     const manualEnabled = connected && !soundOn && !waveActive;
     tabControl.classList.toggle("is-running", waveActive || soundOn);
+    renderAiControlStatus(s);
 
     levelSlider.disabled = !manualEnabled;
     applyBtn.disabled = !manualEnabled;
@@ -2651,6 +2733,8 @@
       ai_stop: (sessionId) => invoke("ai_stop", { sessionId }),
       ai_regenerate: (sessionId, requestId) =>
         invoke("ai_regenerate", { sessionId, requestId }),
+      ai_apply_pending_controls: (sessionId, requestId) =>
+        invoke("ai_apply_pending_controls", { sessionId, requestId }),
       memory_open_window: (sessionId) => invoke("memory_open_window", { sessionId }),
       ai_update_memory: (sessionId, requestId) =>
         invoke("ai_update_memory", { sessionId, requestId }),

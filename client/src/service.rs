@@ -229,7 +229,39 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
 
     let action = match path.as_str() {
         "/vibrate" => match body.get("level").and_then(Value::as_i64) {
-            Some(level) if (0..=50).contains(&level) => Action::Vibrate(level),
+            Some(level) if (0..=50).contains(&level) => match body.get("seconds") {
+                None | Some(Value::Null) => Action::Vibrate(level),
+                Some(Value::Number(number)) => {
+                    let seconds = number
+                        .as_f64()
+                        .filter(|value| value.is_finite() && *value >= 10.0);
+                    match seconds {
+                        Some(seconds) => Action::Wave(
+                            vec![wave::WaveStep {
+                                strength: level as f64 * 2.0,
+                                seconds,
+                            }],
+                            false,
+                        ),
+                        None => {
+                            respond(
+                                request,
+                                400,
+                                json!({"ok": false, "error": "\"seconds\" 必须是 >= 10 的数字"}),
+                            );
+                            return;
+                        }
+                    }
+                }
+                Some(_) => {
+                    respond(
+                        request,
+                        400,
+                        json!({"ok": false, "error": "\"seconds\" 必须是 >= 10 的数字"}),
+                    );
+                    return;
+                }
+            },
             _ => {
                 respond(
                     request,
@@ -845,8 +877,18 @@ mod tests {
             vec![BackendCall::Vibrate(30), BackendCall::Status]
         );
 
+        let (status, _) = post("/vibrate", r#"{"level":30,"seconds":15}"#);
+        assert_eq!(status, 200);
+        assert!(server
+            .backend
+            .calls()
+            .contains(&BackendCall::Wave(vec![(60.0, 15.0)], false)));
+
         for bad in [
             r#"{"level":-1}"#,
+            r#"{"level":30,"seconds":5}"#,
+            r#"{"level":30,"seconds":"15"}"#,
+            r#"{"level":30,"seconds":0}"#,
             r#"{"level":51}"#,
             r#"{"level":10.5}"#,
             r#"{"level":"10"}"#,

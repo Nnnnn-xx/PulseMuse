@@ -213,6 +213,11 @@ export async function startFakeOpenAI(options = {}) {
           name: "table_list",
           arguments: "{}",
         },
+        {
+          id: "call_stop_1",
+          name: "stop",
+          arguments: "{}",
+        },
       ]);
       return;
     }
