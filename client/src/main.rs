@@ -128,6 +128,39 @@ fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String
 }
 
 #[tauri::command]
+fn ai_set_memory_schedule(
+    ai: State<'_, AiService>,
+    auto_interval_layers: i64,
+    auto_ref_layers: i64,
+) -> Result<Value, String> {
+    ai.set_memory_schedule(auto_interval_layers, auto_ref_layers)
+}
+
+#[tauri::command]
+fn ai_memory_state(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
+    ai.memory_schedule_state(session_id)
+}
+
+#[tauri::command]
+async fn ai_retry_memory(
+    ai: State<'_, AiService>,
+    session_id: i64,
+    request_id: String,
+) -> Result<Value, String> {
+    let service = ai.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        service.retry_memory_update(session_id, &request_id)
+    })
+    .await
+    .map_err(|e| format!("重试记忆整理失败：{e}"))?
+}
+
+#[tauri::command]
+fn ai_skip_memory(ai: State<'_, AiService>, session_id: i64) -> Result<Value, String> {
+    ai.skip_pending_memory_update(session_id)
+}
+
+#[tauri::command]
 fn persona_create(ai: State<'_, AiService>, name: String, content: String) -> Result<Value, String> {
     ai.create_persona(&name, &content)
 }
@@ -402,6 +435,10 @@ fn main() {
             ai_set_memory_model,
             ai_copy_main_model_to_memory,
             ai_set_skill,
+            ai_set_memory_schedule,
+            ai_memory_state,
+            ai_retry_memory,
+            ai_skip_memory,
             persona_create,
             persona_update,
             persona_delete,

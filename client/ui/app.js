@@ -95,6 +95,11 @@
   const aiMemoryUpdateBtn = $("aiMemoryUpdateBtn");
   const aiMemoryUpdateStatus = $("aiMemoryUpdateStatus");
   const aiMemoryRetryBtn = $("aiMemoryRetryBtn");
+  const aiMemorySkipBtn = $("aiMemorySkipBtn");
+  const aiMemoryIntervalLayers = $("aiMemoryIntervalLayers");
+  const aiMemoryRefLayers = $("aiMemoryRefLayers");
+  const aiMemoryScheduleSaveBtn = $("aiMemoryScheduleSaveBtn");
+  const aiMemoryScheduleSaved = $("aiMemoryScheduleSaved");
   const aiPersonaList = $("aiPersonaList");
   const aiPersonaAdd = $("aiPersonaAdd");
   const aiPersonaEditor = $("aiPersonaEditor");
@@ -184,6 +189,8 @@
     main_model: { base_url: "", model: "", api_key: "" },
     memory_model: { base_url: "", model: "", api_key: "" },
     skill: "",
+    auto_interval_layers: 2,
+    auto_ref_layers: 3,
     personas: [],
     worldbooks: [],
     sessions: [],
@@ -208,6 +215,10 @@
   let aiMemoryBusy = false;
   let aiMemorySessionId = null;
   let aiMemoryRequestId = null;
+  let aiMemoryRetryRequestId = null;
+  let aiMemorySkipBusy = false;
+  let aiPendingSendText = null;
+  let aiPendingSendSessionId = null;
   const aiMemoryStatusBySession = new Map();
 
   for (let m = 1; m <= 10; m++) {
@@ -544,6 +555,10 @@
     const mm = (raw && raw.main_model) || {};
     const mem = (raw && raw.memory_model) || {};
     const list = (value) => (Array.isArray(value) ? value : []);
+    const positiveInt = (value, fallback) => {
+      const n = Number(value);
+      return Number.isInteger(n) && n >= 1 ? n : fallback;
+    };
     return {
       main_model: {
         base_url: typeof mm.base_url === "string" ? mm.base_url : "",
@@ -556,6 +571,8 @@
         api_key: typeof mem.api_key === "string" ? mem.api_key : "",
       },
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
+      auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
+      auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
       personas: list(raw && raw.personas),
       worldbooks: list(raw && raw.worldbooks),
       sessions: list(raw && raw.sessions),
@@ -833,6 +850,62 @@
     return `记忆表更新成功：${rounds} 轮工具调用，新增 ${inserted} 行，更新 ${updated} 行，删除 ${deleted} 行`;
   }
 
+  function activeMemoryStatus() {
+    const session = activeAiSession();
+    if (!session) return null;
+    return aiMemoryStatusBySession.get(String(session.id)) || null;
+  }
+
+  function statusFromMemoryState(ms) {
+    if (!ms || typeof ms !== "object") return null;
+    const lastError = typeof ms.last_error === "string" ? ms.last_error : "";
+    if (ms.state === "running" || ms.state === "pending") {
+      return {
+        tone: "busy",
+        text: "正在整理记忆…",
+        retry: false,
+        skip: false,
+        auto: true,
+        autoFailure: false,
+      };
+    }
+    if (ms.state === "failed") {
+      return {
+        tone: "error",
+        text: lastError.startsWith("记忆整理失败")
+          ? lastError
+          : `记忆整理失败：${lastError || "未知错误"}`,
+        retry: true,
+        skip: true,
+        auto: true,
+        autoFailure: true,
+      };
+    }
+    if (lastError) {
+      return {
+        tone: "error",
+        text: lastError.startsWith("记忆表更新失败")
+          ? lastError
+          : `记忆表更新失败：${lastError}`,
+        retry: true,
+        skip: false,
+        auto: false,
+        autoFailure: false,
+      };
+    }
+    if (ms.last_summary && typeof ms.last_summary === "object") {
+      return {
+        tone: "ok",
+        text: formatMemorySummary(ms.last_summary),
+        retry: false,
+        skip: false,
+        auto: true,
+        autoFailure: false,
+      };
+    }
+    return null;
+  }
+
   function updateMemoryControls() {
     const session = activeAiSession();
     const hasSession = Boolean(session);
@@ -843,21 +916,32 @@
       aiMemoryUpdateStatus.textContent = "";
       aiMemoryUpdateStatus.dataset.tone = "";
       aiMemoryRetryBtn.hidden = true;
+      aiMemorySkipBtn.hidden = true;
       return;
     }
     const sessionKey = String(session.id);
     const busyHere =
       aiMemoryBusy && aiMemorySessionId != null && String(aiMemorySessionId) === sessionKey;
-    aiMemoryUpdateBtn.disabled = !aiReady || aiMemoryBusy;
+    const status = aiMemoryStatusBySession.get(sessionKey);
+    const busy = aiMemoryBusy || aiMemorySkipBusy;
+    const statusBusy = Boolean(status && status.tone === "busy");
+    aiMemoryUpdateBtn.disabled = !aiReady || busy || statusBusy;
     aiMemoryUpdateBtn.textContent = busyHere ? "正在更新记忆表…" : "立即更新记忆表";
-    let status = aiMemoryStatusBySession.get(sessionKey);
-    if (aiMemoryBusy && !busyHere) {
-      status = { tone: "busy", text: "其他会话正在更新记忆表…", retry: false };
+    if (aiMemorySkipBusy) {
+      aiMemoryUpdateStatus.dataset.tone = "busy";
+      aiMemoryUpdateStatus.textContent = "正在跳过并继续发送…";
+    } else if (aiMemoryBusy && !busyHere) {
+      aiMemoryUpdateStatus.dataset.tone = "busy";
+      aiMemoryUpdateStatus.textContent = "其他会话正在整理记忆…";
+    } else {
+      aiMemoryUpdateStatus.dataset.tone = status ? status.tone : "";
+      aiMemoryUpdateStatus.textContent = status ? status.text : "";
     }
-    aiMemoryUpdateStatus.dataset.tone = status ? status.tone : "";
-    aiMemoryUpdateStatus.textContent = status ? status.text : "";
-    aiMemoryRetryBtn.hidden = !(status && status.retry && !aiMemoryBusy);
-    aiMemoryRetryBtn.disabled = !aiReady || aiMemoryBusy;
+    aiMemoryRetryBtn.textContent = status && status.autoFailure ? "重试更新" : "重试";
+    aiMemoryRetryBtn.hidden = !(status && status.retry && !busy);
+    aiMemoryRetryBtn.disabled = !aiReady || busy;
+    aiMemorySkipBtn.hidden = !(status && status.skip && status.autoFailure && !busy);
+    aiMemorySkipBtn.disabled = !aiReady || busy;
   }
 
   function updateChatControls() {
@@ -915,30 +999,62 @@
   function handleMemoryUpdateEvent(payload) {
     const sessionId = payload.session_id;
     if (sessionId == null) return;
+    const requestId = typeof payload.request_id === "string" ? payload.request_id : "";
+    const isAuto = requestId.startsWith("auto-");
+    const isRetry = Boolean(aiMemoryRetryRequestId && requestId === aiMemoryRetryRequestId);
+    const autoLike = isAuto || isRetry;
     if (payload.type === "memory_update_started") {
-      setAiMemoryStatus(sessionId, { tone: "busy", text: "正在更新记忆表…", retry: false });
+      if (isAuto) {
+        setAiMemoryStatus(sessionId, {
+          tone: "busy",
+          text: "正在整理记忆…",
+          retry: false,
+          skip: false,
+          auto: true,
+          autoFailure: false,
+        });
+      } else if (isRetry) {
+        setAiMemoryStatus(sessionId, {
+          tone: "busy",
+          text: "正在重试整理记忆…",
+          retry: false,
+          skip: false,
+          auto: true,
+          autoFailure: true,
+        });
+      } else {
+        setAiMemoryStatus(sessionId, {
+          tone: "busy",
+          text: "正在更新记忆表…",
+          retry: false,
+          skip: false,
+          auto: false,
+          autoFailure: false,
+        });
+      }
     } else if (payload.type === "memory_update_succeeded") {
       setAiMemoryStatus(sessionId, {
         tone: "ok",
         text: formatMemorySummary(payload),
         retry: false,
+        skip: false,
+        auto: autoLike,
+        autoFailure: false,
       });
-      if (aiMemoryBusy && payload.request_id === aiMemoryRequestId) {
-        aiMemoryBusy = false;
-        aiMemorySessionId = null;
-        aiMemoryRequestId = null;
-      }
     } else if (payload.type === "memory_update_failed") {
+      const message = payload.message || "未知错误";
       setAiMemoryStatus(sessionId, {
         tone: "error",
-        text: `记忆表更新失败：${payload.message || "未知错误"}`,
+        text: autoLike
+          ? String(message).startsWith("记忆整理失败")
+            ? message
+            : `记忆整理失败：${message}`
+          : `记忆表更新失败：${message}`,
         retry: true,
+        skip: autoLike,
+        auto: autoLike,
+        autoFailure: autoLike,
       });
-      if (aiMemoryBusy && payload.request_id === aiMemoryRequestId) {
-        aiMemoryBusy = false;
-        aiMemorySessionId = null;
-        aiMemoryRequestId = null;
-      }
     }
     updateChatControls();
   }
@@ -977,19 +1093,28 @@
   }
 
   async function updateAiMemory() {
-    if (!api || aiMemoryBusy) return;
+    if (!api || aiMemoryBusy || aiMemorySkipBusy) return;
     const session = activeAiSession();
     if (!session) return;
+    const currentStatus = aiMemoryStatusBySession.get(String(session.id));
+    if (currentStatus && currentStatus.tone === "busy") return;
     hideAiError();
     const requestId = `mem-${Date.now().toString(36)}-${++aiRequestSeq}`;
     await ensureAiEvents();
-    if (aiMemoryBusy) return;
+    if (aiMemoryBusy || aiMemorySkipBusy) return;
     const current = activeAiSession();
     if (!current || String(current.id) !== String(session.id)) return;
     aiMemoryBusy = true;
     aiMemorySessionId = session.id;
     aiMemoryRequestId = requestId;
-    setAiMemoryStatus(session.id, { tone: "busy", text: "正在更新记忆表…", retry: false });
+    setAiMemoryStatus(session.id, {
+      tone: "busy",
+      text: "正在更新记忆表…",
+      retry: false,
+      skip: false,
+      auto: false,
+      autoFailure: false,
+    });
     updateChatControls();
     try {
       const result = await api.ai_update_memory(session.id, requestId);
@@ -998,6 +1123,9 @@
           tone: "ok",
           text: formatMemorySummary(result),
           retry: false,
+          skip: false,
+          auto: false,
+          autoFailure: false,
         });
         aiMemoryBusy = false;
         aiMemorySessionId = null;
@@ -1005,10 +1133,16 @@
       }
     } catch (err) {
       if (aiMemoryRequestId === requestId) {
+        const message = errText(err);
         setAiMemoryStatus(session.id, {
           tone: "error",
-          text: `记忆表更新失败：${errText(err)}`,
+          text: message.startsWith("记忆表更新失败")
+            ? message
+            : `记忆表更新失败：${message}`,
           retry: true,
+          skip: false,
+          auto: false,
+          autoFailure: false,
         });
         aiMemoryBusy = false;
         aiMemorySessionId = null;
@@ -1019,19 +1153,159 @@
     }
   }
 
-  async function sendAiMessage() {
-    if (!api || aiGenerating) return;
+  function memoryFailureText(message) {
+    const text = String(message || "未知错误");
+    return text.startsWith("记忆整理失败") ? text : `记忆整理失败：${text}`;
+  }
+
+  async function retryAiMemoryUpdate() {
+    if (!api || aiMemoryBusy || aiMemorySkipBusy) return;
     const session = activeAiSession();
     if (!session) return;
-    const raw = aiInput.value;
+    const sessionKey = String(session.id);
+    const status = aiMemoryStatusBySession.get(sessionKey);
+    if (!status || !status.retry) return;
+    hideAiError();
+    const requestId = `mem-${Date.now().toString(36)}-${++aiRequestSeq}`;
+    await ensureAiEvents();
+    if (aiMemoryBusy || aiMemorySkipBusy) return;
+    const current = activeAiSession();
+    if (!current || String(current.id) !== sessionKey) return;
+    aiMemoryRetryRequestId = requestId;
+    aiMemoryBusy = true;
+    aiMemorySessionId = session.id;
+    aiMemoryRequestId = requestId;
+    setAiMemoryStatus(session.id, {
+      tone: "busy",
+      text: "正在重试整理记忆…",
+      retry: false,
+      skip: false,
+      auto: true,
+      autoFailure: true,
+    });
+    updateChatControls();
+    try {
+      const result = await api.ai_retry_memory(session.id, requestId);
+      if (aiMemoryRequestId === requestId) {
+        setAiMemoryStatus(session.id, {
+          tone: "ok",
+          text: formatMemorySummary(result),
+          retry: false,
+          skip: false,
+          auto: true,
+          autoFailure: false,
+        });
+        aiMemoryBusy = false;
+        aiMemorySessionId = null;
+        aiMemoryRequestId = null;
+        aiMemoryRetryRequestId = null;
+      }
+    } catch (err) {
+      if (aiMemoryRequestId === requestId) {
+        const message = errText(err);
+        setAiMemoryStatus(session.id, {
+          tone: "error",
+          text: memoryFailureText(message),
+          retry: true,
+          skip: true,
+          auto: true,
+          autoFailure: true,
+        });
+        aiMemoryBusy = false;
+        aiMemorySessionId = null;
+        aiMemoryRequestId = null;
+        aiMemoryRetryRequestId = null;
+        showAiError(message);
+      }
+    } finally {
+      updateChatControls();
+    }
+  }
+
+  async function skipAiMemoryUpdate() {
+    if (!api || aiMemorySkipBusy || aiMemoryBusy) return;
+    const session = activeAiSession();
+    if (!session) return;
+    const sessionKey = String(session.id);
+    const status = aiMemoryStatusBySession.get(sessionKey);
+    if (!status || !status.skip) return;
+    const pendingForSession =
+      aiPendingSendSessionId != null &&
+      String(aiPendingSendSessionId) === sessionKey &&
+      typeof aiPendingSendText === "string"
+        ? aiPendingSendText
+        : "";
+    const queuedRaw = pendingForSession || aiInput.value;
+    const queuedText = queuedRaw && queuedRaw.trim() ? queuedRaw : null;
+    hideAiError();
+    aiMemorySkipBusy = true;
+    updateChatControls();
+    try {
+      await api.ai_skip_memory(session.id);
+      if (String(activeAiSessionId) === sessionKey) {
+        setAiMemoryStatus(session.id, {
+          tone: "ok",
+          text: "已跳过本次记忆整理",
+          retry: false,
+          skip: false,
+          auto: true,
+          autoFailure: false,
+        });
+      }
+      if (aiPendingSendSessionId != null && String(aiPendingSendSessionId) === sessionKey) {
+        aiPendingSendText = null;
+        aiPendingSendSessionId = null;
+      }
+    } catch (err) {
+      if (String(activeAiSessionId) === sessionKey) {
+        setAiMemoryStatus(session.id, {
+          tone: "error",
+          text: memoryFailureText(errText(err)),
+          retry: true,
+          skip: true,
+          auto: true,
+          autoFailure: true,
+        });
+        showAiError(errText(err));
+      }
+      aiMemorySkipBusy = false;
+      updateChatControls();
+      return;
+    }
+    aiMemorySkipBusy = false;
+    updateChatControls();
+    if (queuedText && String(activeAiSessionId) === sessionKey) {
+      await sendAiText(queuedText);
+    }
+  }
+
+  async function sendAiText(rawInput) {
+    if (!api || aiGenerating) return false;
+    const session = activeAiSession();
+    if (!session) return false;
+    const raw = typeof rawInput === "string" ? rawInput : aiInput.value;
     const text = raw.trim();
-    if (!text) return;
+    if (!text) return false;
     hideAiError();
     const requestId = nextAiRequestId();
     await ensureAiEvents();
     const current = activeAiSession();
-    if (!current || String(current.id) !== String(session.id) || aiGenerating) return;
+    if (!current || String(current.id) !== String(session.id) || aiGenerating) return false;
 
+    if (
+      aiPendingSendSessionId != null &&
+      String(aiPendingSendSessionId) === String(session.id)
+    ) {
+      aiPendingSendText = null;
+      aiPendingSendSessionId = null;
+    }
+    const beforeStatus = aiMemoryStatusBySession.get(String(session.id));
+    if (beforeStatus && beforeStatus.tone === "busy") {
+      setAiMemoryStatus(session.id, {
+        ...beforeStatus,
+        text: "正在整理记忆…",
+      });
+    }
     aiGenerating = true;
     aiGeneratingSessionId = session.id;
     aiCurrentRequestId = requestId;
@@ -1047,25 +1321,55 @@
 
     try {
       const snapshot = await api.ai_send(session.id, text, requestId);
-      if (aiCurrentRequestId !== requestId) return;
+      if (aiCurrentRequestId !== requestId) return false;
       aiClearGenerationState();
-      if (snapshot && String(snapshot.session_id) === String(activeAiSessionId)) {
-        renderAiMessages(snapshot.messages);
-      } else if (String(activeAiSessionId) === String(session.id)) {
-        await loadAiMessages();
-      } else {
-        updateChatControls();
+      if (!snapshot || String(snapshot.session_id) !== String(activeAiSessionId)) {
+        if (String(activeAiSessionId) === String(session.id)) {
+          await loadAiMessages();
+        } else {
+          updateChatControls();
+        }
+        return true;
       }
+      renderAiMessages(snapshot.messages);
+      return true;
     } catch (err) {
-      if (aiCurrentRequestId !== requestId) return;
+      if (aiCurrentRequestId !== requestId) return false;
       aiClearGenerationState();
-      showAiError(errText(err));
+      const message = errText(err);
+      const statusAfter = aiMemoryStatusBySession.get(String(session.id));
+      const memoryBlocked =
+        message.startsWith("记忆整理失败") ||
+        Boolean(statusAfter && statusAfter.autoFailure);
+      showAiError(message);
       if (String(activeAiSessionId) === String(session.id)) {
         aiInput.value = raw;
+        if (memoryBlocked) {
+          aiPendingSendText = raw;
+          aiPendingSendSessionId = session.id;
+          const failureText = message.startsWith("记忆整理失败")
+            ? message
+            : statusAfter && statusAfter.autoFailure && statusAfter.text
+            ? statusAfter.text
+            : memoryFailureText(message);
+          setAiMemoryStatus(session.id, {
+            tone: "error",
+            text: failureText,
+            retry: true,
+            skip: true,
+            auto: true,
+            autoFailure: true,
+          });
+        }
         await loadAiMessages();
       }
       updateChatControls();
+      return false;
     }
+  }
+
+  function sendAiMessage() {
+    return sendAiText(aiInput.value);
   }
 
   async function regenerateAiMessage() {
@@ -1251,6 +1555,14 @@
       aiSessionSelect.value = String(chosen.id);
       aiSessionSelect.disabled = !aiReady;
     }
+    const sessionKeys = new Set(sessions.map((session) => String(session.id)));
+    for (const key of Array.from(aiMemoryStatusBySession.keys())) {
+      if (!sessionKeys.has(key)) aiMemoryStatusBySession.delete(key);
+    }
+    sessions.forEach((session) => {
+      const status = statusFromMemoryState(session.memory_state);
+      if (status) setAiMemoryStatus(session.id, status);
+    });
     renderAiSessionMeta();
     renderPersonaList();
     renderWorldbookList();
@@ -1301,6 +1613,9 @@
     aiMemoryModel.value = aiState.memory_model.model || "";
     aiMemoryApiKey.value = aiState.memory_model.api_key || "";
     aiMemorySaved.hidden = true;
+    aiMemoryIntervalLayers.value = String(aiState.auto_interval_layers || 2);
+    aiMemoryRefLayers.value = String(aiState.auto_ref_layers || 3);
+    aiMemoryScheduleSaved.hidden = true;
   }
 
   function fillSkillForm() {
@@ -1461,6 +1776,43 @@
       aiMemorySaved.hidden = true;
       hideAiSettingsError();
     });
+  });
+
+  [aiMemoryIntervalLayers, aiMemoryRefLayers].forEach((input) => {
+    input.addEventListener("input", () => {
+      aiMemoryScheduleSaved.hidden = true;
+      hideAiSettingsError();
+    });
+  });
+
+  aiMemoryScheduleSaveBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    const intervalRaw = aiMemoryIntervalLayers.value.trim();
+    const refRaw = aiMemoryRefLayers.value.trim();
+    const interval = Number(intervalRaw);
+    const ref = Number(refRaw);
+    if (!intervalRaw || !Number.isInteger(interval) || interval < 1) {
+      showAiSettingsError("自动整理间隔层数必须为不小于 1 的整数。");
+      return;
+    }
+    if (!refRaw || !Number.isInteger(ref) || ref < 1) {
+      showAiSettingsError("整理参考层数必须为不小于 1 的整数。");
+      return;
+    }
+    aiBusy = true;
+    aiMemoryScheduleSaveBtn.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_set_memory_schedule(interval, ref);
+      if (next) applyAiState(next);
+      fillMemoryModelForm();
+      aiMemoryScheduleSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiMemoryScheduleSaveBtn.disabled = false;
+    }
   });
 
   aiMemorySaveBtn.addEventListener("click", async () => {
@@ -1711,7 +2063,15 @@
     updateAiMemory();
   });
   aiMemoryRetryBtn.addEventListener("click", () => {
-    updateAiMemory();
+    const status = activeMemoryStatus();
+    if (status && status.autoFailure) {
+      retryAiMemoryUpdate();
+    } else {
+      updateAiMemory();
+    }
+  });
+  aiMemorySkipBtn.addEventListener("click", () => {
+    skipAiMemoryUpdate();
   });
   aiInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -2001,6 +2361,12 @@
         invoke("ai_set_memory_model", { baseUrl, model, apiKey }),
       ai_copy_main_model_to_memory: () => invoke("ai_copy_main_model_to_memory"),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
+      ai_set_memory_schedule: (autoIntervalLayers, autoRefLayers) =>
+        invoke("ai_set_memory_schedule", { autoIntervalLayers, autoRefLayers }),
+      ai_memory_state: (sessionId) => invoke("ai_memory_state", { sessionId }),
+      ai_retry_memory: (sessionId, requestId) =>
+        invoke("ai_retry_memory", { sessionId, requestId }),
+      ai_skip_memory: (sessionId) => invoke("ai_skip_memory", { sessionId }),
       persona_create: (name, content) => invoke("persona_create", { name, content }),
       persona_update: (id, name, content) =>
         invoke("persona_update", { id, name, content }),

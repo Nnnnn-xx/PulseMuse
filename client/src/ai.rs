@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -23,6 +23,15 @@ use crate::tools::{
 
 /// 每条用户消息最多允许的工具调用轮数。
 pub const MAX_TOOL_ROUNDS: usize = 20;
+
+/// 默认自动整理间隔（层）：每条用户/AI 消息各 1 层，默认 2 层即每轮回复后整理。
+pub const DEFAULT_AUTO_INTERVAL_LAYERS: u64 = 2;
+/// 默认整理参考层数（层）：默认只向记忆模型发送最近 3 条消息。
+pub const DEFAULT_AUTO_REF_LAYERS: u64 = 3;
+/// 发送前等待后台记忆整理的默认上限；超时转为可重试/可跳过的失败状态。
+pub const DEFAULT_MEMORY_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
+/// 自动整理后台任务的请求标识前缀，用于前端区分自动与手动整理。
+pub const AUTO_REQUEST_PREFIX: &str = "auto-";
 
 /// 前端通过 `window.__TAURI__.event.listen` 订阅的事件名。
 pub const AI_EVENT_NAME: &str = "ai_event";
@@ -154,6 +163,51 @@ struct MemoryModelConfig {
     api_key: String,
 }
 
+/// 每会话自动记忆整理调度状态（持久化到 `memory_schedule_state`）。
+#[derive(Clone, Debug)]
+struct ScheduleSnapshot {
+    state: String,
+    processed_layers: usize,
+    last_error: Option<String>,
+    last_request_id: Option<String>,
+    last_summary: Option<Value>,
+    last_updated_at: Option<i64>,
+    retry_count: u64,
+    skipped_count: u64,
+}
+
+struct ScheduleSessionInner {
+    snapshot: ScheduleSnapshot,
+    spawned: bool,
+    deleted: bool,
+    cancel: Option<Arc<AtomicBool>>,
+    cancel_reason: Option<String>,
+}
+
+struct ScheduleSession {
+    inner: Mutex<ScheduleSessionInner>,
+    cv: Condvar,
+}
+
+impl ScheduleSession {
+    fn new(snapshot: ScheduleSnapshot) -> Self {
+        ScheduleSession {
+            inner: Mutex::new(ScheduleSessionInner {
+                snapshot,
+                spawned: false,
+                deleted: false,
+                cancel: None,
+                cancel_reason: None,
+            }),
+            cv: Condvar::new(),
+        }
+    }
+
+    fn notify_all(&self) {
+        self.cv.notify_all();
+    }
+}
+
 #[derive(Clone)]
 pub struct AiService {
     inner: Arc<AiInner>,
@@ -167,6 +221,10 @@ struct AiInner {
     device: Arc<dyn DeviceControl>,
     active: Mutex<HashMap<i64, ActiveGeneration>>,
     next_generation: AtomicU64,
+    schedules: Mutex<HashMap<i64, Arc<ScheduleSession>>>,
+    memory_gates: Mutex<HashMap<i64, Arc<Mutex<()>>>>,
+    next_auto_request: AtomicU64,
+    memory_wait_timeout: Duration,
 }
 
 fn now_ts() -> i64 {
@@ -289,20 +347,42 @@ fn require_memory_model_config(config_path: &Path) -> Result<MemoryModelConfig, 
     Ok(cfg)
 }
 
-/// 手动/自动整理参考的最近消息条数（层）；读取 `ai.auto_ref_layers`，缺省 3。
-fn read_auto_ref_layers(config_path: &Path) -> usize {
+fn read_auto_ref_layers_raw(config_path: &Path) -> u64 {
     let cfg = load_config(config_path);
     let layers = cfg
         .get("ai")
         .and_then(|ai| ai.get("auto_ref_layers"))
         .and_then(Value::as_u64)
-        .map(|value| value as usize)
-        .unwrap_or(3);
+        .unwrap_or(DEFAULT_AUTO_REF_LAYERS);
     if layers == 0 {
-        3
+        DEFAULT_AUTO_REF_LAYERS
     } else {
-        layers.min(100)
+        layers
     }
+}
+
+/// 手动/自动整理参考的最近消息条数（层）；读取 `ai.auto_ref_layers`，缺省 3。
+fn read_auto_ref_layers(config_path: &Path) -> usize {
+    usize::try_from(read_auto_ref_layers_raw(config_path)).unwrap_or(usize::MAX)
+}
+
+fn read_auto_interval_layers_raw(config_path: &Path) -> u64 {
+    let cfg = load_config(config_path);
+    let layers = cfg
+        .get("ai")
+        .and_then(|ai| ai.get("auto_interval_layers"))
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_AUTO_INTERVAL_LAYERS);
+    if layers == 0 {
+        DEFAULT_AUTO_INTERVAL_LAYERS
+    } else {
+        layers
+    }
+}
+
+/// 自动整理间隔层数；读取 `ai.auto_interval_layers`，缺省 2。
+fn read_auto_interval_layers(config_path: &Path) -> usize {
+    usize::try_from(read_auto_interval_layers_raw(config_path)).unwrap_or(usize::MAX)
 }
 
 impl AiService {
@@ -324,6 +404,25 @@ impl AiService {
         model: Arc<dyn ModelClient>,
         events: Arc<dyn EventSink>,
         device: Arc<dyn DeviceControl>,
+    ) -> Result<Self, String> {
+        Self::with_deps_and_wait_timeout(
+            db_path,
+            config_path,
+            model,
+            events,
+            device,
+            DEFAULT_MEMORY_WAIT_TIMEOUT,
+        )
+    }
+
+    /// 与 [`AiService::with_deps`] 相同，但可注入发送前等待后台整理的超时时间（测试超时接缝）。
+    pub fn with_deps_and_wait_timeout(
+        db_path: PathBuf,
+        config_path: PathBuf,
+        model: Arc<dyn ModelClient>,
+        events: Arc<dyn EventSink>,
+        device: Arc<dyn DeviceControl>,
+        memory_wait_timeout: Duration,
     ) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -369,6 +468,9 @@ impl AiService {
         )
         .map_err(|e| format!("初始化 AI 数据库失败：{e}"))?;
         memory::init_schema(&conn)?;
+        init_schedule_schema(&conn)?;
+        recover_schedule_rows(&conn, &config_path)?;
+        let schedules = load_schedule_runtimes(&conn)?;
         Ok(AiService {
             inner: Arc::new(AiInner {
                 conn: Mutex::new(conn),
@@ -378,11 +480,16 @@ impl AiService {
                 device,
                 active: Mutex::new(HashMap::new()),
                 next_generation: AtomicU64::new(1),
+                schedules: Mutex::new(schedules),
+                memory_gates: Mutex::new(HashMap::new()),
+                next_auto_request: AtomicU64::new(1),
+                memory_wait_timeout,
             }),
         })
     }
 
     pub fn get_state(&self) -> Result<Value, String> {
+        let (personas, worldbooks, mut sessions) = {
         let conn = self.inner.conn.lock().unwrap();
         let personas = conn
             .prepare("SELECT id, name, content FROM personas ORDER BY id ASC")
@@ -432,10 +539,21 @@ impl AiService {
                 .collect::<rusqlite::Result<Vec<_>>>()
             })
             .map_err(|e| format!("读取会话失败：{e}"))?;
+        (personas, worldbooks, sessions)
+        };
+        for session in sessions.iter_mut() {
+            if let Some(session_id) = session.get("id").and_then(Value::as_i64) {
+                if let Ok(state) = self.memory_schedule_state_value(session_id) {
+                    session["memory_state"] = state;
+                }
+            }
+        }
         Ok(json!({
             "main_model": main_model_from_config(&self.inner.config_path),
             "memory_model": memory_model_from_config(&self.inner.config_path),
             "skill": read_skill(&self.inner.config_path),
+            "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
+            "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
             "personas": personas,
             "worldbooks": worldbooks,
             "sessions": sessions,
@@ -491,6 +609,28 @@ impl AiService {
     pub fn set_skill(&self, skill: &str) -> Result<Value, String> {
         let skill = required(skill, "控制规则不能为空")?;
         let patch = json!({ "ai": { "skill": skill } });
+        update_config(&self.inner.config_path, &patch)?;
+        self.get_state()
+    }
+
+    /// 保存自动记忆整理调度参数：间隔层数（默认 2）与参考层数（默认 3），均须 >= 1。
+    pub fn set_memory_schedule(
+        &self,
+        auto_interval_layers: i64,
+        auto_ref_layers: i64,
+    ) -> Result<Value, String> {
+        if auto_interval_layers < 1 {
+            return Err("自动整理间隔层数必须为不小于 1 的整数".into());
+        }
+        if auto_ref_layers < 1 {
+            return Err("整理参考层数必须为不小于 1 的整数".into());
+        }
+        let patch = json!({
+            "ai": {
+                "auto_interval_layers": auto_interval_layers as u64,
+                "auto_ref_layers": auto_ref_layers as u64,
+            }
+        });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }
@@ -650,6 +790,9 @@ impl AiService {
                 rusqlite::params![session_name, persona_id, worldbook_id, now_ts()],
             )
             .map_err(|e| format!("保存会话失败：{e}"))?;
+            let session_id = conn.last_insert_rowid();
+            init_schedule_row_for_session(&conn, session_id)?;
+            self.register_schedule_runtime(session_id)?;
         }
         self.get_state()
     }
@@ -676,12 +819,18 @@ impl AiService {
             if let Some(active) = self.inner.active.lock().unwrap().get(&id) {
                 active.cancel.store(true, Ordering::SeqCst);
             }
+            self.cancel_schedule_for_delete(id);
             let conn = self.inner.conn.lock().unwrap();
             let tx = conn
                 .unchecked_transaction()
                 .map_err(|e| format!("删除会话失败：{e}"))?;
             // 外键已设 ON DELETE CASCADE；显式清理消息与记忆表，兼容旧库或外键未生效的连接。
-            for table in ["memory_rows", "memory_table_settings", "memory_counters"] {
+            for table in [
+                "memory_rows",
+                "memory_table_settings",
+                "memory_counters",
+                "memory_schedule_state",
+            ] {
                 tx.execute(&format!("DELETE FROM {table} WHERE session_id = ?1"), [id])
                     .map_err(|e| format!("删除会话记忆表失败：{e}"))?;
             }
@@ -806,48 +955,706 @@ impl AiService {
         memory::injection_text_for_session(&conn, session_id, keyword_context)
     }
 
-    /// 立即用记忆模型整理某会话的记忆表（手动按钮与后续自动整理任务共用）。
+    /// 读取某会话的自动记忆整理调度状态（层计数、待处理/失败、上次摘要与参数）。
+    pub fn memory_schedule_state(&self, session_id: i64) -> Result<Value, String> {
+        self.memory_schedule_state_value(session_id)
+    }
+
+    fn memory_schedule_state_value(&self, session_id: i64) -> Result<Value, String> {
+        let total = {
+            let conn = self.inner.conn.lock().unwrap();
+            ensure_session_exists(&conn, session_id)?;
+            let count: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM messages WHERE session_id = ?1",
+                    [session_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| format!("读取消息层数失败：{e}"))?;
+            count.max(0) as usize
+        };
+        let schedule = self.schedule_session_arc(session_id)?;
+        let snap = {
+            let inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            inner.snapshot.clone()
+        };
+        Ok(json!({
+            "session_id": session_id,
+            "state": snap.state,
+            "pending": snap.state != "idle",
+            "processed_layers": snap.processed_layers,
+            "total_layers": total,
+            "unprocessed_layers": total.saturating_sub(snap.processed_layers),
+            "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
+            "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
+            "last_error": snap.last_error,
+            "last_request_id": snap.last_request_id,
+            "last_summary": snap.last_summary,
+            "last_updated_at": snap.last_updated_at,
+            "retry_count": snap.retry_count,
+            "skipped_count": snap.skipped_count,
+        }))
+    }
+
+    fn count_layers(&self, session_id: i64) -> Result<usize, String> {
+        let conn = self.inner.conn.lock().unwrap();
+        ensure_session_exists(&conn, session_id)?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM messages WHERE session_id = ?1",
+                [session_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("读取消息层数失败：{e}"))?;
+        Ok(count.max(0) as usize)
+    }
+
+    fn schedule_session_arc(&self, session_id: i64) -> Result<Arc<ScheduleSession>, String> {
+        if let Some(schedule) = self.inner.schedules.lock().unwrap().get(&session_id).cloned() {
+            return Ok(schedule);
+        }
+        let snapshot = {
+            let conn = self.inner.conn.lock().unwrap();
+            ensure_session_exists(&conn, session_id)?;
+            init_schedule_row_for_session(&conn, session_id)?;
+            load_schedule_snapshot(&conn, session_id)?
+        };
+        let schedule = Arc::new(ScheduleSession::new(snapshot));
+        let mut map = self.inner.schedules.lock().unwrap();
+        Ok(map.entry(session_id).or_insert(schedule).clone())
+    }
+
+    fn schedule_arc_opt(&self, session_id: i64) -> Option<Arc<ScheduleSession>> {
+        self.inner.schedules.lock().unwrap().get(&session_id).cloned()
+    }
+
+    fn register_schedule_runtime(&self, session_id: i64) -> Result<(), String> {
+        let mut map = self.inner.schedules.lock().unwrap();
+        map.entry(session_id).or_insert_with(|| {
+            Arc::new(ScheduleSession::new(ScheduleSnapshot {
+                state: "idle".into(),
+                processed_layers: 0,
+                last_error: None,
+                last_request_id: None,
+                last_summary: None,
+                last_updated_at: None,
+                retry_count: 0,
+                skipped_count: 0,
+            }))
+        });
+        Ok(())
+    }
+
+    fn cancel_schedule_for_delete(&self, session_id: i64) {
+        let schedule = self.inner.schedules.lock().unwrap().remove(&session_id);
+        if let Some(schedule) = schedule {
+            let mut inner = schedule.inner.lock().unwrap();
+            inner.deleted = true;
+            if let Some(cancel) = inner.cancel.take() {
+                cancel.store(true, Ordering::SeqCst);
+            }
+            inner.cancel_reason = Some("deleted".into());
+            inner.spawned = false;
+            drop(inner);
+            schedule.notify_all();
+        }
+    }
+
+    fn memory_gate(&self, session_id: i64) -> Arc<Mutex<()>> {
+        let mut gates = self.inner.memory_gates.lock().unwrap();
+        gates
+            .entry(session_id)
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    }
+
+    fn next_auto_request_id(&self, session_id: i64) -> String {
+        let seq = self.inner.next_auto_request.fetch_add(1, Ordering::SeqCst);
+        format!("{AUTO_REQUEST_PREFIX}{session_id}-{seq}")
+    }
+
+    fn persist_schedule_snapshot(&self, session_id: i64, snap: &ScheduleSnapshot) {
+        let summary_text = snap.last_summary.as_ref().map(|value| value.to_string());
+        let conn = self.inner.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE memory_schedule_state
+             SET state = ?1, processed_layers = ?2, last_error = ?3, last_request_id = ?4,
+                 last_summary = ?5, last_updated_at = ?6, retry_count = ?7, skipped_count = ?8
+             WHERE session_id = ?9",
+            rusqlite::params![
+                snap.state,
+                snap.processed_layers as i64,
+                snap.last_error.as_deref(),
+                snap.last_request_id.as_deref(),
+                summary_text.as_deref(),
+                snap.last_updated_at,
+                snap.retry_count as i64,
+                snap.skipped_count as i64,
+                session_id,
+            ],
+        );
+    }
+
+    fn emit_memory_update_started(&self, session_id: i64, request_id: &str) {
+        self.inner.events.emit(AiEvent::MemoryUpdateStarted {
+            session_id,
+            request_id: request_id.to_string(),
+        });
+    }
+
+    fn emit_memory_update_succeeded(&self, session_id: i64, request_id: &str, summary: &Value) {
+        let count = |key: &str| {
+            summary
+                .get(key)
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize
+        };
+        self.inner.events.emit(AiEvent::MemoryUpdateSucceeded {
+            session_id,
+            request_id: request_id.to_string(),
+            summary: summary.clone(),
+            rounds: count("rounds"),
+            tool_calls: count("tool_calls"),
+            inserted: count("inserted"),
+            updated: count("updated"),
+            deleted: count("deleted"),
+        });
+    }
+
+    fn emit_memory_update_failed(&self, session_id: i64, request_id: &str, message: &str) {
+        self.inner.events.emit(AiEvent::MemoryUpdateFailed {
+            session_id,
+            request_id: request_id.to_string(),
+            message: message.to_string(),
+        });
+    }
+
+    fn mark_memory_update_succeeded(
+        &self,
+        session_id: i64,
+        layers_at_start: usize,
+        summary: &Value,
+    ) -> bool {
+        let Some(schedule) = self.schedule_arc_opt(session_id) else {
+            return false;
+        };
+        let snap = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted || inner.snapshot.state != "running" {
+                return false;
+            }
+            inner.snapshot.state = "idle".into();
+            inner.snapshot.processed_layers = layers_at_start;
+            inner.snapshot.last_error = None;
+            inner.snapshot.last_summary = Some(summary.clone());
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.cancel = None;
+            inner.cancel_reason = None;
+            inner.spawned = false;
+            inner.snapshot.clone()
+        };
+        self.persist_schedule_snapshot(session_id, &snap);
+        schedule.notify_all();
+        true
+    }
+
+    fn mark_memory_update_failed(
+        &self,
+        session_id: i64,
+        message: &str,
+        keep_failed_state: bool,
+    ) -> bool {
+        let Some(schedule) = self.schedule_arc_opt(session_id) else {
+            return false;
+        };
+        let snap = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted
+                || !matches!(inner.snapshot.state.as_str(), "pending" | "running")
+            {
+                return false;
+            }
+            inner.snapshot.state = if keep_failed_state {
+                "failed".into()
+            } else {
+                "idle".into()
+            };
+            inner.snapshot.last_error = Some(message.to_string());
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.cancel = None;
+            inner.cancel_reason = None;
+            inner.spawned = false;
+            inner.snapshot.clone()
+        };
+        self.persist_schedule_snapshot(session_id, &snap);
+        schedule.notify_all();
+        true
+    }
+
+    /// 启动已标记为 pending 的后台自动整理任务（恢复后或刚触发时调用）。
+    fn start_pending_runner(&self, session_id: i64) -> Result<(), String> {
+        let schedule = self.schedule_session_arc(session_id)?;
+        let request_id = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            if inner.snapshot.state != "pending" || inner.spawned {
+                return Ok(());
+            }
+            inner.spawned = true;
+            let request_id = inner
+                .snapshot
+                .last_request_id
+                .clone()
+                .unwrap_or_else(|| self.next_auto_request_id(session_id));
+            inner.snapshot.last_request_id = Some(request_id.clone());
+            if inner.cancel.is_none() {
+                inner.cancel = Some(Arc::new(AtomicBool::new(false)));
+            }
+            inner.cancel_reason = None;
+            request_id
+        };
+        let snap = schedule.inner.lock().unwrap().snapshot.clone();
+        self.persist_schedule_snapshot(session_id, &snap);
+        let svc = self.clone();
+        let request_for_error = request_id.clone();
+        let spawn_result = std::thread::Builder::new()
+            .name(format!("tfrock-memory-{session_id}"))
+            .spawn(move || svc.run_auto_memory_update(session_id, request_id));
+        if let Err(err) = spawn_result {
+            let message = format!("无法启动记忆整理任务：{err}");
+            let failed = self.mark_memory_update_failed(session_id, &message, true);
+            if failed {
+                self.emit_memory_update_failed(session_id, &request_for_error, &message);
+            }
+            return Err(message);
+        }
+        Ok(())
+    }
+
+    /// 后台自动整理线程主体：状态 running → 执行共享整理管线 → idle/failed，并通知等待中的发送。
+    fn run_auto_memory_update(&self, session_id: i64, request_id: String) {
+        let Ok(schedule) = self.schedule_session_arc(session_id) else {
+            return;
+        };
+        let cancel = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return;
+            }
+            if inner.snapshot.state != "pending" || inner.cancel_reason.is_some() {
+                inner.spawned = false;
+                return;
+            }
+            inner.snapshot.state = "running".into();
+            inner.snapshot.last_request_id = Some(request_id.clone());
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.spawned = true;
+            if inner.cancel.is_none() {
+                inner.cancel = Some(Arc::new(AtomicBool::new(false)));
+            }
+            inner.cancel.clone().unwrap()
+        };
+        let snap = schedule.inner.lock().unwrap().snapshot.clone();
+        self.persist_schedule_snapshot(session_id, &snap);
+        self.emit_memory_update_started(session_id, &request_id);
+
+        let gate = self.memory_gate(session_id);
+        let _guard = gate.lock().unwrap();
+        {
+            let inner = schedule.inner.lock().unwrap();
+            if inner.deleted || inner.cancel_reason.is_some() {
+                drop(inner);
+                schedule.notify_all();
+                return;
+            }
+        }
+        let layers_at_start = match self.count_layers(session_id) {
+            Ok(layers) => layers,
+            Err(_) => {
+                let mut inner = schedule.inner.lock().unwrap();
+                inner.spawned = false;
+                inner.cancel = None;
+                drop(inner);
+                schedule.notify_all();
+                return;
+            }
+        };
+        let result = self.run_memory_update_guarded(session_id, &request_id, cancel);
+        {
+            let inner = schedule.inner.lock().unwrap();
+            if inner.deleted
+                || inner.cancel_reason.is_some()
+                || inner.snapshot.state != "running"
+            {
+                drop(inner);
+                schedule.notify_all();
+                return;
+            }
+        }
+        match result {
+            Ok(summary) => {
+                if self.mark_memory_update_succeeded(session_id, layers_at_start, &summary) {
+                    self.emit_memory_update_succeeded(session_id, &request_id, &summary);
+                }
+            }
+            Err(message) => {
+                if self.mark_memory_update_failed(session_id, &message, true) {
+                    self.emit_memory_update_failed(session_id, &request_id, &message);
+                }
+            }
+        }
+        schedule.notify_all();
+    }
+
+    /// AI 回复持久化后检查累计层数是否达到自动整理间隔并触发后台整理。
+    fn maybe_schedule_auto_update(&self, session_id: i64) {
+        if require_memory_model_config(&self.inner.config_path).is_err() {
+            return;
+        }
+        let interval = read_auto_interval_layers(&self.inner.config_path);
+        let total = match self.count_layers(session_id) {
+            Ok(total) => total,
+            Err(_) => return,
+        };
+        let schedule = match self.schedule_session_arc(session_id) {
+            Ok(schedule) => schedule,
+            Err(_) => return,
+        };
+        let snap = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted || inner.snapshot.state != "idle" {
+                return;
+            }
+            let unprocessed = total.saturating_sub(inner.snapshot.processed_layers);
+            if unprocessed < interval {
+                return;
+            }
+            let request_id = self.next_auto_request_id(session_id);
+            inner.snapshot.state = "pending".into();
+            inner.snapshot.last_request_id = Some(request_id);
+            inner.snapshot.last_error = None;
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.cancel = Some(Arc::new(AtomicBool::new(false)));
+            inner.cancel_reason = None;
+            inner.spawned = false;
+            inner.snapshot.clone()
+        };
+        self.persist_schedule_snapshot(session_id, &snap);
+        let _ = self.start_pending_runner(session_id);
+    }
+
+    /// 重新生成成功后把最后 1 个来回（用户 + AI，共 2 层）重新视为未整理并按间隔检查。
+    fn maybe_schedule_after_regenerate(&self, session_id: i64) {
+        if require_memory_model_config(&self.inner.config_path).is_err() {
+            return;
+        }
+        let total = match self.count_layers(session_id) {
+            Ok(total) => total,
+            Err(_) => return,
+        };
+        let schedule = match self.schedule_session_arc(session_id) {
+            Ok(schedule) => schedule,
+            Err(_) => return,
+        };
+        let changed = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted || inner.snapshot.state != "idle" {
+                return;
+            }
+            let next = inner
+                .snapshot
+                .processed_layers
+                .min(total.saturating_sub(2));
+            let changed = next != inner.snapshot.processed_layers;
+            if changed {
+                inner.snapshot.processed_layers = next;
+                inner.snapshot.last_updated_at = Some(now_ts());
+            }
+            changed
+        };
+        if changed {
+            let snap = schedule.inner.lock().unwrap().snapshot.clone();
+            self.persist_schedule_snapshot(session_id, &snap);
+        }
+        self.maybe_schedule_auto_update(session_id);
+    }
+
+    /// 发送前等待自动/手动整理完成；失败或超时返回可重试/可跳过的错误状态。
+    fn wait_for_memory_update_before_send(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        cancel: &Arc<AtomicBool>,
+        block_on_failed: bool,
+    ) -> Result<(), String> {
+        let schedule = self.schedule_session_arc(session_id)?;
+        let deadline = Instant::now() + self.inner.memory_wait_timeout;
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err("已停止生成".into());
+            }
+            let (state, last_error, need_spawn, deleted) = {
+                let inner = schedule.inner.lock().unwrap();
+                (
+                    inner.snapshot.state.clone(),
+                    inner.snapshot.last_error.clone(),
+                    inner.snapshot.state == "pending" && !inner.spawned,
+                    inner.deleted,
+                )
+            };
+            if deleted {
+                return Err("会话不存在".into());
+            }
+            match state.as_str() {
+                "idle" => return Ok(()),
+                "failed" => {
+                    if block_on_failed {
+                        let detail = last_error.unwrap_or_else(|| "未知错误".into());
+                        return Err(format!("记忆整理失败：{detail}"));
+                    }
+                    return Ok(());
+                }
+                "pending" => {
+                    if need_spawn {
+                        self.start_pending_runner(session_id)?;
+                        continue;
+                    }
+                }
+                "running" => {}
+                _ => return Ok(()),
+            }
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                if matches!(inner.snapshot.state.as_str(), "pending" | "running") {
+                    let timeout_msg = "等待记忆整理超时，请重试更新或跳过本次整理".to_string();
+                    let req_id = inner
+                        .snapshot
+                        .last_request_id
+                        .clone()
+                        .unwrap_or_else(|| request_id.to_string());
+                    inner.snapshot.state = "failed".into();
+                    inner.snapshot.last_error = Some(timeout_msg.clone());
+                    inner.snapshot.last_updated_at = Some(now_ts());
+                    inner.cancel_reason = Some("timeout".into());
+                    inner.spawned = false;
+                    if let Some(flag) = &inner.cancel {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    let snap = inner.snapshot.clone();
+                    drop(inner);
+                    self.persist_schedule_snapshot(session_id, &snap);
+                    self.emit_memory_update_failed(session_id, &req_id, &timeout_msg);
+                    schedule.notify_all();
+                    return Err(format!("记忆整理失败：{timeout_msg}"));
+                }
+                drop(inner);
+                continue;
+            }
+            let wait_duration = std::cmp::min(
+                deadline.saturating_duration_since(now),
+                Duration::from_millis(50),
+            );
+            let (guard, _) = schedule.cv.wait_timeout(inner, wait_duration).unwrap();
+            drop(guard);
+        }
+    }
+
+    /// 跳过当前待处理/失败的记忆整理：推进层基线，不再立即重试旧整理，也不阻塞下次发送。
+    pub fn skip_pending_memory_update(&self, session_id: i64) -> Result<Value, String> {
+        let schedule = self.schedule_session_arc(session_id)?;
+        let total = self.count_layers(session_id)?;
+        let snap = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            match inner.snapshot.state.as_str() {
+                "running" => return Err("记忆整理正在进行，无法跳过".into()),
+                "failed" | "pending" => {
+                    if let Some(flag) = inner.cancel.take() {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                    inner.cancel_reason = Some("skipped".into());
+                    inner.snapshot.state = "idle".into();
+                    inner.snapshot.processed_layers = total;
+                    inner.snapshot.last_error = None;
+                    inner.snapshot.last_summary = None;
+                    inner.snapshot.last_updated_at = Some(now_ts());
+                    inner.snapshot.skipped_count += 1;
+                    inner.spawned = false;
+                    Some(inner.snapshot.clone())
+                }
+                _ => None,
+            }
+        };
+        if let Some(snap) = snap {
+            self.persist_schedule_snapshot(session_id, &snap);
+            schedule.notify_all();
+        }
+        self.memory_schedule_state_value(session_id)
+    }
+
+    /// 重试失败的自动整理（同步执行；成功后更新层基线并清除失败状态）。
+    pub fn retry_memory_update(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
+        let request_id = required(request_id, "请求标识不能为空")?;
+        let schedule = self.schedule_session_arc(session_id)?;
+        let cancel = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            match inner.snapshot.state.as_str() {
+                "failed" | "pending" => {}
+                "running" => return Err("该会话正在整理记忆，请稍候再试".into()),
+                _ => return Err("当前没有待重试的记忆整理".into()),
+            }
+            inner.snapshot.retry_count += 1;
+            inner.snapshot.state = "running".into();
+            inner.snapshot.last_request_id = Some(request_id.clone());
+            inner.snapshot.last_error = None;
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.cancel = Some(Arc::new(AtomicBool::new(false)));
+            inner.cancel_reason = None;
+            inner.spawned = true;
+            inner.cancel.clone().unwrap()
+        };
+        let snap = schedule.inner.lock().unwrap().snapshot.clone();
+        self.persist_schedule_snapshot(session_id, &snap);
+        self.emit_memory_update_started(session_id, &request_id);
+
+        let gate = self.memory_gate(session_id);
+        let (result, layers_at_start) = {
+            let _guard = gate.lock().unwrap();
+            let deleted = {
+                let inner = schedule.inner.lock().unwrap();
+                inner.deleted || inner.cancel_reason.is_some()
+            };
+            if deleted {
+                (Err("会话不存在".into()), 0usize)
+            } else {
+                match self.count_layers(session_id) {
+                    Ok(layers) => (
+                        self.run_memory_update_guarded(session_id, &request_id, cancel),
+                        layers,
+                    ),
+                    Err(err) => (Err(err), 0usize),
+                }
+            }
+        };
+        match &result {
+            Ok(summary) => {
+                if !self.mark_memory_update_succeeded(session_id, layers_at_start, summary) {
+                    return Err("会话不存在".into());
+                }
+                self.emit_memory_update_succeeded(session_id, &request_id, summary);
+                Ok(summary.clone())
+            }
+            Err(message) => {
+                if !self.mark_memory_update_failed(session_id, message, true) {
+                    return Err("会话不存在".into());
+                }
+                self.emit_memory_update_failed(session_id, &request_id, message);
+                Err(message.clone())
+            }
+        }
+    }
+
+    /// 立即用记忆模型整理某会话的记忆表（手动按钮；与自动整理共用同一管线与互斥）。
     ///
     /// 输入：9 张表清理规则 + 按参考窗口关键词生成的注入快照 + 最近 N 条消息
     /// （`ai.auto_ref_layers`，默认 3）；记忆模型可通过工具继续读取更多表。
+    /// 成功后同步推进层基线，避免与自动整理重复处理同一批消息。
     pub fn update_memory_now(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
-        self.inner.events.emit(AiEvent::MemoryUpdateStarted {
-            session_id,
-            request_id: request_id.clone(),
-        });
-        let result = self.run_memory_update(session_id, &request_id);
+        let schedule = self.schedule_session_arc(session_id)?;
+        let (was_failed, cancel) = {
+            let mut inner = schedule.inner.lock().unwrap();
+            if inner.deleted {
+                return Err("会话不存在".into());
+            }
+            if matches!(inner.snapshot.state.as_str(), "pending" | "running") {
+                return Err("该会话正在整理记忆，请稍候再试".into());
+            }
+            let was_failed = inner.snapshot.state == "failed";
+            let cancel = Arc::new(AtomicBool::new(false));
+            inner.snapshot.state = "running".into();
+            inner.snapshot.last_request_id = Some(request_id.clone());
+            inner.snapshot.last_updated_at = Some(now_ts());
+            inner.cancel = Some(cancel.clone());
+            inner.cancel_reason = None;
+            inner.spawned = true;
+            (was_failed, cancel)
+        };
+        let snap = schedule.inner.lock().unwrap().snapshot.clone();
+        self.persist_schedule_snapshot(session_id, &snap);
+        self.emit_memory_update_started(session_id, &request_id);
+
+        let gate = self.memory_gate(session_id);
+        let (result, layers_at_start) = {
+            let _guard = gate.lock().unwrap();
+            let deleted = {
+                let inner = schedule.inner.lock().unwrap();
+                inner.deleted || inner.cancel_reason.as_deref() == Some("deleted")
+            };
+            if deleted {
+                (Err("会话不存在".into()), 0usize)
+            } else {
+                match self.count_layers(session_id) {
+                    Ok(layers) => (
+                        self.run_memory_update_guarded(session_id, &request_id, cancel),
+                        layers,
+                    ),
+                    Err(err) => (Err(err), 0usize),
+                }
+            }
+        };
         match &result {
             Ok(summary) => {
-                let count = |key: &str| {
-                    summary
-                        .get(key)
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as usize
-                };
-                self.inner.events.emit(AiEvent::MemoryUpdateSucceeded {
-                    session_id,
-                    request_id,
-                    summary: summary.clone(),
-                    rounds: count("rounds"),
-                    tool_calls: count("tool_calls"),
-                    inserted: count("inserted"),
-                    updated: count("updated"),
-                    deleted: count("deleted"),
-                });
+                if !self.mark_memory_update_succeeded(session_id, layers_at_start, summary) {
+                    return Err("会话不存在".into());
+                }
+                self.emit_memory_update_succeeded(session_id, &request_id, summary);
+                Ok(summary.clone())
             }
             Err(message) => {
-                self.inner.events.emit(AiEvent::MemoryUpdateFailed {
-                    session_id,
-                    request_id,
-                    message: message.clone(),
-                });
+                if !self.mark_memory_update_failed(session_id, message, was_failed) {
+                    return Err("会话不存在".into());
+                }
+                self.emit_memory_update_failed(session_id, &request_id, message);
+                Err(message.clone())
             }
         }
-        result
     }
 
-    fn run_memory_update(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
+    fn run_memory_update_guarded(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Value, String> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.run_memory_update(session_id, request_id, cancel)
+        })) {
+            Ok(result) => result,
+            Err(_) => Err("记忆整理任务异常中止，请重试".into()),
+        }
+    }
+
+    fn run_memory_update(
+        &self,
+        session_id: i64,
+        request_id: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Value, String> {
         let cfg = require_memory_model_config(&self.inner.config_path)?;
         ensure_session_exists(&self.inner.conn.lock().unwrap(), session_id)?;
         let layers = read_auto_ref_layers(&self.inner.config_path);
@@ -879,7 +1686,6 @@ impl AiService {
             &snapshot,
             &recent_text,
         );
-        let cancel = Arc::new(AtomicBool::new(false));
         self.run_memory_model_loop(session_id, request_id, &cfg, system, user, cancel)
     }
 
@@ -1332,6 +2138,28 @@ impl AiService {
         let cancel = Arc::new(AtomicBool::new(false));
         let token = self.begin_generation(session_id, &request_id, cancel.clone())?;
 
+        if let Err(err) =
+            self.wait_for_memory_update_before_send(session_id, &request_id, &cancel, true)
+        {
+            self.end_generation(session_id, token);
+            self.inner.events.emit(AiEvent::Error {
+                session_id,
+                request_id,
+                message: err.clone(),
+            });
+            return Err(err);
+        }
+        if cancel.load(Ordering::SeqCst) {
+            self.end_generation(session_id, token);
+            let err = "已停止生成".to_string();
+            self.inner.events.emit(AiEvent::Error {
+                session_id,
+                request_id,
+                message: err.clone(),
+            });
+            return Err(err);
+        }
+
         let user_message_id = match self.insert_message(session_id, "user", &content) {
             Ok(id) => id,
             Err(err) => {
@@ -1379,6 +2207,9 @@ impl AiService {
                         Err(err) => return finish_error(err),
                     }
                 };
+                if assistant_id.is_some() {
+                    self.maybe_schedule_auto_update(session_id);
+                }
                 self.end_generation(session_id, token);
                 self.inner.events.emit(AiEvent::Done {
                     session_id,
@@ -1395,6 +2226,7 @@ impl AiService {
                         Ok(id) => id,
                         Err(err) => return finish_error(err),
                     };
+                self.maybe_schedule_auto_update(session_id);
                 self.end_generation(session_id, token);
                 self.inner.events.emit(AiEvent::Done {
                     session_id,
@@ -1431,6 +2263,14 @@ impl AiService {
             });
             Err(err)
         };
+        if let Err(err) =
+            self.wait_for_memory_update_before_send(session_id, &request_id, &cancel, false)
+        {
+            return finish_error(err);
+        }
+        if cancel.load(Ordering::SeqCst) {
+            return finish_error("已停止生成".into());
+        }
 
         let prior_history = &history[..history.len() - 1];
         let current_input = prior_history
@@ -1465,6 +2305,7 @@ impl AiService {
                 if let Err(err) = self.update_message_content(old_message.id, &partial) {
                     return finish_error(err);
                 }
+                self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
                 self.inner.events.emit(AiEvent::Done {
                     session_id,
@@ -1479,6 +2320,7 @@ impl AiService {
                 if let Err(err) = self.update_message_content(old_message.id, &result.content) {
                     return finish_error(err);
                 }
+                self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
                 self.inner.events.emit(AiEvent::Done {
                     session_id,
@@ -1511,6 +2353,145 @@ impl AiService {
             "request_id": stopped,
         }))
     }
+}
+
+fn init_schedule_schema(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS memory_schedule_state (
+             session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+             state TEXT NOT NULL DEFAULT 'idle',
+             processed_layers INTEGER NOT NULL DEFAULT 0,
+             last_error TEXT,
+             last_request_id TEXT,
+             last_summary TEXT,
+             last_updated_at INTEGER,
+             retry_count INTEGER NOT NULL DEFAULT 0,
+             skipped_count INTEGER NOT NULL DEFAULT 0
+         );",
+    )
+    .map_err(|e| format!("初始化记忆整理调度表失败：{e}"))
+}
+
+fn init_schedule_row_for_session(conn: &Connection, session_id: i64) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR IGNORE INTO memory_schedule_state (session_id, state, processed_layers)
+         VALUES (?1, 'idle', 0)",
+        [session_id],
+    )
+    .map_err(|e| format!("初始化会话记忆调度状态失败：{e}"))?;
+    Ok(())
+}
+
+fn load_schedule_snapshot(conn: &Connection, session_id: i64) -> Result<ScheduleSnapshot, String> {
+    conn.query_row(
+        "SELECT state, processed_layers, last_error, last_request_id, last_summary,
+                last_updated_at, retry_count, skipped_count
+         FROM memory_schedule_state WHERE session_id = ?1",
+        [session_id],
+        |row| {
+            let summary_text: Option<String> = row.get(4)?;
+            Ok(ScheduleSnapshot {
+                state: row.get(0)?,
+                processed_layers: row.get::<_, i64>(1)?.max(0) as usize,
+                last_error: row.get(2)?,
+                last_request_id: row.get(3)?,
+                last_summary: summary_text.and_then(|text| serde_json::from_str(&text).ok()),
+                last_updated_at: row.get(5)?,
+                retry_count: row.get::<_, i64>(6)?.max(0) as u64,
+                skipped_count: row.get::<_, i64>(7)?.max(0) as u64,
+            })
+        },
+    )
+    .optional()
+    .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?
+    .ok_or_else(|| "会话不存在".into())
+}
+
+fn recover_schedule_rows(conn: &Connection, config_path: &Path) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR IGNORE INTO memory_schedule_state (session_id, state, processed_layers)
+         SELECT id, 'idle', 0 FROM sessions",
+        [],
+    )
+    .map_err(|e| format!("初始化会话记忆调度状态失败：{e}"))?;
+    // 重启时把未完成的 running 状态降级为 pending（可在下次发送前重新执行）。
+    conn.execute(
+        "UPDATE memory_schedule_state
+         SET state = 'pending', last_updated_at = ?1
+         WHERE state = 'running'",
+        [now_ts()],
+    )
+    .map_err(|e| format!("恢复记忆整理调度状态失败：{e}"))?;
+    // 仅在记忆模型已配置时，把重启前漏触发且累计层数已达间隔的空闲会话标为 pending。
+    if require_memory_model_config(config_path).is_ok() {
+        let interval = read_auto_interval_layers(config_path) as i64;
+        let eligible: Vec<i64> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT s.id FROM sessions s
+                     JOIN memory_schedule_state ms ON ms.session_id = s.id
+                     WHERE ms.state = 'idle'
+                       AND (
+                         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id)
+                         - ms.processed_layers
+                       ) >= ?1",
+                )
+                .map_err(|e| format!("检查记忆整理调度状态失败：{e}"))?;
+            let rows = stmt
+                .query_map([interval], |row| row.get::<_, i64>(0))
+                .map_err(|e| format!("检查记忆整理调度状态失败：{e}"))?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(|e| format!("检查记忆整理调度状态失败：{e}"))?
+        };
+        for session_id in eligible {
+            conn.execute(
+                "UPDATE memory_schedule_state
+                 SET state = 'pending', last_error = NULL, last_request_id = NULL, last_updated_at = ?1
+                 WHERE session_id = ?2 AND state = 'idle'",
+                rusqlite::params![now_ts(), session_id],
+            )
+            .map_err(|e| format!("恢复记忆整理调度状态失败：{e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn load_schedule_runtimes(
+    conn: &Connection,
+) -> Result<HashMap<i64, Arc<ScheduleSession>>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT session_id, state, processed_layers, last_error, last_request_id, last_summary,
+                    last_updated_at, retry_count, skipped_count
+             FROM memory_schedule_state",
+        )
+        .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let session_id: i64 = row.get(0)?;
+            let summary_text: Option<String> = row.get(5)?;
+            Ok((
+                session_id,
+                ScheduleSnapshot {
+                    state: row.get(1)?,
+                    processed_layers: row.get::<_, i64>(2)?.max(0) as usize,
+                    last_error: row.get(3)?,
+                    last_request_id: row.get(4)?,
+                    last_summary: summary_text.and_then(|text| serde_json::from_str(&text).ok()),
+                    last_updated_at: row.get(6)?,
+                    retry_count: row.get::<_, i64>(7)?.max(0) as u64,
+                    skipped_count: row.get::<_, i64>(8)?.max(0) as u64,
+                },
+            ))
+        })
+        .map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let (session_id, snapshot) =
+            row.map_err(|e| format!("读取会话记忆调度状态失败：{e}"))?;
+        map.insert(session_id, Arc::new(ScheduleSession::new(snapshot)));
+    }
+    Ok(map)
 }
 
 fn ensure_session_exists(conn: &Connection, session_id: i64) -> Result<(), String> {
@@ -1755,8 +2736,45 @@ mod tests {
         }
     }
 
+    struct TestGate {
+        open: Mutex<bool>,
+        cv: Condvar,
+    }
+
+    impl TestGate {
+        fn new() -> Arc<Self> {
+            Arc::new(TestGate {
+                open: Mutex::new(false),
+                cv: Condvar::new(),
+            })
+        }
+
+        fn release(&self) {
+            *self.open.lock().unwrap() = true;
+            self.cv.notify_all();
+        }
+
+        /// 阻塞直到放行或取消；返回是否被取消。
+        fn wait(&self, cancel: &Arc<AtomicBool>) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut open = self.open.lock().unwrap();
+            while !*open && !cancel.load(Ordering::SeqCst) {
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let (guard, _) = self.cv.wait_timeout(open, Duration::from_millis(10)).unwrap();
+                open = guard;
+            }
+            cancel.load(Ordering::SeqCst)
+        }
+    }
+
     enum Script {
         Chunks(Vec<String>),
+        Gate {
+            gate: Arc<TestGate>,
+            inner: Box<Script>,
+        },
         ToolCalls {
             content: Vec<String>,
             calls: Vec<ScriptToolCall>,
@@ -1802,13 +2820,23 @@ mod tests {
             on_event: &mut (dyn FnMut(StreamEvent) + Send),
         ) -> Result<crate::model_client::ChatResult, String> {
             self.requests.lock().unwrap().push(request);
-            let script = self
+            let mut script = self
                 .scripts
                 .lock()
                 .unwrap()
                 .pop_front()
                 .expect("scripted model ran out of scripts");
+            while let Script::Gate { gate, inner } = script {
+                if gate.wait(&cancel) {
+                    return Ok(crate::model_client::ChatResult {
+                        cancelled: true,
+                        ..Default::default()
+                    });
+                }
+                script = *inner;
+            }
             match script {
+                Script::Gate { .. } => unreachable!("gate handled above"),
                 Script::Chunks(chunks) => {
                     let mut content = String::new();
                     for chunk in chunks {
@@ -4640,5 +5668,664 @@ mod tests {
             reopened.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
             1
         );
+    }
+
+    fn is_memory_event(event: &AiEvent) -> bool {
+        matches!(
+            event,
+            AiEvent::MemoryUpdateStarted { .. }
+                | AiEvent::MemoryUpdateSucceeded { .. }
+                | AiEvent::MemoryUpdateFailed { .. }
+        )
+    }
+
+    fn wait_for_memory_events(sink: &RecordingSink, count: usize) -> Vec<AiEvent> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let events: Vec<AiEvent> = sink.events().into_iter().filter(is_memory_event).collect();
+            if events.len() >= count || Instant::now() >= deadline {
+                return events;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn wait_until<F: FnMut() -> bool>(mut condition: F, label: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !condition() {
+            assert!(Instant::now() < deadline, "等待超时：{label}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn auto_memory_schedule_settings_validate_merge_persist_and_expose_in_state() {
+        let env = TempEnv::new("auto-settings");
+        std::fs::write(
+            env.config(),
+            r#"{"port":9001,"api_key":"keep-key","ai":{"main_model":{"base_url":"https://main.example/v1","model":"main-model","api_key":"sk-main"},"extra":"keep-ai"}}"#,
+        )
+        .unwrap();
+        let svc = service(&env);
+        let state = svc.get_state().unwrap();
+        assert_eq!(state["auto_interval_layers"], 2);
+        assert_eq!(state["auto_ref_layers"], 3);
+
+        assert!(svc.set_memory_schedule(0, 3).is_err());
+        assert!(svc.set_memory_schedule(2, 0).is_err());
+        assert!(svc.set_memory_schedule(-1, 2).is_err());
+
+        let state = svc.set_memory_schedule(4, 5).unwrap();
+        assert_eq!(state["auto_interval_layers"], 4);
+        assert_eq!(state["auto_ref_layers"], 5);
+        assert_eq!(state["main_model"]["model"], "main-model");
+        let cfg = read_config(&env.config());
+        assert_eq!(cfg["port"], 9001);
+        assert_eq!(cfg["api_key"], "keep-key");
+        assert_eq!(cfg["ai"]["extra"], "keep-ai");
+        assert_eq!(cfg["ai"]["auto_interval_layers"], 4);
+        assert_eq!(cfg["ai"]["auto_ref_layers"], 5);
+
+        let reopened = service(&env);
+        let state = reopened.get_state().unwrap();
+        assert_eq!(state["auto_interval_layers"], 4);
+        assert_eq!(state["auto_ref_layers"], 5);
+    }
+
+    #[test]
+    fn auto_memory_default_interval_runs_background_and_waits_before_next_send_with_updated_table() {
+        let env = TempEnv::new("auto-default");
+        let gate = TestGate::new();
+        let upsert_row = set_field(
+            valid_row_for("protagonist_info"),
+            "近况",
+            json!("AUTO_UPDATED_近况"),
+        );
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Gate {
+                gate: gate.clone(),
+                inner: Box::new(Script::ToolCalls {
+                    content: vec![],
+                    calls: vec![tool_args_call(
+                        "a1",
+                        "table_upsert",
+                        json!({"table": "protagonist_info", "rows": [upsert_row]}),
+                    )],
+                }),
+            },
+            Script::Chunks(vec!["整理完成一".into()]),
+            Script::Chunks(vec!["回复二".into()]),
+            Script::Chunks(vec!["整理完成二".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+
+        let snapshot = svc.send_message(sid, "第一句", "req-1").unwrap();
+        assert_eq!(contents(&snapshot).len(), 2);
+
+        let events = wait_for_memory_events(&sink, 1);
+        assert!(
+            matches!(
+                &events[0],
+                AiEvent::MemoryUpdateStarted {
+                    session_id,
+                    request_id
+                } if *session_id == sid && request_id.starts_with(AUTO_REQUEST_PREFIX)
+            ),
+            "{events:?}"
+        );
+        assert_eq!(svc.memory_schedule_state(sid).unwrap()["state"], "running");
+        wait_until(|| model.requests().len() == 2, "主回复与后台整理请求各 1 次");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["total_layers"], 2);
+        assert_eq!(state["pending"], true);
+
+        // 后台整理在阻塞时 send_message 已经返回；下一条发送必须等待整理完成。
+        let svc_clone = svc.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let result = svc_clone.send_message(sid, "第二句", "req-2");
+            let _ = tx.send(result);
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_millis(150)).is_err(),
+            "下一条发送应等待正在运行的记忆整理"
+        );
+        assert_eq!(
+            svc.messages(sid).unwrap()["messages"].as_array().unwrap().len(),
+            2
+        );
+        gate.release();
+        handle.join().unwrap();
+        let snapshot2 = rx.recv_timeout(Duration::from_secs(3)).expect("发送结果").unwrap();
+        assert_eq!(contents(&snapshot2).len(), 4);
+
+        let events2 = wait_for_memory_events(&sink, 4);
+        assert_eq!(events2.len(), 4);
+        assert!(matches!(
+            &events2[1],
+            AiEvent::MemoryUpdateSucceeded { inserted: 1, .. }
+                if matches!(&events2[0], AiEvent::MemoryUpdateStarted { .. })
+        ));
+        assert!(matches!(
+            &events2[3],
+            AiEvent::MemoryUpdateSucceeded { .. }
+        ));
+        wait_until(
+            || {
+                let state = svc.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "第二轮整理完成且层基线为 4",
+        );
+
+        let requests = model.requests();
+        assert_eq!(requests.len(), 5);
+        let mem_prompt = &requests[1].messages[1].content;
+        assert!(mem_prompt.contains("用户：第一句"), "{mem_prompt}");
+        assert!(mem_prompt.contains("AI：回复一"), "{mem_prompt}");
+        assert_eq!(requests[1].messages.len(), 2);
+        let main2_system = &requests[3].messages[0].content;
+        assert!(
+            main2_system.contains("AUTO_UPDATED_近况"),
+            "主请求应看到整理后的记忆表：{main2_system}"
+        );
+    }
+
+    #[test]
+    fn auto_memory_custom_interval_accumulates_layers_and_reference_window_limits_messages() {
+        let env = TempEnv::new("auto-custom");
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Chunks(vec!["回复二".into()]),
+            Script::Chunks(vec!["完成二".into()]),
+            Script::Chunks(vec!["回复三".into()]),
+            Script::Chunks(vec!["回复四".into()]),
+            Script::Chunks(vec!["完成四".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        let state = svc.set_memory_schedule(3, 2).unwrap();
+        assert_eq!(state["auto_interval_layers"], 3);
+        assert_eq!(state["auto_ref_layers"], 2);
+
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["total_layers"], 2);
+        assert_eq!(state["processed_layers"], 0);
+        assert_eq!(model.requests().len(), 1);
+
+        svc.send_message(sid, "第二句", "r2").unwrap();
+        let events = wait_for_memory_events(&sink, 2);
+        assert!(matches!(&events[1], AiEvent::MemoryUpdateSucceeded { .. }), "{events:?}");
+        wait_until(
+            || {
+                let state = svc.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "累计 4 层后触发并处理至第 4 层",
+        );
+        assert_eq!(model.requests().len(), 3);
+        let mem2 = &model.requests()[2];
+        assert_eq!(mem2.messages.len(), 2);
+        let mem2_user = &mem2.messages[1].content;
+        assert!(mem2_user.contains("用户：第二句"), "{mem2_user}");
+        assert!(mem2_user.contains("AI：回复二"), "{mem2_user}");
+        assert!(!mem2_user.contains("第一句"), "{mem2_user}");
+        assert!(!mem2_user.contains("回复一"), "{mem2_user}");
+
+        // 第 3 轮累计 2 层 < 间隔 3：不触发。
+        svc.send_message(sid, "第三句", "r3").unwrap();
+        assert_eq!(model.requests().len(), 4);
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["processed_layers"], 4);
+        assert_eq!(state["total_layers"], 6);
+
+        // 第 4 轮累计 4 层 >= 间隔 3：再次触发。
+        svc.send_message(sid, "第四句", "r4").unwrap();
+        let events4 = wait_for_memory_events(&sink, 4);
+        assert!(matches!(&events4[3], AiEvent::MemoryUpdateSucceeded { .. }), "{events4:?}");
+        wait_until(
+            || {
+                let state = svc.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 8
+            },
+            "第 4 轮触发并处理至第 8 层",
+        );
+        let requests = model.requests();
+        assert_eq!(requests.len(), 6);
+        let mem4_user = &requests[5].messages[1].content;
+        assert!(mem4_user.contains("用户：第四句"), "{mem4_user}");
+        assert!(mem4_user.contains("AI：回复四"), "{mem4_user}");
+        assert!(!mem4_user.contains("第三句"), "{mem4_user}");
+        assert!(!mem4_user.contains("回复三"), "{mem4_user}");
+        assert_eq!(requests[5].messages.len(), 2);
+    }
+
+    #[test]
+    fn auto_memory_failure_skip_allows_resend_without_retrigger_loop() {
+        let env = TempEnv::new("auto-skip");
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Fail {
+                before: vec![],
+                error: "memory boom".into(),
+            },
+            Script::Chunks(vec!["回复二".into()]),
+            Script::Chunks(vec!["第二轮完成".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let events = wait_for_memory_events(&sink, 2);
+        assert!(matches!(
+            &events[1],
+            AiEvent::MemoryUpdateFailed { message, .. } if message.contains("memory boom")
+        ), "{events:?}");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "failed");
+        assert_eq!(state["pending"], true);
+        assert_eq!(state["total_layers"], 2);
+        assert_eq!(state["processed_layers"], 0);
+        assert!(state["last_error"].as_str().unwrap().contains("memory boom"));
+
+        let err = svc.send_message(sid, "第二句", "r2").unwrap_err();
+        assert!(err.contains("记忆整理失败") && err.contains("memory boom"), "{err}");
+        assert_eq!(model.requests().len(), 2);
+        assert_eq!(
+            svc.messages(sid).unwrap()["messages"].as_array().unwrap().len(),
+            2
+        );
+
+        let state = svc.skip_pending_memory_update(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["pending"], false);
+        assert_eq!(state["processed_layers"], 2);
+        assert_eq!(state["unprocessed_layers"], 0);
+        assert_eq!(state["skipped_count"], 1);
+        assert!(state["last_error"].is_null());
+        std::thread::sleep(Duration::from_millis(80));
+        assert_eq!(model.requests().len(), 2, "跳过后不应立即重试旧整理");
+
+        let snapshot = svc.send_message(sid, "第二句", "r2").unwrap();
+        assert_eq!(contents(&snapshot).len(), 4);
+        let events2 = wait_for_memory_events(&sink, 4);
+        assert_eq!(events2.len(), 4, "{events2:?}");
+        assert!(matches!(&events2[3], AiEvent::MemoryUpdateSucceeded { .. }), "{events2:?}");
+        wait_until(
+            || {
+                let state = svc.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "新回合整理完成",
+        );
+        let requests = model.requests();
+        assert_eq!(requests.len(), 4);
+        let mem2_user = &requests[3].messages[1].content;
+        assert!(mem2_user.contains("用户：第二句"), "{mem2_user}");
+        assert!(mem2_user.contains("AI：回复二"), "{mem2_user}");
+        assert!(!mem2_user.contains("用户：第一句"), "{mem2_user}");
+    }
+
+    #[test]
+    fn auto_memory_failure_retry_then_send_sees_updated_table_and_updates_baseline() {
+        let env = TempEnv::new("auto-retry");
+        let retry_row = set_field(
+            valid_row_for("protagonist_info"),
+            "近况",
+            json!("RETRY_MARKER_近况"),
+        );
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Fail {
+                before: vec![],
+                error: "retryable boom".into(),
+            },
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_args_call(
+                    "p1",
+                    "table_upsert",
+                    json!({"table": "protagonist_info", "rows": [retry_row]}),
+                )],
+            },
+            Script::Chunks(vec!["重试完成".into()]),
+            Script::Chunks(vec!["回复二".into()]),
+            Script::Chunks(vec!["后续整理".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let events = wait_for_memory_events(&sink, 2);
+        assert!(matches!(&events[1], AiEvent::MemoryUpdateFailed { .. }), "{events:?}");
+        assert_eq!(svc.memory_schedule_state(sid).unwrap()["state"], "failed");
+        let err = svc.send_message(sid, "第二句", "r2").unwrap_err();
+        assert!(err.contains("记忆整理失败"), "{err}");
+
+        let summary = svc.retry_memory_update(sid, "retry-1").unwrap();
+        assert_eq!(summary["inserted"], 1);
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["processed_layers"], 2);
+        assert_eq!(state["retry_count"], 1);
+        assert!(state["last_error"].is_null());
+        let events_retry = wait_for_memory_events(&sink, 4);
+        assert!(matches!(
+            &events_retry[3],
+            AiEvent::MemoryUpdateSucceeded { inserted: 1, request_id, .. }
+                if request_id == "retry-1"
+        ));
+
+        let snapshot = svc.send_message(sid, "第二句", "r2").unwrap();
+        assert_eq!(contents(&snapshot).len(), 4);
+        let requests = model.requests();
+        assert_eq!(requests.len() >= 5, true);
+        let main2_system = &requests[4].messages[0].content;
+        assert!(
+            main2_system.contains("RETRY_MARKER_近况"),
+            "重试成功后的主请求应使用更新表：{main2_system}"
+        );
+        let _ = wait_for_memory_events(&sink, 6);
+        wait_until(
+            || {
+                let state = svc.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "重试后新回合整理完成",
+        );
+        assert_eq!(model.requests().len(), 6);
+    }
+
+    #[test]
+    fn manual_memory_update_advances_baseline_and_auto_does_not_duplicate() {
+        let env = TempEnv::new("manual-baseline");
+        let scripts = vec![
+            Script::Chunks(vec!["手动整理完成".into()]),
+            Script::Chunks(vec!["回复".into()]),
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.set_memory_schedule(3, 3).unwrap();
+        svc.insert_message(sid, "user", "旧问题").unwrap();
+        svc.insert_message(sid, "assistant", "旧回复").unwrap();
+
+        let summary = svc.update_memory_now(sid, "manual-baseline").unwrap();
+        assert_eq!(summary["summary"], "手动整理完成");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["total_layers"], 2);
+        assert_eq!(state["processed_layers"], 2);
+        assert_eq!(state["unprocessed_layers"], 0);
+
+        svc.send_message(sid, "新问题", "r-new").unwrap();
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["total_layers"], 4);
+        assert_eq!(state["processed_layers"], 2);
+        assert_eq!(state["unprocessed_layers"], 2);
+        assert_eq!(model.requests().len(), 2, "手动整理推进基线后未重复自动整理");
+        assert_eq!(
+            sink.events().iter().filter(|e| is_memory_event(e)).count(),
+            2
+        );
+    }
+
+    #[test]
+    fn auto_memory_failed_state_and_layers_persist_across_reopen_and_retry_then_send() {
+        let env = TempEnv::new("auto-reopen-failed");
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Fail {
+                before: vec![],
+                error: "persisted boom".into(),
+            },
+        ];
+        let (svc, model, sink) = chat_service(&env, scripts);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let events = wait_for_memory_events(&sink, 2);
+        assert!(matches!(
+            &events[1],
+            AiEvent::MemoryUpdateFailed { message, .. } if message.contains("persisted boom")
+        ), "{events:?}");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "failed");
+        assert_eq!(state["total_layers"], 2);
+        assert_eq!(state["processed_layers"], 0);
+        drop(model);
+        drop(sink);
+        drop(svc);
+
+        let retry_row = set_field(
+            valid_row_for("protagonist_info"),
+            "近况",
+            json!("REOPEN_RETRY_MARKER"),
+        );
+        let scripts2 = vec![
+            Script::ToolCalls {
+                content: vec![],
+                calls: vec![tool_args_call(
+                    "p1",
+                    "table_upsert",
+                    json!({"table": "protagonist_info", "rows": [retry_row]}),
+                )],
+            },
+            Script::Chunks(vec!["重试完成".into()]),
+            Script::Chunks(vec!["回复二".into()]),
+            Script::Chunks(vec!["后续整理".into()]),
+        ];
+        let (reopened, model2, sink2) = chat_service(&env, scripts2);
+        let state = reopened.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "failed");
+        assert_eq!(state["total_layers"], 2);
+        assert!(state["last_error"].as_str().unwrap().contains("persisted boom"));
+
+        let err = reopened.send_message(sid, "第二句", "r2").unwrap_err();
+        assert!(err.contains("记忆整理失败") && err.contains("persisted boom"), "{err}");
+        assert!(model2.requests().is_empty());
+
+        let summary = reopened.retry_memory_update(sid, "retry-persist").unwrap();
+        assert_eq!(summary["inserted"], 1);
+        let state = reopened.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["processed_layers"], 2);
+        assert_eq!(state["retry_count"], 1);
+
+        let snapshot = reopened.send_message(sid, "第二句", "r2").unwrap();
+        assert_eq!(contents(&snapshot).len(), 4);
+        let requests = model2.requests();
+        assert_eq!(requests.len() >= 3, true);
+        assert!(requests[2].messages[0].content.contains("REOPEN_RETRY_MARKER"));
+        let _ = wait_for_memory_events(&sink2, 4);
+        wait_until(
+            || {
+                let state = reopened.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "重开后新回合整理完成",
+        );
+    }
+
+    #[test]
+    fn auto_memory_running_state_recovers_as_pending_on_reopen_and_runs_before_send() {
+        let env = TempEnv::new("auto-reopen-running");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.insert_message(sid, "user", "旧问题").unwrap();
+        svc.insert_message(sid, "assistant", "旧回复").unwrap();
+        // 模拟上一次运行在整理进行中退出：持久化状态仍为 running。
+        let conn = rusqlite::Connection::open(env.db()).unwrap();
+        conn.execute(
+            "UPDATE memory_schedule_state SET state = 'running', last_request_id = 'auto-old-1'
+             WHERE session_id = ?1",
+            [sid],
+        )
+        .unwrap();
+        drop(conn);
+        drop(svc);
+
+        let scripts = vec![
+            Script::Chunks(vec!["恢复整理完成".into()]),
+            Script::Chunks(vec!["新回复".into()]),
+            Script::Chunks(vec!["新整理完成".into()]),
+        ];
+        let (reopened, model, sink) = chat_service(&env, scripts);
+        let state = reopened.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "pending");
+        assert_eq!(state["total_layers"], 2);
+
+        let snapshot = reopened.send_message(sid, "新问题", "r-new").unwrap();
+        assert_eq!(contents(&snapshot).len(), 4);
+        let requests = model.requests();
+        assert_eq!(requests.len() >= 2, true);
+        let mem_prompt = &requests[0].messages[1].content;
+        assert!(mem_prompt.contains("用户：旧问题"), "{mem_prompt}");
+        assert!(mem_prompt.contains("AI：旧回复"), "{mem_prompt}");
+        assert!(requests[1].messages[0].content.contains("记忆表规则"));
+
+        let events = wait_for_memory_events(&sink, 4);
+        assert_eq!(events.len(), 4, "{events:?}");
+        assert!(matches!(
+            &events[0],
+            AiEvent::MemoryUpdateStarted { request_id, .. } if request_id == "auto-old-1"
+        ));
+        assert!(matches!(&events[1], AiEvent::MemoryUpdateSucceeded { .. }));
+        wait_until(
+            || {
+                let state = reopened.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "恢复会话新回合整理完成",
+        );
+
+        reopened.delete_session(sid).unwrap();
+        let conn = rusqlite::Connection::open(env.db()).unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM memory_schedule_state WHERE session_id = ?1",
+                [sid],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn auto_memory_reopen_marks_idle_session_pending_when_unprocessed_layers_reach_interval() {
+        let env = TempEnv::new("auto-reopen-pending");
+        let svc = service(&env);
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+        svc.insert_message(sid, "user", "旧问题").unwrap();
+        svc.insert_message(sid, "assistant", "旧回复").unwrap();
+        drop(svc);
+
+        let scripts = vec![
+            Script::Chunks(vec!["恢复整理".into()]),
+            Script::Chunks(vec!["新回复".into()]),
+            Script::Chunks(vec!["新整理".into()]),
+        ];
+        let (reopened, model, sink) = chat_service(&env, scripts);
+        let state = reopened.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "pending");
+        let snapshot = reopened.send_message(sid, "新问题", "r-new").unwrap();
+        assert_eq!(contents(&snapshot).len(), 4);
+        assert_eq!(model.requests()[0].messages[1].content.contains("旧问题"), true);
+        let _ = wait_for_memory_events(&sink, 4);
+        wait_until(
+            || {
+                let state = reopened.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "补触发的新回合整理完成",
+        );
+    }
+
+    #[test]
+    fn auto_memory_wait_timeout_becomes_failed_state_and_skip_allows_send() {
+        let env = TempEnv::new("auto-timeout");
+        let gate = TestGate::new();
+        let scripts = vec![
+            Script::Chunks(vec!["回复一".into()]),
+            Script::Gate {
+                gate: gate.clone(),
+                inner: Box::new(Script::Chunks(vec!["太晚了".into()])),
+            },
+            Script::Chunks(vec!["回复二".into()]),
+            Script::Chunks(vec!["整理完成".into()]),
+        ];
+        let model = Arc::new(ScriptedModel::new(scripts));
+        let sink = Arc::new(RecordingSink::default());
+        let svc = AiService::with_deps_and_wait_timeout(
+            env.db(),
+            env.config(),
+            model.clone(),
+            sink.clone(),
+            Arc::new(RecordingDevice::new()),
+            Duration::from_millis(120),
+        )
+        .unwrap();
+        let sid = seed_plain_session(&svc);
+        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+            .unwrap();
+        configure_memory_model(&svc);
+
+        svc.send_message(sid, "第一句", "r1").unwrap();
+        let events = wait_for_memory_events(&sink, 1);
+        assert!(matches!(&events[0], AiEvent::MemoryUpdateStarted { .. }));
+        let err = svc.send_message(sid, "第二句", "r2").unwrap_err();
+        assert!(err.contains("超时"), "{err}");
+        let state = svc.memory_schedule_state(sid).unwrap();
+        assert_eq!(state["state"], "failed");
+        assert_eq!(state["pending"], true);
+        assert!(state["last_error"].as_str().unwrap().contains("超时"));
+        assert_eq!(state["total_layers"], 2);
+        assert_eq!(
+            svc.messages(sid).unwrap()["messages"].as_array().unwrap().len(),
+            2
+        );
+
+        let state = svc.skip_pending_memory_update(sid).unwrap();
+        assert_eq!(state["state"], "idle");
+        assert_eq!(state["processed_layers"], 2);
+        let snapshot = svc.send_message(sid, "第二句", "r2").unwrap();
+        assert_eq!(contents(&snapshot).len(), 4);
+        let _ = wait_for_memory_events(&sink, 4);
+        wait_until(
+            || {
+                let state = svc.memory_schedule_state(sid).unwrap();
+                state["state"] == "idle" && state["processed_layers"] == 4
+            },
+            "超时跳过后新回合整理完成",
+        );
+        gate.release();
     }
 }
