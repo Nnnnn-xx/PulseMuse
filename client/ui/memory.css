@@ -396,8 +396,9 @@
   font-size: 11px;
   font-weight: 600;
   text-align: center;
+  vertical-align: middle;
   white-space: nowrap;
-  padding-top: 10px !important;
+  padding: 8px 10px !important;
 }
 
 .memory-cell-input {
