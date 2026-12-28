@@ -329,6 +329,20 @@ async function setSelect(target, id, value) {
   })()`);
 }
 
+async function setSelectByText(target, id, text) {
+  await target.evaluate(`(() => {
+    const el = document.getElementById(${JSON.stringify(id)});
+    if (!el) throw new Error("missing element #" + ${JSON.stringify(id)});
+    const option = Array.from(el.options).find((item) =>
+      item.textContent.includes(${JSON.stringify(text)})
+    );
+    if (!option) throw new Error("missing option " + ${JSON.stringify(text)} + " in #" + ${JSON.stringify(id)});
+    el.value = option.value;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+}
+
 async function getText(target, id) {
   return target.evaluate(
     `document.getElementById(${JSON.stringify(id)})?.textContent ?? ""`
@@ -588,6 +602,36 @@ async function openTab(main, tabId) {
 async function openAiSettings(main) {
   await click(main, "aiSettingsBtn");
   await waitExpr(main, `document.getElementById('aiSettingsModal').hidden === false`, 4000, "AI settings modal open");
+}
+
+async function addProviderModel(main, { name, baseUrl, apiKey, model }) {
+  await switchAiSettingsTab(main, "providers");
+  await click(main, "aiProviderAdd");
+  await setField(main, "aiProviderName", name);
+  await setField(main, "aiProviderBaseUrl", baseUrl);
+  await setField(main, "aiProviderApiKey", apiKey);
+  await click(main, "aiProviderSave");
+  await waitSavedHint(main, "aiProviderSaved", 5000, `provider ${name} saved`);
+  await click(main, "aiProviderFetch");
+  await waitExpr(
+    main,
+    `document.querySelectorAll('#aiProviderModels input[type=checkbox]').length > 0`,
+    8000,
+    `models fetched for ${name}`
+  );
+  await main.evaluate(`(() => {
+    const label = Array.from(document.querySelectorAll('#aiProviderModels label')).find(
+      (item) => item.textContent.trim() === ${JSON.stringify(model)}
+    );
+    if (!label) throw new Error("missing fetched model ${model}");
+    const input = label.querySelector('input');
+    input.checked = true;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  await click(main, "aiProviderAddModels");
+  await waitSavedHint(main, "aiProviderModelsSaved", 5000, `model ${model} added`);
+  await click(main, "aiProviderCancel");
 }
 
 async function closeAiSettings(main) {
@@ -1039,16 +1083,17 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.getElementById('newSessionModal').hidden`, 4000, "new session modal closed");
   step("AI tab empty state and missing user-card session block");
 
-  // ---- AI settings: 9 tabs, appearance/model/copy/budget/schedule/skill/persona/worldbook/user-card/assist/system ----
+  // ---- AI settings: 10 tabs, appearance/providers/models/roles/skill/persona/worldbook/user-card/assist/system ----
   await openAiSettings(main);
   const setTabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[data-ai-settings-tab]')).map((b) => b.textContent.trim())"
   );
-  eq(setTabs.join("/"), "外观/主模型/记忆模型/主角卡/人设/世界书/AI 写卡/系统提示词/控制规则", "9 AI settings tabs");
+  eq(setTabs.join("/"), "外观/供应商/模型/角色/主角卡/人设/世界书/AI 写卡/系统提示词/控制规则", "10 AI settings tabs");
   for (const [tab, panel] of [
     ["appearance", "appearance"],
-    ["model", "model"],
-    ["memory", "memory"],
+    ["providers", "providers"],
+    ["models", "models"],
+    ["roles", "roles"],
     ["userCards", "userCards"],
     ["personas", "personas"],
     ["worldbooks", "worldbooks"],
@@ -1071,17 +1116,41 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.documentElement.dataset.theme === 'light'`, 4000, "light theme applied");
   await setSelect(main, "aiThemeSelect", "system");
   await waitExpr(main, `document.documentElement.dataset.theme === (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`, 4000, "system theme applied");
-  step("AI settings 9 tabs and theme switching");
+  step("AI settings 10 tabs and theme switching");
 
-  // Main model + budget.
-  await switchAiSettingsTab(main, "model");
-  for (const [id, expected] of [
-    ["aiBaseUrl", ""],
-    ["aiModel", ""],
-    ["aiApiKey", ""],
-  ]) {
-    eq(await getValue(main, id), expected, `initial ${id} empty`);
-  }
+  // Providers, models, roles, budget, and schedule.
+  await addProviderModel(main, {
+    name: "主供应商",
+    baseUrl: mainBaseUrl,
+    apiKey: "sk-main",
+    model: "main-model",
+  });
+  await addProviderModel(main, {
+    name: "记忆供应商",
+    baseUrl: memBaseUrl,
+    apiKey: "sk-mem",
+    model: "memory-model",
+  });
+  await switchAiSettingsTab(main, "models");
+  const modelNames = await main.evaluate(
+    "Array.from(document.querySelectorAll('#aiModelList .ai-manage-name')).map((el) => el.textContent)"
+  );
+  eq(modelNames.join(","), "main-model,memory-model", "model list contains fetched models");
+  await switchAiSettingsTab(main, "roles");
+  await setSelectByText(main, "aiRoleChatModel", "main-model");
+  await setSelect(main, "aiRoleChatEffort", "low");
+  await setSelectByText(main, "aiRoleMemoryModel", "memory-model");
+  await setSelect(main, "aiRoleMemoryEffort", "none");
+  await setSelectByText(main, "aiRoleAssistModel", "main-model");
+  await setSelect(main, "aiRoleAssistEffort", "low");
+  await click(main, "aiRolesSave");
+  await waitSavedHint(main, "aiRolesSaved", 5000, "roles saved");
+  let cfg = readJsonFile(configPath);
+  eq(cfg.ai.providers.length, 2, "config providers persisted");
+  eq(cfg.ai.models.length, 2, "config models persisted");
+  eq(cfg.ai.roles.chat.reasoning_effort, "low", "config chat effort");
+  eq(cfg.ai.roles.memory.reasoning_effort, "none", "config memory effort");
+  eq(cfg.ai.roles.assist.reasoning_effort, "low", "config assist effort");
   eq(await getValue(main, "aiContextBudget"), "500000", "default context budget 500000");
   await setField(main, "aiContextBudget", "0");
   await click(main, "aiContextBudgetSaveBtn");
@@ -1093,38 +1162,8 @@ async function runPhase1(ctx) {
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "budget saved");
   assert(readJsonFile(configPath).ai.context_budget === 123456, "budget persisted to config");
-  await setField(main, "aiBaseUrl", mainBaseUrl);
-  await setField(main, "aiModel", "main-model");
-  await setField(main, "aiApiKey", "sk-main");
-  await click(main, "aiModelSaveBtn");
-  await waitSavedHint(main, "aiModelSaved", 5000, "main model saved");
-  let cfg = readJsonFile(configPath);
-  eq(cfg.ai.main_model.base_url, mainBaseUrl, "config main base_url");
-  eq(cfg.ai.main_model.model, "main-model", "config main model");
-  eq(cfg.ai.main_model.api_key, "sk-main", "config main key");
-
-  // Memory model: copy from main, then customize; schedule defaults/validation.
-  await switchAiSettingsTab(main, "memory");
   eq(await getValue(main, "aiMemoryIntervalLayers"), "2", "default auto interval 2");
   eq(await getValue(main, "aiMemoryRefLayers"), "3", "default auto ref 3");
-  await click(main, "aiMemoryCopyBtn");
-  await waitSavedHint(main, "aiMemorySaved", 5000, "memory model copied from main");
-  eq(await getValue(main, "aiMemoryBaseUrl"), mainBaseUrl, "copy filled memory base_url");
-  eq(await getValue(main, "aiMemoryModel"), "main-model", "copy filled memory model");
-  eq(await getValue(main, "aiMemoryApiKey"), "sk-main", "copy filled memory key");
-  cfg = readJsonFile(configPath);
-  eq(cfg.ai.memory_model.base_url, mainBaseUrl, "copy persisted memory base_url");
-  eq(cfg.ai.memory_model.model, "main-model", "copy persisted memory model");
-  eq(cfg.ai.memory_model.api_key, "sk-main", "copy persisted memory key");
-  await setField(main, "aiMemoryBaseUrl", memBaseUrl);
-  await setField(main, "aiMemoryModel", "memory-model");
-  await setField(main, "aiMemoryApiKey", "sk-mem");
-  await click(main, "aiMemorySaveBtn");
-  await waitSavedHint(main, "aiMemorySaved", 5000, "memory model saved");
-  cfg = readJsonFile(configPath);
-  eq(cfg.ai.memory_model.base_url, memBaseUrl, "config memory base_url");
-  eq(cfg.ai.memory_model.model, "memory-model", "config memory model");
-  eq(cfg.ai.memory_model.api_key, "sk-mem", "config memory key");
   await setField(main, "aiMemoryIntervalLayers", "0");
   await click(main, "aiMemoryScheduleSaveBtn");
   await waitSettingsError(main, "自动整理间隔层数必须为不小于 1 的整数", 4000, "interval validation");
@@ -1592,15 +1631,32 @@ async function runPhase2(ctx, ids) {
   await openTab(main, "tab-ai");
   await waitExpr(main, `!document.getElementById('aiSettingsBtn').disabled && document.getElementById('aiSessionSelect').options.length === 2 && !document.getElementById('aiSessionSelect').disabled`, 8000, "persisted sessions loaded");
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "model");
-  eq(await getValue(main, "aiBaseUrl"), ctx.mainBaseUrl, "persisted main base_url in UI");
-  eq(await getValue(main, "aiModel"), "main-model", "persisted main model in UI");
-  eq(await getValue(main, "aiApiKey"), "sk-main", "persisted main key in UI");
+  await switchAiSettingsTab(main, "providers");
+  const providerNames = await main.evaluate(
+    "Array.from(document.querySelectorAll('#aiProviderList .ai-manage-name')).map((el) => el.textContent)"
+  );
+  eq(providerNames.join(","), "主供应商,记忆供应商", "persisted provider list in UI");
+  await switchAiSettingsTab(main, "models");
+  const persistedModels = await main.evaluate(
+    "Array.from(document.querySelectorAll('#aiModelList .ai-manage-name')).map((el) => el.textContent)"
+  );
+  eq(persistedModels.join(","), "main-model,memory-model", "persisted model list in UI");
+  await switchAiSettingsTab(main, "roles");
+  const roleUi = await main.evaluate(`({
+    chat: document.getElementById('aiRoleChatModel').selectedOptions[0]?.textContent ?? '',
+    memory: document.getElementById('aiRoleMemoryModel').selectedOptions[0]?.textContent ?? '',
+    assist: document.getElementById('aiRoleAssistModel').selectedOptions[0]?.textContent ?? '',
+    chatEffort: document.getElementById('aiRoleChatEffort').value,
+    memoryEffort: document.getElementById('aiRoleMemoryEffort').value,
+    assistEffort: document.getElementById('aiRoleAssistEffort').value,
+  })`);
+  includes(roleUi.chat, "main-model", "persisted chat role model in UI");
+  includes(roleUi.memory, "memory-model", "persisted memory role model in UI");
+  includes(roleUi.assist, "main-model", "persisted assist role model in UI");
+  eq(roleUi.chatEffort, "low", "persisted chat effort in UI");
+  eq(roleUi.memoryEffort, "none", "persisted memory effort in UI");
+  eq(roleUi.assistEffort, "low", "persisted assist effort in UI");
   eq(await getValue(main, "aiContextBudget"), "123456", "persisted budget 123456 after restart");
-  await switchAiSettingsTab(main, "memory");
-  eq(await getValue(main, "aiMemoryBaseUrl"), ctx.memBaseUrl, "persisted memory base_url in UI");
-  eq(await getValue(main, "aiMemoryModel"), "memory-model", "persisted memory model in UI");
-  eq(await getValue(main, "aiMemoryApiKey"), "sk-mem", "persisted memory key in UI");
   eq(await getValue(main, "aiMemoryIntervalLayers"), "3", "persisted interval 3 after restart");
   eq(await getValue(main, "aiMemoryRefLayers"), "4", "persisted ref 4 after restart");
   await switchAiSettingsTab(main, "personas");
@@ -1614,14 +1670,14 @@ async function runPhase2(ctx, ids) {
   await switchAiSettingsTab(main, "skill");
   eq(await getValue(main, "aiSkill"), ctx.customSkill, "persisted custom skill after restart");
   const skillTabs = await main.evaluate("document.querySelectorAll('[data-ai-settings-tab]').length");
-  eq(skillTabs, 9, "9 settings tabs after restart");
+  eq(skillTabs, 10, "10 settings tabs after restart");
 
   // Set budget to 500000 and schedule interval high for controlled main chat tests.
-  await switchAiSettingsTab(main, "model");
+  await switchAiSettingsTab(main, "roles");
   await setField(main, "aiContextBudget", "500000");
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "budget 500000 saved");
-  await switchAiSettingsTab(main, "memory");
+  await switchAiSettingsTab(main, "roles");
   await setField(main, "aiMemoryIntervalLayers", "20");
   await setField(main, "aiMemoryRefLayers", "3");
   await click(main, "aiMemoryScheduleSaveBtn");
@@ -2102,7 +2158,7 @@ async function runPhase2(ctx, ids) {
   const compressBudget = usageBefore.used - 80;
   assert(compressBudget > 0, `compression test budget positive: ${compressBudget}`);
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "model");
+  await switchAiSettingsTab(main, "roles");
   await setField(main, "aiContextBudget", String(compressBudget));
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "compression test budget saved");
@@ -2133,7 +2189,7 @@ async function runPhase2(ctx, ids) {
 
   // Still-over-budget blocks send after 2 attempts, keeps input, shows breakdown.
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "model");
+  await switchAiSettingsTab(main, "roles");
   await setField(main, "aiContextBudget", "100");
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "tiny budget saved");
@@ -2171,7 +2227,7 @@ async function runPhase2(ctx, ids) {
 
   // Retry after raising budget succeeds with preserved input.
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "model");
+  await switchAiSettingsTab(main, "roles");
   await setField(main, "aiContextBudget", "500000");
   await click(main, "aiContextBudgetSaveBtn");
   await waitSavedHint(main, "aiContextBudgetSaved", 5000, "budget restored 500000");
@@ -2184,7 +2240,7 @@ async function runPhase2(ctx, ids) {
 
   // ---- Auto memory update (schedule 2/3): background status, waiting send, failure skip/retry ----
   await openAiSettings(main);
-  await switchAiSettingsTab(main, "memory");
+  await switchAiSettingsTab(main, "roles");
   await setField(main, "aiMemoryIntervalLayers", "2");
   await setField(main, "aiMemoryRefLayers", "3");
   await click(main, "aiMemoryScheduleSaveBtn");
@@ -2354,12 +2410,21 @@ async function runPhase3(ctx, ids, expected) {
 
   assert(!(await canConnect(servicePort)), "service port closed after second restart");
   const cfg = readJsonFile(configPath);
-  eq(cfg.ai.main_model.base_url, ctx.mainBaseUrl, "final config main base_url");
-  eq(cfg.ai.main_model.model, "main-model", "final config main model");
-  eq(cfg.ai.main_model.api_key, "sk-main", "final config main key");
-  eq(cfg.ai.memory_model.base_url, ctx.memBaseUrl, "final config memory base_url");
-  eq(cfg.ai.memory_model.model, "memory-model", "final config memory model");
-  eq(cfg.ai.memory_model.api_key, "sk-mem", "final config memory key");
+  eq(cfg.ai.providers.length, 2, "final config provider count");
+  eq(cfg.ai.providers[0].name, "主供应商", "final config main provider name");
+  eq(cfg.ai.providers[0].base_url, ctx.mainBaseUrl, "final config main provider base_url");
+  eq(cfg.ai.providers[0].api_key, "sk-main", "final config main provider key");
+  eq(cfg.ai.providers[1].name, "记忆供应商", "final config memory provider name");
+  eq(cfg.ai.providers[1].base_url, ctx.memBaseUrl, "final config memory provider base_url");
+  eq(cfg.ai.providers[1].api_key, "sk-mem", "final config memory provider key");
+  eq(cfg.ai.models.length, 2, "final config model count");
+  const modelName = (id) => cfg.ai.models.find((model) => model.id === id)?.model;
+  eq(modelName(cfg.ai.roles.chat.model_id), "main-model", "final config chat role model");
+  eq(modelName(cfg.ai.roles.memory.model_id), "memory-model", "final config memory role model");
+  eq(modelName(cfg.ai.roles.assist.model_id), "main-model", "final config assist role model");
+  eq(cfg.ai.roles.chat.reasoning_effort, "high", "final config chat effort");
+  eq(cfg.ai.roles.memory.reasoning_effort, "none", "final config memory effort");
+  eq(cfg.ai.roles.assist.reasoning_effort, "low", "final config assist effort");
   eq(cfg.ai.skill, ctx.customSkill, "final config custom skill");
   assert(cfg.ai.context_budget === 500000, "final config budget 500000");
   assert(cfg.ai.auto_interval_layers === 2 && cfg.ai.auto_ref_layers === 3, "final config schedule 2/3");

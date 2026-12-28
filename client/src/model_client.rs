@@ -126,6 +126,93 @@ pub fn chat_completions_url(base_url: &str) -> String {
     format!("{}/chat/completions", base_url.trim().trim_end_matches('/'))
 }
 
+pub fn models_url(base_url: &str) -> String {
+    format!("{}/models", base_url.trim().trim_end_matches('/'))
+}
+
+pub fn parse_models_response(body: &str) -> Result<Vec<String>, String> {
+    let value: Value =
+        serde_json::from_str(body).map_err(|e| format!("模型列表响应解析失败：{e}"))?;
+    let mut models: Vec<String> = Vec::new();
+    let mut push = |raw: &str| {
+        let id = raw.trim();
+        if !id.is_empty() && !models.iter().any(|existing| existing == id) {
+            models.push(id.to_string());
+        }
+    };
+    if let Some(data) = value.get("data").and_then(Value::as_array) {
+        for item in data {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                push(id);
+            } else if let Some(id) = item.as_str() {
+                push(id);
+            }
+        }
+    } else if let Some(data) = value.as_array() {
+        for item in data {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                push(id);
+            } else if let Some(id) = item.as_str() {
+                push(id);
+            }
+        }
+    } else if let Some(data) = value.get("models").and_then(Value::as_array) {
+        for item in data {
+            if let Some(id) = item.get("id").and_then(Value::as_str) {
+                push(id);
+            } else if let Some(id) = item.get("name").and_then(Value::as_str) {
+                push(id);
+            } else if let Some(id) = item.as_str() {
+                push(id);
+            }
+        }
+    }
+    if models.is_empty() {
+        return Err("供应商未返回可用模型".to_string());
+    }
+    models.sort_by_key(|model| model.to_lowercase());
+    Ok(models)
+}
+
+pub fn fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+    ensure_tls_provider();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| format!("初始化模型运行时失败：{e}"))?;
+    runtime.block_on(http_fetch_models(base_url, api_key))
+}
+
+async fn http_fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
+    let base_url = base_url.trim();
+    if base_url.is_empty() {
+        return Err("供应商 Base URL 不能为空".to_string());
+    }
+    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+        return Err("供应商 Base URL 需以 http:// 或 https:// 开头".to_string());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("初始化模型请求失败：{e}"))?;
+    let mut builder = client
+        .get(&models_url(base_url))
+        .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(auth) = bearer_header(api_key) {
+        builder = builder.header(reqwest::header::AUTHORIZATION, auth);
+    }
+    let response = builder
+        .send()
+        .await
+        .map_err(|e| format!("获取模型列表失败：{e}"))?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(api_error_message(status.as_u16(), &text));
+    }
+    parse_models_response(&text)
+}
+
 pub fn bearer_header(api_key: &str) -> Option<String> {
     let key = api_key.trim();
     if key.is_empty() {
@@ -498,6 +585,16 @@ mod tests {
             chat_completions_url(" http://127.0.0.1:8080/v1/// "),
             "http://127.0.0.1:8080/v1/chat/completions"
         );
+        assert_eq!(
+            models_url(" http://127.0.0.1:8080/v1/// "),
+            "http://127.0.0.1:8080/v1/models"
+        );
+        assert_eq!(
+            parse_models_response(r#"{"data":[{"id":"b-model"},{"id":"a-model"},{"id":"a-model"}]}"#)
+                .unwrap(),
+            vec!["a-model".to_string(), "b-model".to_string()]
+        );
+        assert!(parse_models_response(r#"{"data":[]}"#).is_err());
         assert_eq!(chat_completions_url("https://api.example.com/v1"), "https://api.example.com/v1/chat/completions");
         assert_eq!(bearer_header(""), None);
         assert_eq!(bearer_header("   "), None);

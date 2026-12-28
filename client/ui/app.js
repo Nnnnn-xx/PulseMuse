@@ -90,17 +90,30 @@
   const aiSettingsError = $("aiSettingsError");
   const aiSettingsTabs = Array.from(document.querySelectorAll("[data-ai-settings-tab]"));
   const aiSettingsPanels = Array.from(document.querySelectorAll("[data-ai-settings-panel]"));
-  const aiBaseUrl = $("aiBaseUrl");
-  const aiModel = $("aiModel");
-  const aiApiKey = $("aiApiKey");
-  const aiModelSaved = $("aiModelSaved");
-  const aiModelSaveBtn = $("aiModelSaveBtn");
-  const aiMemoryBaseUrl = $("aiMemoryBaseUrl");
-  const aiMemoryModel = $("aiMemoryModel");
-  const aiMemoryApiKey = $("aiMemoryApiKey");
-  const aiMemoryCopyBtn = $("aiMemoryCopyBtn");
-  const aiMemorySaveBtn = $("aiMemorySaveBtn");
-  const aiMemorySaved = $("aiMemorySaved");
+  const aiProviderList = $("aiProviderList");
+  const aiProviderAdd = $("aiProviderAdd");
+  const aiProviderEditor = $("aiProviderEditor");
+  const aiProviderName = $("aiProviderName");
+  const aiProviderBaseUrl = $("aiProviderBaseUrl");
+  const aiProviderApiKey = $("aiProviderApiKey");
+  const aiProviderSaved = $("aiProviderSaved");
+  const aiProviderCancel = $("aiProviderCancel");
+  const aiProviderSave = $("aiProviderSave");
+  const aiProviderFetch = $("aiProviderFetch");
+  const aiProviderFetchHint = $("aiProviderFetchHint");
+  const aiProviderModels = $("aiProviderModels");
+  const aiProviderAddModelsActions = $("aiProviderAddModelsActions");
+  const aiProviderAddModels = $("aiProviderAddModels");
+  const aiProviderModelsSaved = $("aiProviderModelsSaved");
+  const aiModelList = $("aiModelList");
+  const aiRoleChatModel = $("aiRoleChatModel");
+  const aiRoleChatEffort = $("aiRoleChatEffort");
+  const aiRoleMemoryModel = $("aiRoleMemoryModel");
+  const aiRoleMemoryEffort = $("aiRoleMemoryEffort");
+  const aiRoleAssistModel = $("aiRoleAssistModel");
+  const aiRoleAssistEffort = $("aiRoleAssistEffort");
+  const aiRolesSave = $("aiRolesSave");
+  const aiRolesSaved = $("aiRolesSaved");
   const aiMemoryBar = $("aiMemoryBar");
   const aiMemoryUpdateBtn = $("aiMemoryUpdateBtn");
   const aiMemoryUpdateStatus = $("aiMemoryUpdateStatus");
@@ -246,8 +259,13 @@
   };
 
   const EMPTY_AI_STATE = {
-    main_model: { base_url: "", model: "", api_key: "" },
-    memory_model: { base_url: "", model: "", api_key: "" },
+    providers: [],
+    models: [],
+    roles: {
+      chat: { model_id: null, reasoning_effort: "low" },
+      memory: { model_id: null, reasoning_effort: "none" },
+      assist: { model_id: null, reasoning_effort: "low" },
+    },
     system_prompt: "",
     default_system_prompt: "",
     reasoning_effort: "low",
@@ -275,6 +293,9 @@
 
   let aiReady = false;
   let aiBusy = false;
+  let aiEditingProviderId = null;
+  let aiFetchedModels = [];
+  let aiFetchedProviderId = null;
   let aiEditingPersonaId = null;
   let aiEditingWorldbookId = null;
   let aiEditingUserCardId = null;
@@ -743,23 +764,43 @@
   });
 
   function normalizeAiState(raw) {
-    const mm = (raw && raw.main_model) || {};
-    const mem = (raw && raw.memory_model) || {};
     const list = (value) => (Array.isArray(value) ? value : []);
     const positiveInt = (value, fallback) => {
       const n = Number(value);
       return Number.isInteger(n) && n >= 1 ? n : fallback;
     };
+    const effort = (value, fallback) =>
+      typeof value === "string" && ["none", "low", "medium", "high"].includes(value)
+        ? value
+        : fallback;
+    const providers = list(raw && raw.providers).map((provider) => ({
+      id: Number(provider.id),
+      name: typeof provider.name === "string" ? provider.name : "",
+      base_url: typeof provider.base_url === "string" ? provider.base_url : "",
+      api_key: typeof provider.api_key === "string" ? provider.api_key : "",
+    }));
+    const models = list(raw && raw.models).map((model) => ({
+      id: Number(model.id),
+      provider_id: Number(model.provider_id),
+      provider_name: typeof model.provider_name === "string" ? model.provider_name : "",
+      model: typeof model.model === "string" ? model.model : "",
+    }));
+    const rawRoles = (raw && raw.roles) || {};
+    const role = (key, fallbackEffort) => {
+      const value = rawRoles[key] || {};
+      const modelId = Number(value.model_id);
+      return {
+        model_id: Number.isInteger(modelId) && modelId > 0 ? modelId : null,
+        reasoning_effort: effort(value.reasoning_effort, fallbackEffort),
+      };
+    };
     return {
-      main_model: {
-        base_url: typeof mm.base_url === "string" ? mm.base_url : "",
-        model: typeof mm.model === "string" ? mm.model : "",
-        api_key: typeof mm.api_key === "string" ? mm.api_key : "",
-      },
-      memory_model: {
-        base_url: typeof mem.base_url === "string" ? mem.base_url : "",
-        model: typeof mem.model === "string" ? mem.model : "",
-        api_key: typeof mem.api_key === "string" ? mem.api_key : "",
+      providers,
+      models,
+      roles: {
+        chat: role("chat", "low"),
+        memory: role("memory", "none"),
+        assist: role("assist", "low"),
       },
       system_prompt: typeof (raw && raw.system_prompt) === "string" ? raw.system_prompt : "",
       default_system_prompt:
@@ -2304,6 +2345,107 @@
     );
   }
 
+  function renderProviderList() {
+    aiProviderList.replaceChildren();
+    if (!aiState.providers.length) {
+      const empty = document.createElement("p");
+      empty.className = "ai-manage-empty";
+      empty.textContent = "还没有供应商。";
+      aiProviderList.appendChild(empty);
+      return;
+    }
+    aiState.providers.forEach((provider) => {
+      const count = aiState.models.filter((model) => model.provider_id === provider.id).length;
+      const row = document.createElement("div");
+      row.className = "ai-manage-item";
+      const info = document.createElement("div");
+      info.className = "ai-manage-info";
+      const name = document.createElement("span");
+      name.className = "ai-manage-name";
+      name.textContent = provider.name;
+      const preview = document.createElement("span");
+      preview.className = "ai-manage-preview";
+      preview.textContent = `${provider.base_url} · ${count} 个模型`;
+      info.append(name, preview);
+      const actions = document.createElement("div");
+      actions.className = "ai-manage-actions";
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "link-btn";
+      edit.textContent = "编辑";
+      edit.addEventListener("click", () => openProviderEditor(provider));
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "link-btn danger";
+      del.textContent = "删除";
+      del.addEventListener("click", () => confirmDeleteProvider(provider));
+      actions.append(edit, del);
+      row.append(info, actions);
+      aiProviderList.appendChild(row);
+    });
+  }
+
+  function renderModelList() {
+    aiModelList.replaceChildren();
+    if (!aiState.models.length) {
+      const empty = document.createElement("p");
+      empty.className = "ai-manage-empty";
+      empty.textContent = "还没有模型。请先在供应商页签获取并添加模型。";
+      aiModelList.appendChild(empty);
+      return;
+    }
+    aiState.models.forEach((model) => {
+      const row = document.createElement("div");
+      row.className = "ai-manage-item";
+      const info = document.createElement("div");
+      info.className = "ai-manage-info";
+      const name = document.createElement("span");
+      name.className = "ai-manage-name";
+      name.textContent = model.model;
+      const preview = document.createElement("span");
+      preview.className = "ai-manage-preview";
+      preview.textContent = `供应商：${model.provider_name || "未知"}`;
+      info.append(name, preview);
+      const actions = document.createElement("div");
+      actions.className = "ai-manage-actions";
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "link-btn danger";
+      del.textContent = "删除";
+      del.addEventListener("click", () => confirmDeleteModel(model));
+      actions.append(del);
+      row.append(info, actions);
+      aiModelList.appendChild(row);
+    });
+  }
+
+  function fillRoleModelSelect(select, selectedId) {
+    select.replaceChildren();
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = "未选择";
+    select.appendChild(none);
+    aiState.models.forEach((model) => {
+      const option = document.createElement("option");
+      option.value = String(model.id);
+      option.textContent = `${model.provider_name || "未知供应商"} / ${model.model}`;
+      select.appendChild(option);
+    });
+    select.value =
+      selectedId != null && aiState.models.some((model) => model.id === selectedId)
+        ? String(selectedId)
+        : "";
+  }
+
+  function renderRoleSelects() {
+    fillRoleModelSelect(aiRoleChatModel, aiState.roles.chat.model_id);
+    fillRoleModelSelect(aiRoleMemoryModel, aiState.roles.memory.model_id);
+    fillRoleModelSelect(aiRoleAssistModel, aiState.roles.assist.model_id);
+    aiRoleChatEffort.value = aiState.roles.chat.reasoning_effort || "low";
+    aiRoleMemoryEffort.value = aiState.roles.memory.reasoning_effort || "none";
+    aiRoleAssistEffort.value = aiState.roles.assist.reasoning_effort || "low";
+  }
+
   function applyAiState(raw, options = {}) {
     const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
@@ -2352,6 +2494,9 @@
       if (status) setAiMemoryStatus(session.id, status);
     });
     renderAiSessionMeta();
+    renderProviderList();
+    renderModelList();
+    renderRoleSelects();
     renderPersonaList();
     renderWorldbookList();
     renderUserCardList();
@@ -2413,23 +2558,202 @@
     }
   }
 
-  function fillMainModelForm() {
-    aiBaseUrl.value = aiState.main_model.base_url || "";
-    aiModel.value = aiState.main_model.model || "";
-    aiApiKey.value = aiState.main_model.api_key || "";
-    aiModelSaved.hidden = true;
+  function fillModelSettings() {
     aiContextBudget.value = String(aiState.context_budget || 500000);
     aiContextBudgetSaved.hidden = true;
-  }
-
-  function fillMemoryModelForm() {
-    aiMemoryBaseUrl.value = aiState.memory_model.base_url || "";
-    aiMemoryModel.value = aiState.memory_model.model || "";
-    aiMemoryApiKey.value = aiState.memory_model.api_key || "";
-    aiMemorySaved.hidden = true;
     aiMemoryIntervalLayers.value = String(aiState.auto_interval_layers || 2);
     aiMemoryRefLayers.value = String(aiState.auto_ref_layers || 3);
     aiMemoryScheduleSaved.hidden = true;
+    aiRolesSaved.hidden = true;
+    closeProviderEditor();
+    renderProviderList();
+    renderModelList();
+    renderRoleSelects();
+  }
+
+  function resetProviderFetch() {
+    aiFetchedModels = [];
+    aiFetchedProviderId = null;
+    aiProviderModels.replaceChildren();
+    aiProviderModels.hidden = true;
+    aiProviderAddModelsActions.hidden = true;
+    aiProviderModelsSaved.hidden = true;
+    aiProviderFetchHint.textContent = "保存后可从供应商获取可用模型。";
+  }
+
+  function openProviderEditor(provider) {
+    if (!api || aiBusy) return;
+    aiEditingProviderId = provider ? provider.id : null;
+    aiProviderName.value = provider ? provider.name : "";
+    aiProviderBaseUrl.value = provider ? provider.base_url : "";
+    aiProviderApiKey.value = provider ? provider.api_key : "";
+    aiProviderSaved.hidden = true;
+    resetProviderFetch();
+    aiProviderEditor.hidden = false;
+    aiProviderAdd.hidden = true;
+    hideAiSettingsError();
+    setTimeout(() => aiProviderName.focus(), 0);
+  }
+
+  function closeProviderEditor() {
+    aiEditingProviderId = null;
+    aiProviderEditor.hidden = true;
+    aiProviderAdd.hidden = false;
+    aiProviderName.value = "";
+    aiProviderBaseUrl.value = "";
+    aiProviderApiKey.value = "";
+    aiProviderSaved.hidden = true;
+    resetProviderFetch();
+  }
+
+  function updateProviderAddModelsButton() {
+    const selected = aiProviderModels.querySelectorAll(
+      "input[type=checkbox]:checked:not(:disabled)"
+    );
+    aiProviderAddModels.disabled = selected.length === 0;
+  }
+
+  function renderFetchedProviderModels() {
+    aiProviderModels.replaceChildren();
+    const existing = new Set(
+      aiState.models
+        .filter((model) => model.provider_id === aiFetchedProviderId)
+        .map((model) => model.model)
+    );
+    aiFetchedModels.forEach((name) => {
+      const added = existing.has(name);
+      const label = document.createElement("label");
+      if (added) label.classList.add("is-added");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.value = name;
+      input.checked = added;
+      input.disabled = added;
+      input.addEventListener("change", updateProviderAddModelsButton);
+      const text = document.createElement("span");
+      text.textContent = added ? `${name}（已添加）` : name;
+      label.append(input, text);
+      aiProviderModels.appendChild(label);
+    });
+    aiProviderModels.hidden = aiFetchedModels.length === 0;
+    aiProviderAddModelsActions.hidden = aiFetchedModels.length === 0;
+    aiProviderModelsSaved.hidden = true;
+    updateProviderAddModelsButton();
+  }
+
+  async function saveProviderFromForm() {
+    const name = aiProviderName.value.trim();
+    const baseUrl = aiProviderBaseUrl.value.trim();
+    const apiKey = aiProviderApiKey.value.trim();
+    const next = await api.ai_provider_save(aiEditingProviderId, name, baseUrl, apiKey);
+    if (next) applyAiState(next);
+    if (aiEditingProviderId == null) {
+      const saved = [...aiState.providers]
+        .reverse()
+        .find(
+          (provider) =>
+            provider.name === name &&
+            provider.base_url === baseUrl &&
+            provider.api_key === apiKey
+        );
+      if (saved) aiEditingProviderId = saved.id;
+    }
+    aiProviderSaved.hidden = false;
+    return aiEditingProviderId;
+  }
+
+  async function fetchProviderModels() {
+    if (!api || aiBusy) return;
+    aiBusy = true;
+    aiProviderFetch.disabled = true;
+    hideAiSettingsError();
+    try {
+      const providerId = await saveProviderFromForm();
+      if (providerId == null) return;
+      aiProviderFetchHint.textContent = "正在获取模型…";
+      const models = await api.ai_fetch_models(
+        aiProviderBaseUrl.value.trim(),
+        aiProviderApiKey.value.trim()
+      );
+      aiFetchedModels = Array.isArray(models) ? models : [];
+      aiFetchedProviderId = providerId;
+      renderFetchedProviderModels();
+      aiProviderFetchHint.textContent = `获取到 ${aiFetchedModels.length} 个模型，勾选后添加到模型列表。`;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+      aiProviderFetchHint.textContent = "获取模型失败";
+    } finally {
+      aiBusy = false;
+      aiProviderFetch.disabled = false;
+    }
+  }
+
+  async function addSelectedProviderModels() {
+    if (!api || aiBusy || aiFetchedProviderId == null) return;
+    const selected = Array.from(
+      aiProviderModels.querySelectorAll("input[type=checkbox]:checked:not(:disabled)")
+    ).map((input) => input.value);
+    if (!selected.length) {
+      showAiSettingsError("请先勾选要添加的模型。");
+      return;
+    }
+    aiBusy = true;
+    aiProviderAddModels.disabled = true;
+    hideAiSettingsError();
+    try {
+      const next = await api.ai_models_add(aiFetchedProviderId, selected);
+      if (next) applyAiState(next);
+      renderFetchedProviderModels();
+      aiProviderModelsSaved.hidden = false;
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      updateProviderAddModelsButton();
+    }
+  }
+
+  function confirmDeleteProvider(provider) {
+    if (!api || aiBusy) return;
+    askConfirm(
+      "删除供应商",
+      `确定删除供应商「${provider.name}」吗？其模型会一并移除，引用这些模型的角色会被清空。`,
+      async () => {
+        if (!api || aiBusy) return;
+        aiBusy = true;
+        try {
+          const next = await api.ai_provider_delete(provider.id);
+          if (aiEditingProviderId === provider.id) closeProviderEditor();
+          if (next) applyAiState(next);
+          hideAiSettingsError();
+        } catch (err) {
+          showAiSettingsError(errText(err));
+        } finally {
+          aiBusy = false;
+        }
+      }
+    );
+  }
+
+  function confirmDeleteModel(model) {
+    if (!api || aiBusy) return;
+    askConfirm(
+      "删除模型",
+      `确定删除模型「${model.model}」吗？引用它的角色会被清空。`,
+      async () => {
+        if (!api || aiBusy) return;
+        aiBusy = true;
+        try {
+          const next = await api.ai_model_remove(model.id);
+          if (next) applyAiState(next);
+          hideAiSettingsError();
+        } catch (err) {
+          showAiSettingsError(errText(err));
+        } finally {
+          aiBusy = false;
+        }
+      }
+    );
   }
 
   function fillSystemPromptForm() {
@@ -2610,48 +2934,88 @@
 
   aiSettingsBtn.addEventListener("click", () => {
     if (!api) return;
-    fillMainModelForm();
-    fillMemoryModelForm();
+    fillModelSettings();
     fillSystemPromptForm();
     fillSkillForm();
     closePersonaEditor();
     closeWorldbookEditor();
     closeUserCardEditor();
     updateAiAssistSaveLabel();
-    switchAiSettingsTab("model");
-    openModal(aiSettingsModal, aiBaseUrl);
+    switchAiSettingsTab("providers");
+    openModal(aiSettingsModal, aiProviderAdd);
   });
 
   aiSettingsTabs.forEach((button) => {
     button.addEventListener("click", () => switchAiSettingsTab(button.dataset.aiSettingsTab));
   });
 
-  [aiBaseUrl, aiModel, aiApiKey].forEach((input) => {
+  aiProviderAdd.addEventListener("click", () => openProviderEditor(null));
+  aiProviderCancel.addEventListener("click", closeProviderEditor);
+
+  [aiProviderName, aiProviderBaseUrl, aiProviderApiKey].forEach((input) => {
     input.addEventListener("input", () => {
-      aiModelSaved.hidden = true;
+      aiProviderSaved.hidden = true;
+      resetProviderFetch();
       hideAiSettingsError();
     });
   });
 
-  aiModelSaveBtn.addEventListener("click", async () => {
+  aiProviderSave.addEventListener("click", async () => {
     if (!api || aiBusy) return;
     aiBusy = true;
-    aiModelSaveBtn.disabled = true;
+    aiProviderSave.disabled = true;
     hideAiSettingsError();
     try {
-      const next = await api.ai_set_main_model(
-        aiBaseUrl.value,
-        aiModel.value,
-        aiApiKey.value
-      );
+      await saveProviderFromForm();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiBusy = false;
+      aiProviderSave.disabled = false;
+    }
+  });
+
+  aiProviderFetch.addEventListener("click", fetchProviderModels);
+  aiProviderAddModels.addEventListener("click", addSelectedProviderModels);
+
+  [aiRoleChatModel, aiRoleChatEffort, aiRoleMemoryModel, aiRoleMemoryEffort, aiRoleAssistModel, aiRoleAssistEffort].forEach(
+    (select) => {
+      select.addEventListener("change", () => {
+        aiRolesSaved.hidden = true;
+        hideAiSettingsError();
+      });
+    }
+  );
+
+  aiRolesSave.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    aiBusy = true;
+    aiRolesSave.disabled = true;
+    hideAiSettingsError();
+    try {
+      const roles = {
+        chat: {
+          model_id: aiRoleChatModel.value ? Number(aiRoleChatModel.value) : null,
+          reasoning_effort: aiRoleChatEffort.value,
+        },
+        memory: {
+          model_id: aiRoleMemoryModel.value ? Number(aiRoleMemoryModel.value) : null,
+          reasoning_effort: aiRoleMemoryEffort.value,
+        },
+        assist: {
+          model_id: aiRoleAssistModel.value ? Number(aiRoleAssistModel.value) : null,
+          reasoning_effort: aiRoleAssistEffort.value,
+        },
+      };
+      const next = await api.ai_set_roles(roles);
       if (next) applyAiState(next);
-      aiModelSaved.hidden = false;
+      aiRolesSaved.hidden = false;
       void refreshUsage();
     } catch (err) {
       showAiSettingsError(errText(err));
     } finally {
       aiBusy = false;
-      aiModelSaveBtn.disabled = false;
+      aiRolesSave.disabled = false;
     }
   });
 
@@ -2678,7 +3042,7 @@
     try {
       const next = await api.ai_set_context_budget(budget);
       if (next) applyAiState(next);
-      fillMainModelForm();
+      aiContextBudget.value = String(aiState.context_budget || 500000);
       aiContextBudgetSaved.hidden = false;
       void refreshUsage();
     } catch (err) {
@@ -2687,13 +3051,6 @@
       aiBusy = false;
       aiContextBudgetSaveBtn.disabled = false;
     }
-  });
-
-  [aiMemoryBaseUrl, aiMemoryModel, aiMemoryApiKey].forEach((input) => {
-    input.addEventListener("input", () => {
-      aiMemorySaved.hidden = true;
-      hideAiSettingsError();
-    });
   });
 
   [aiMemoryIntervalLayers, aiMemoryRefLayers].forEach((input) => {
@@ -2723,53 +3080,14 @@
     try {
       const next = await api.ai_set_memory_schedule(interval, ref);
       if (next) applyAiState(next);
-      fillMemoryModelForm();
+      aiMemoryIntervalLayers.value = String(aiState.auto_interval_layers || 2);
+      aiMemoryRefLayers.value = String(aiState.auto_ref_layers || 3);
       aiMemoryScheduleSaved.hidden = false;
     } catch (err) {
       showAiSettingsError(errText(err));
     } finally {
       aiBusy = false;
       aiMemoryScheduleSaveBtn.disabled = false;
-    }
-  });
-
-  aiMemorySaveBtn.addEventListener("click", async () => {
-    if (!api || aiBusy) return;
-    aiBusy = true;
-    aiMemorySaveBtn.disabled = true;
-    hideAiSettingsError();
-    try {
-      const next = await api.ai_set_memory_model(
-        aiMemoryBaseUrl.value,
-        aiMemoryModel.value,
-        aiMemoryApiKey.value
-      );
-      if (next) applyAiState(next);
-      fillMemoryModelForm();
-      aiMemorySaved.hidden = false;
-    } catch (err) {
-      showAiSettingsError(errText(err));
-    } finally {
-      aiBusy = false;
-      aiMemorySaveBtn.disabled = false;
-    }
-  });
-
-  aiMemoryCopyBtn.addEventListener("click", async () => {
-    if (!api || aiBusy) return;
-    aiBusy = true;
-    aiMemoryCopyBtn.disabled = true;
-    hideAiSettingsError();
-    try {
-      const next = await api.ai_copy_main_model_to_memory();
-      if (next) applyAiState(next);
-      fillMemoryModelForm();
-      aiMemorySaved.hidden = false;
-    } catch (err) {
-      showAiSettingsError(errText(err));
-    } finally {
-      aiBusy = false;
-      aiMemoryCopyBtn.disabled = false;
     }
   });
 
@@ -3506,11 +3824,15 @@
       connect_device: (address, name, kind) =>
         invoke("connect_device", { address, name, kind }),
       ai_get_state: () => invoke("ai_get_state"),
-      ai_set_main_model: (baseUrl, model, apiKey) =>
-        invoke("ai_set_main_model", { baseUrl, model, apiKey }),
-      ai_set_memory_model: (baseUrl, model, apiKey) =>
-        invoke("ai_set_memory_model", { baseUrl, model, apiKey }),
-      ai_copy_main_model_to_memory: () => invoke("ai_copy_main_model_to_memory"),
+      ai_provider_save: (id, name, baseUrl, apiKey) =>
+        invoke("ai_provider_save", { id, name, baseUrl, apiKey }),
+      ai_provider_delete: (id) => invoke("ai_provider_delete", { id }),
+      ai_fetch_models: (baseUrl, apiKey) =>
+        invoke("ai_fetch_models", { baseUrl, apiKey }),
+      ai_models_add: (providerId, models) =>
+        invoke("ai_models_add", { providerId, models }),
+      ai_model_remove: (id) => invoke("ai_model_remove", { id }),
+      ai_set_roles: (roles) => invoke("ai_set_roles", { roles }),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
       ai_set_system_prompt: (systemPrompt) =>
         invoke("ai_set_system_prompt", { systemPrompt }),

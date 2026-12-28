@@ -445,7 +445,7 @@ impl AiService {
 
     /// AI 回复持久化后检查累计层数是否达到自动整理间隔并触发后台整理。
     pub(super) fn maybe_schedule_auto_update(&self, session_id: i64) {
-        if require_model_config(&self.inner.config_path, "memory_model", "记忆模型").is_err() {
+        if require_role_model_config(&self.inner.config_path, AiRole::Memory).is_err() {
             return;
         }
         let interval = read_auto_interval_layers(&self.inner.config_path);
@@ -482,7 +482,7 @@ impl AiService {
 
     /// 重新生成成功后把最后 1 个来回（用户 + AI，共 2 层）重新视为未整理并按间隔检查。
     pub(super) fn maybe_schedule_after_regenerate(&self, session_id: i64) {
-        if require_model_config(&self.inner.config_path, "memory_model", "记忆模型").is_err() {
+        if require_role_model_config(&self.inner.config_path, AiRole::Memory).is_err() {
             return;
         }
         let total = match self.count_layers(session_id) {
@@ -760,7 +760,7 @@ impl AiService {
         request_id: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<Value, String> {
-        let cfg = require_model_config(&self.inner.config_path, "memory_model", "记忆模型")?;
+        let role = require_role_model_config(&self.inner.config_path, AiRole::Memory)?;
         ensure_session_exists(&self.inner.conn.lock().unwrap(), session_id)?;
         let layers = read_auto_ref_layers(&self.inner.config_path);
         let all_messages = self.load_messages(session_id)?;
@@ -791,7 +791,7 @@ impl AiService {
             &snapshot,
             &recent_text,
         );
-        self.run_memory_model_loop(session_id, request_id, &cfg, system, user, cancel)
+        self.run_memory_model_loop(session_id, request_id, &role, system, user, cancel)
     }
 
     /// 记忆模型的工具调用循环：最多 `MAX_TOOL_ROUNDS` 轮，工具错误作为结果返回给模型继续。
@@ -799,11 +799,12 @@ impl AiService {
         &self,
         session_id: i64,
         request_id: &str,
-        cfg: &ModelConfig,
+        role: &RoleModelConfig,
         system_prompt: String,
         user_prompt: String,
         cancel: Arc<AtomicBool>,
     ) -> Result<Value, String> {
+        let cfg = &role.config;
         let tools = memory::memory_all_tool_definitions();
         let mut messages = vec![
             ChatMessage::system(system_prompt),
@@ -825,7 +826,7 @@ impl AiService {
                 api_key: cfg.api_key.clone(),
                 messages: messages.clone(),
                 tools: tools.clone(),
-                reasoning_effort: None,
+                reasoning_effort: role.reasoning_effort.clone(),
             };
             let result = self
                 .inner
@@ -1042,7 +1043,7 @@ pub(super) fn recover_schedule_rows(conn: &Connection, config_path: &Path) -> Re
     )
     .map_err(|e| format!("恢复记忆整理调度状态失败：{e}"))?;
     // 仅在记忆模型已配置时，把重启前漏触发且累计层数已达间隔的空闲会话标为 pending。
-    if require_model_config(config_path, "memory_model", "记忆模型").is_ok() {
+    if require_role_model_config(config_path, AiRole::Memory).is_ok() {
         let interval = read_auto_interval_layers(config_path) as i64;
         let eligible: Vec<i64> = {
             let mut stmt = conn

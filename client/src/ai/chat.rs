@@ -215,12 +215,13 @@ impl AiService {
 
     pub(super) fn build_request(
         &self,
-        cfg: &ModelConfig,
+        role: &RoleModelConfig,
         context: &SessionContext,
         history: &[MessageRow],
         skill: &str,
         memory_injection: &str,
     ) -> ChatRequest {
+        let cfg = &role.config;
         let parts = self.resolve_prompt_parts(context, skill);
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
@@ -246,7 +247,7 @@ impl AiService {
             api_key: cfg.api_key.clone(),
             messages,
             tools: main_tool_definitions(),
-            reasoning_effort: read_reasoning_effort(&self.inner.config_path),
+            reasoning_effort: role.reasoning_effort.clone(),
         }
     }
 
@@ -314,12 +315,13 @@ impl AiService {
         &self,
         session_id: i64,
         request_id: &str,
-        cfg: &ModelConfig,
+        role: &RoleModelConfig,
         context: &SessionContext,
         history: &[MessageRow],
         current_input: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<ToolLoopOutcome, String> {
+        let cfg = &role.config;
         let skill = read_skill(&self.inner.config_path);
         let conversation: Vec<ChatMessage> = history
             .iter()
@@ -337,7 +339,7 @@ impl AiService {
             keyword_context.push_str(trimmed_input);
         }
         let memory_injection = self.memory_injection_text(session_id, &keyword_context)?;
-        let base = self.build_request(cfg, context, history, &skill, &memory_injection);
+        let base = self.build_request(role, context, history, &skill, &memory_injection);
         let tools = base.tools;
         let reasoning_effort = base.reasoning_effort;
         let mut messages = base.messages;
@@ -444,7 +446,7 @@ impl AiService {
         let content = required(text, "消息不能为空")?;
         let request_id = required(request_id, "请求标识不能为空")?;
         let context = self.session_context(session_id)?;
-        let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
+        let role = require_role_model_config(&self.inner.config_path, AiRole::Chat)?;
         let cancel = Arc::new(AtomicBool::new(false));
         let token = self.begin_generation(session_id, &request_id, cancel.clone())?;
 
@@ -514,7 +516,7 @@ impl AiService {
         let outcome = self.run_tool_loop(
             session_id,
             &request_id,
-            &cfg,
+            &role,
             &context,
             &history,
             &content,
@@ -571,7 +573,7 @@ impl AiService {
     pub fn regenerate_last(&self, session_id: i64, request_id: &str) -> Result<Value, String> {
         let request_id = required(request_id, "请求标识不能为空")?;
         let context = self.session_context(session_id)?;
-        let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
+        let role = require_role_model_config(&self.inner.config_path, AiRole::Chat)?;
         let history = self.load_messages(session_id)?;
         let old_message = match history.last() {
             Some(row) if row.role == "assistant" => row,
@@ -618,7 +620,7 @@ impl AiService {
         let outcome = self.run_tool_loop(
             session_id,
             &request_id,
-            &cfg,
+            &role,
             &context,
             prior_history,
             &current_input,

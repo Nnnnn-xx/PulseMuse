@@ -119,6 +119,104 @@
     }
 
     #[test]
+    fn provider_model_role_registry_persists_and_routes_roles() {
+        let env = TempEnv::new("registry");
+        let (svc, model, _) = chat_service(
+            &env,
+            vec![
+                Script::Chunks(vec!["主对话回复".into()]),
+                Script::Chunks(vec![
+                    "{\"name\":\"辅助人设\",\"content\":\"辅助内容\"}".into(),
+                ]),
+            ],
+        );
+        let state = svc
+            .save_provider(None, "供应商 A", "http://127.0.0.1:9/v1", "sk-a")
+            .unwrap();
+        let provider_id = state["providers"][0]["id"].as_i64().unwrap();
+        let state = svc
+            .add_models(
+                provider_id,
+                &["chat-model".to_string(), "assist-model".to_string()],
+            )
+            .unwrap();
+        let state = svc
+            .add_models(provider_id, &["chat-model".to_string()])
+            .unwrap();
+        assert_eq!(state["models"].as_array().unwrap().len(), 2);
+        let models = state["models"].as_array().unwrap();
+        let chat_id = models
+            .iter()
+            .find(|model| model["model"] == "chat-model")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let assist_id = models
+            .iter()
+            .find(|model| model["model"] == "assist-model")
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let state = svc
+            .set_roles(&json!({
+                "chat": {"model_id": chat_id, "reasoning_effort": "high"},
+                "memory": {"model_id": null, "reasoning_effort": "none"},
+                "assist": {"model_id": assist_id, "reasoning_effort": "medium"},
+            }))
+            .unwrap();
+        assert_eq!(state["roles"]["chat"]["model_id"], chat_id);
+        assert_eq!(state["roles"]["assist"]["reasoning_effort"], "medium");
+
+        let (sid, _, _) = seed_session(&svc);
+        svc.send_message(sid, "你好", "req-chat").unwrap();
+        let chat_request = &model.requests()[0];
+        assert_eq!(chat_request.model, "chat-model");
+        assert_eq!(chat_request.reasoning_effort.as_deref(), Some("high"));
+
+        let result = svc.assist_write("persona", "", "", "写一个辅助人设").unwrap();
+        assert_eq!(result["name"], "辅助人设");
+        let assist_request = &model.requests()[1];
+        assert_eq!(assist_request.model, "assist-model");
+        assert_eq!(assist_request.reasoning_effort.as_deref(), Some("medium"));
+
+        let reopened = service(&env);
+        let state = reopened.get_state().unwrap();
+        assert_eq!(state["providers"][0]["name"], "供应商 A");
+        assert_eq!(state["models"].as_array().unwrap().len(), 2);
+        assert_eq!(state["roles"]["chat"]["model_id"], chat_id);
+        assert_eq!(state["roles"]["assist"]["model_id"], assist_id);
+
+        let state = reopened.delete_provider(provider_id).unwrap();
+        assert!(state["models"].as_array().unwrap().is_empty());
+        assert!(state["roles"]["chat"]["model_id"].is_null());
+        assert!(state["roles"]["assist"]["model_id"].is_null());
+    }
+
+    #[test]
+    fn legacy_model_config_is_exposed_as_registry_and_migrated_on_save() {
+        let env = TempEnv::new("registry-migrate");
+        std::fs::write(
+            env.config(),
+            r#"{"ai":{"main_model":{"base_url":"http://127.0.0.1:9/v1","model":"main-model","api_key":"sk-main"},"memory_model":{"base_url":"http://127.0.0.1:9/v2","model":"memory-model","api_key":"sk-mem"},"reasoning_effort":"high"}}"#,
+        )
+        .unwrap();
+        let svc = service(&env);
+        let state = svc.get_state().unwrap();
+        assert_eq!(state["providers"].as_array().unwrap().len(), 2);
+        assert_eq!(state["models"].as_array().unwrap().len(), 2);
+        assert_eq!(state["roles"]["chat"]["reasoning_effort"], "high");
+        assert_eq!(state["roles"]["memory"]["reasoning_effort"], "none");
+        assert_eq!(state["roles"]["assist"]["reasoning_effort"], "high");
+
+        svc.save_provider(None, "供应商 B", "http://127.0.0.1:9/v3", "sk-b")
+            .unwrap();
+        let cfg = read_config(&env.config());
+        assert_eq!(cfg["ai"]["providers"].as_array().unwrap().len(), 3);
+        assert_eq!(cfg["ai"]["models"].as_array().unwrap().len(), 2);
+        assert_eq!(cfg["ai"]["roles"]["chat"]["reasoning_effort"], "high");
+    }
+
+    #[test]
     fn persona_and_worldbook_crud_validates_and_persists() {
         let env = TempEnv::new("crud");
         let svc = service(&env);

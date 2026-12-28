@@ -127,28 +127,45 @@ fn ai_get_state(ai: State<'_, AiService>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn ai_set_main_model(
+fn ai_provider_save(
     ai: State<'_, AiService>,
+    id: Option<i64>,
+    name: String,
     base_url: String,
-    model: String,
     api_key: String,
 ) -> Result<Value, String> {
-    ai.set_main_model(&base_url, &model, &api_key)
+    ai.save_provider(id, &name, &base_url, &api_key)
 }
 
 #[tauri::command]
-fn ai_set_memory_model(
-    ai: State<'_, AiService>,
-    base_url: String,
-    model: String,
-    api_key: String,
-) -> Result<Value, String> {
-    ai.set_memory_model(&base_url, &model, &api_key)
+fn ai_provider_delete(ai: State<'_, AiService>, id: i64) -> Result<Value, String> {
+    ai.delete_provider(id)
 }
 
 #[tauri::command]
-fn ai_copy_main_model_to_memory(ai: State<'_, AiService>) -> Result<Value, String> {
-    ai.copy_main_model_to_memory()
+async fn ai_fetch_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || model_client::fetch_models(&base_url, &api_key))
+        .await
+        .map_err(|e| format!("获取模型列表失败：{e}"))?
+}
+
+#[tauri::command]
+fn ai_models_add(
+    ai: State<'_, AiService>,
+    provider_id: i64,
+    models: Vec<String>,
+) -> Result<Value, String> {
+    ai.add_models(provider_id, &models)
+}
+
+#[tauri::command]
+fn ai_model_remove(ai: State<'_, AiService>, id: i64) -> Result<Value, String> {
+    ai.remove_model(id)
+}
+
+#[tauri::command]
+fn ai_set_roles(ai: State<'_, AiService>, roles: Value) -> Result<Value, String> {
+    ai.set_roles(&roles)
 }
 
 #[tauri::command]
@@ -600,9 +617,12 @@ fn main() {
             stop_wave,
             set_service,
             ai_get_state,
-            ai_set_main_model,
-            ai_set_memory_model,
-            ai_copy_main_model_to_memory,
+            ai_provider_save,
+            ai_provider_delete,
+            ai_fetch_models,
+            ai_models_add,
+            ai_model_remove,
+            ai_set_roles,
             ai_set_skill,
             ai_set_system_prompt,
             ai_reset_system_prompt,

@@ -182,7 +182,7 @@ impl AiService {
         session_id: i64,
         cancel: Arc<AtomicBool>,
     ) -> Result<CompressionAttemptResult, String> {
-        let cfg = require_model_config(&self.inner.config_path, "memory_model", "记忆模型")?;
+        let role = require_role_model_config(&self.inner.config_path, AiRole::Memory)?;
         let all_messages = self.load_messages(session_id)?;
         let old_end = all_messages.len().saturating_sub(RECENT_MESSAGE_LIMIT);
         let old_dialogue: Vec<String> = all_messages[..old_end]
@@ -250,7 +250,7 @@ impl AiService {
                     chunk_total,
                 );
                 let result =
-                    self.run_compression_chunk(session_id, &cfg, system, user, cancel.clone())?;
+                    self.run_compression_chunk(session_id, &role, system, user, cancel.clone())?;
                 total.chunks += 1;
                 total.rounds += result.rounds;
                 total.tool_calls += result.tool_calls;
@@ -268,11 +268,12 @@ impl AiService {
     pub(super) fn run_compression_chunk(
         &self,
         session_id: i64,
-        cfg: &ModelConfig,
+        role: &RoleModelConfig,
         system_prompt: String,
         user_prompt: String,
         cancel: Arc<AtomicBool>,
     ) -> Result<CompressionChunkResult, String> {
+        let cfg = &role.config;
         let tools = memory::memory_compression_tool_definitions();
         let mut messages = vec![
             ChatMessage::system(system_prompt),
@@ -290,7 +291,7 @@ impl AiService {
                 api_key: cfg.api_key.clone(),
                 messages: messages.clone(),
                 tools: tools.clone(),
-                reasoning_effort: None,
+                reasoning_effort: role.reasoning_effort.clone(),
             };
             let response = self
                 .inner

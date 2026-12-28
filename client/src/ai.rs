@@ -43,10 +43,12 @@ pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与{{U
 
 use crate::device::Device;
 use crate::config::{
-    model_section_from_config, read_auto_interval_layers, read_auto_interval_layers_raw,
-    read_auto_ref_layers, read_auto_ref_layers_raw, read_context_budget, read_model_config,
-    read_reasoning_effort, read_skill, read_system_prompt, require_model_config,
-    substitute_user_placeholders, user_card_prompt, ModelConfig,
+    ensure_model_registry, model_registry_value, model_section_from_config,
+    read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
+    read_auto_ref_layers_raw, read_context_budget, read_model_config, read_model_registry,
+    read_reasoning_effort, read_skill, read_system_prompt, require_role_model_config,
+    substitute_user_placeholders, user_card_prompt, validate_reasoning_effort,
+    write_model_registry, AiRole, ModelEntry, ProviderEntry, RoleModelConfig, RoleSelection,
 };
 /// 发送前等待后台记忆整理的默认上限；超时转为可重试/可跳过的失败状态。
 pub const DEFAULT_MEMORY_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -327,9 +329,16 @@ impl AiService {
                 }
             }
         }
+        let registry = model_registry_value(&self.inner.config_path);
+        let providers = registry.get("providers").cloned().unwrap_or_else(|| json!([]));
+        let models = registry.get("models").cloned().unwrap_or_else(|| json!([]));
+        let roles = registry.get("roles").cloned().unwrap_or_else(|| json!({}));
         Ok(json!({
             "main_model": model_section_from_config(&self.inner.config_path, "main_model"),
             "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
+            "providers": providers,
+            "models": models,
+            "roles": roles,
             "system_prompt": read_system_prompt(&self.inner.config_path),
             "default_system_prompt": BASE_ROLEPLAY_PROMPT,
             "reasoning_effort": read_reasoning_effort(&self.inner.config_path)
@@ -391,7 +400,191 @@ impl AiService {
         self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
     }
 
-    /// 使用主模型辅助生成或润色人设卡 / 世界书 / 主角卡。
+    /// 新增或更新供应商；首次写入时把旧版主模型/记忆模型配置迁移到供应商与模型列表。
+    pub fn save_provider(
+        &self,
+        id: Option<i64>,
+        name: &str,
+        base_url: &str,
+        api_key: &str,
+    ) -> Result<Value, String> {
+        let name = required(name, "供应商名称不能为空")?;
+        let base_url = base_url.trim();
+        if base_url.is_empty() {
+            return Err("供应商 Base URL 不能为空".into());
+        }
+        if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
+            return Err("供应商 Base URL 需以 http:// 或 https:// 开头".into());
+        }
+        ensure_model_registry(&self.inner.config_path)?;
+        let mut registry = read_model_registry(&self.inner.config_path);
+        if let Some(id) = id {
+            let provider = registry
+                .providers
+                .iter_mut()
+                .find(|provider| provider.id == id)
+                .ok_or_else(|| "供应商不存在".to_string())?;
+            provider.name = name;
+            provider.base_url = base_url.to_string();
+            provider.api_key = api_key.trim().to_string();
+        } else {
+            let next_id = registry
+                .providers
+                .iter()
+                .map(|provider| provider.id)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            registry.providers.push(ProviderEntry {
+                id: next_id,
+                name,
+                base_url: base_url.to_string(),
+                api_key: api_key.trim().to_string(),
+            });
+        }
+        write_model_registry(&self.inner.config_path, &registry)?;
+        self.get_state()
+    }
+
+    /// 删除供应商，同时移除其模型并清空引用这些模型的角色。
+    pub fn delete_provider(&self, id: i64) -> Result<Value, String> {
+        ensure_model_registry(&self.inner.config_path)?;
+        let mut registry = read_model_registry(&self.inner.config_path);
+        let before = registry.providers.len();
+        registry.providers.retain(|provider| provider.id != id);
+        if registry.providers.len() == before {
+            return Err("供应商不存在".into());
+        }
+        let removed_models: Vec<i64> = registry
+            .models
+            .iter()
+            .filter(|model| model.provider_id == id)
+            .map(|model| model.id)
+            .collect();
+        registry.models.retain(|model| model.provider_id != id);
+        for selection in [
+            &mut registry.roles.chat,
+            &mut registry.roles.memory,
+            &mut registry.roles.assist,
+        ] {
+            if selection
+                .model_id
+                .map(|model_id| removed_models.contains(&model_id))
+                .unwrap_or(false)
+            {
+                selection.model_id = None;
+            }
+        }
+        write_model_registry(&self.inner.config_path, &registry)?;
+        self.get_state()
+    }
+
+    /// 把勾选的模型加入模型列表；同一供应商下重复模型会跳过。
+    pub fn add_models(&self, provider_id: i64, models: &[String]) -> Result<Value, String> {
+        ensure_model_registry(&self.inner.config_path)?;
+        let mut registry = read_model_registry(&self.inner.config_path);
+        if !registry
+            .providers
+            .iter()
+            .any(|provider| provider.id == provider_id)
+        {
+            return Err("供应商不存在".into());
+        }
+        for raw in models {
+            let model = raw.trim();
+            if model.is_empty() {
+                continue;
+            }
+            if registry
+                .models
+                .iter()
+                .any(|entry| entry.provider_id == provider_id && entry.model == model)
+            {
+                continue;
+            }
+            let next_id = registry
+                .models
+                .iter()
+                .map(|entry| entry.id)
+                .max()
+                .unwrap_or(0)
+                + 1;
+            registry.models.push(ModelEntry {
+                id: next_id,
+                provider_id,
+                model: model.to_string(),
+            });
+        }
+        write_model_registry(&self.inner.config_path, &registry)?;
+        self.get_state()
+    }
+
+    /// 从模型列表移除模型，并清空引用它的角色。
+    pub fn remove_model(&self, id: i64) -> Result<Value, String> {
+        ensure_model_registry(&self.inner.config_path)?;
+        let mut registry = read_model_registry(&self.inner.config_path);
+        let before = registry.models.len();
+        registry.models.retain(|model| model.id != id);
+        if registry.models.len() == before {
+            return Err("模型不存在".into());
+        }
+        for selection in [
+            &mut registry.roles.chat,
+            &mut registry.roles.memory,
+            &mut registry.roles.assist,
+        ] {
+            if selection.model_id == Some(id) {
+                selection.model_id = None;
+            }
+        }
+        write_model_registry(&self.inner.config_path, &registry)?;
+        self.get_state()
+    }
+
+    /// 保存三个 AI 角色的模型选择与默认思考强度。
+    pub fn set_roles(&self, roles: &Value) -> Result<Value, String> {
+        ensure_model_registry(&self.inner.config_path)?;
+        let mut registry = read_model_registry(&self.inner.config_path);
+        let mut next = registry.roles.clone();
+        for role in [AiRole::Chat, AiRole::Memory, AiRole::Assist] {
+            let value = roles
+                .get(role.key())
+                .ok_or_else(|| format!("缺少{}角色设置", role.label()))?;
+            let model_id = match value.get("model_id") {
+                Some(Value::Null) | None => None,
+                Some(raw) => Some(
+                    raw.as_i64()
+                        .ok_or_else(|| format!("{}的模型编号无效", role.label()))?,
+                ),
+            };
+            if let Some(model_id) = model_id {
+                if !registry.models.iter().any(|model| model.id == model_id) {
+                    return Err(format!("{}选择的模型不存在", role.label()));
+                }
+            }
+            let effort = value
+                .get("reasoning_effort")
+                .and_then(Value::as_str)
+                .unwrap_or(role.default_effort())
+                .trim()
+                .to_string();
+            validate_reasoning_effort(&effort)?;
+            let selection = RoleSelection {
+                model_id,
+                reasoning_effort: effort,
+            };
+            match role {
+                AiRole::Chat => next.chat = selection,
+                AiRole::Memory => next.memory = selection,
+                AiRole::Assist => next.assist = selection,
+            }
+        }
+        registry.roles = next;
+        write_model_registry(&self.inner.config_path, &registry)?;
+        self.get_state()
+    }
+
+    /// 使用「辅助写卡」角色配置的模型生成或润色人设卡 / 世界书 / 主角卡。
     pub fn assist_write(
         &self,
         kind: &str,
@@ -399,12 +592,13 @@ impl AiService {
         content: &str,
         request: &str,
     ) -> Result<Value, String> {
-        let cfg = require_model_config(&self.inner.config_path, "main_model", "主模型")?;
+        let role = require_role_model_config(&self.inner.config_path, AiRole::Assist)?;
+        let cfg = role.config;
         let model = assist::AssistModel {
             base_url: &cfg.base_url,
             model: &cfg.model,
             api_key: &cfg.api_key,
-            reasoning_effort: read_reasoning_effort(&self.inner.config_path),
+            reasoning_effort: role.reasoning_effort,
         };
         assist::assist_write(
             self.inner.model.as_ref(),
@@ -447,10 +641,14 @@ impl AiService {
             "" => "low",
             value => value,
         };
-        if !matches!(effort, "low" | "medium" | "high" | "none") {
-            return Err("思考等级只能是 low、medium、high 或 none".into());
+        validate_reasoning_effort(effort)?;
+        let mut patch = json!({ "ai": { "reasoning_effort": effort } });
+        if settings::load_config(&self.inner.config_path)
+            .pointer("/ai/roles")
+            .is_some()
+        {
+            patch["ai"]["roles"] = json!({ "chat": { "reasoning_effort": effort } });
         }
-        let patch = json!({ "ai": { "reasoning_effort": effort } });
         update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }

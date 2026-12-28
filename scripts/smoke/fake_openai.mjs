@@ -342,6 +342,18 @@ export async function startFakeOpenAI(options = {}) {
       }
       const entry = record(buildEntry(req, path, body));
       entry.statusHint = "ok";
+      if (path === "/main/v1/models" || path === "/mem/v1/models") {
+        const ids =
+          path === "/main/v1/models"
+            ? ["main-model", "main-model-alt"]
+            : ["memory-model", "memory-model-alt"];
+        entry.statusHint = "models";
+        jsonResponse(res, 200, {
+          object: "list",
+          data: ids.map((id) => ({ id, object: "model" })),
+        });
+        return;
+      }
       if (path === "/main/v1/chat/completions") {
         await handleMain(res, body, entry);
         entry.statusHint = "sse";
