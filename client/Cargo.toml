@@ -1,8 +1,12 @@
 [package]
-name = "tfrock-client"
+name = "pulsemuse"
 version = "0.1.0"
 edition = "2021"
-description = "TF-ROCK desktop controller (Tauri + Rust)"
+description = "PulseMuse desktop controller (Tauri + Rust)"
+
+[[bin]]
+name = "PulseMuse"
+path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

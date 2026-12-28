@@ -7,7 +7,7 @@
 //   - No external network: a local fake OpenAI-compatible server is started in-process.
 //
 // Usage:
-//   node scripts/smoke_ai.mjs [--exe <path to tfrock-client.exe>] [--keep]
+//   node scripts/smoke_ai.mjs [--exe <path to PulseMuse.exe>] [--keep]
 //
 // The script launches the release EXE with TFROCK_DATA_DIR pointing at a fresh temp
 // directory, so the user's real config.json/ai.db beside the EXE are never touched.
@@ -37,20 +37,20 @@ function argValue(name) {
 if (argv.includes("--help") || argv.includes("-h")) {
   console.log(
     "Usage: node scripts/smoke_ai.mjs [--exe <path>] [--keep]\n" +
-      "  --exe     Path to tfrock-client.exe (default: dist/tfrock-client.exe, else client/target/release/tfrock-client.exe; env TFROCK_EXE)\n" +
+      "  --exe     Path to PulseMuse.exe (default: dist/PulseMuse.exe, else client/target/release/PulseMuse.exe; env PULSEMUSE_EXE)\n" +
       "  --keep    Keep the temporary data/webview directory for debugging"
   );
   process.exit(0);
 }
 const KEEP_TEMP = argv.includes("--keep");
 const EXE_ARG =
-  argValue("--exe") || process.env.TFROCK_EXE || null;
+  argValue("--exe") || process.env.PULSEMUSE_EXE || process.env.TFROCK_EXE || null;
 
 function resolveExe() {
   if (EXE_ARG) return path.resolve(EXE_ARG);
-  const dist = path.join(REPO_ROOT, "dist", "tfrock-client.exe");
+  const dist = path.join(REPO_ROOT, "dist", "PulseMuse.exe");
   if (fs.existsSync(dist)) return dist;
-  return path.join(REPO_ROOT, "client", "target", "release", "tfrock-client.exe");
+  return path.join(REPO_ROOT, "client", "target", "release", "PulseMuse.exe");
 }
 const EXE_PATH = resolveExe();
 

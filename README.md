@@ -41,10 +41,10 @@ docs/               协议文档、分析记录与 ADR
 ```
 cd client
 cargo build --release
-.\target\release\tfrock-client.exe
+.\target\release\PulseMuse.exe
 ```
 
-- 产物是单个可执行文件；`dist\tfrock-client.exe` 为本机构建产物
+- 产物是单个可执行文件；`dist\PulseMuse.exe` 为本机构建产物
 - 可选参数：`--address <BLE地址>` 跳过扫描直接连接；`--name <设备名>`（默认 `TF-ROCK`）。使用前先关闭手机上的“春风元力”App 或断开其中的设备连接
 - 数据保存在 EXE 所在目录：`config.json` 与 `ai.db`。目录需可写，不要放在 `Program Files` 等只读目录
 - 测试或冒烟可用环境变量 `TFROCK_DATA_DIR` 指向临时目录，隔离 `config.json` 与 `ai.db`
@@ -69,10 +69,10 @@ cd client
 cargo test
 cargo build --release
 cd ..
-node scripts/smoke_ai.mjs --exe dist/tfrock-client.exe
+node scripts/smoke_ai.mjs --exe dist/PulseMuse.exe
 ```
 
-脚本在临时目录创建隔离的数据目录和 WebView2 用户目录，使用本地假 OpenAI 服务，不访问外网，也不操作真实 BLE 或音频设备。省略 `--exe` 时默认查找 `dist/tfrock-client.exe` 与 `client/target/release/tfrock-client.exe`；`--keep` 保留临时目录便于排查。成功时输出 `SMOKE_AI_OK`。
+脚本在临时目录创建隔离的数据目录和 WebView2 用户目录，使用本地假 OpenAI 服务，不访问外网，也不操作真实 BLE 或音频设备。省略 `--exe` 时默认查找 `dist/PulseMuse.exe` 与 `client/target/release/PulseMuse.exe`；`--keep` 保留临时目录便于排查。成功时输出 `SMOKE_AI_OK`。
 
 ## 已知行为
 
