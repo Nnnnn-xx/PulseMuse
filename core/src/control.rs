@@ -1,0 +1,789 @@
+//! 设备控制状态机：连接/重连、指令执行、波形推进、声音共鸣与状态查询。
+//! BLE 传输、声音采集与平台能力全部通过 trait 注入，核心不直接依赖 Windows BLE/WASAPI。
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+use crate::device::{
+    Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceLink, DeviceSelection,
+    DeviceStatus, DeviceTransport,
+};
+use crate::platform::PlatformCapabilities;
+use crate::sound::{SoundCapture, SoundSnapshot};
+use crate::wave::{self, WaveInfo, WaveSequencer, WaveStep};
+
+const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+const SCAN_TIMEOUT_SECS: u64 = 20;
+
+struct ControlState {
+    phase: String,
+    error: Option<String>,
+    battery: Option<u8>,
+    running: Option<bool>,
+    mode: Option<u8>,
+    heating: Option<bool>,
+    wave: WaveInfo,
+}
+
+struct ControlShared {
+    state: Mutex<ControlState>,
+    sound_on: AtomicBool,
+    sound_error: Mutex<Option<String>>,
+    selection: Mutex<DeviceSelection>,
+}
+
+pub enum ControlCommand {
+    Connect,
+    Reconnect,
+    Vibrate(u8),
+    Stop,
+    SetMode(u8),
+    SetHeat(bool),
+    Wave(Vec<WaveStep>, bool),
+    WaveStop,
+    Shutdown(Option<std_mpsc::SyncSender<()>>),
+}
+
+struct ControlInner {
+    shared: Arc<ControlShared>,
+    tx: UnboundedSender<ControlCommand>,
+    sound: Arc<dyn SoundCapture>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+    closing: AtomicBool,
+}
+
+/// 设备控制核心句柄：桌面端与移动端共用，平台差异通过构造时注入的适配器提供。
+#[derive(Clone)]
+pub struct ControlCore {
+    inner: Arc<ControlInner>,
+}
+
+impl ControlCore {
+    pub fn new(
+        transport: Arc<dyn DeviceTransport>,
+        sound: Arc<dyn SoundCapture>,
+        platform: Arc<dyn PlatformCapabilities>,
+        selection: DeviceSelection,
+    ) -> Self {
+        Self::with_worker(transport, sound, platform, selection, true)
+    }
+
+    /// 不启动控制线程的构造，供只查询/配置状态的测试与宿主使用。
+    pub fn new_detached(
+        transport: Arc<dyn DeviceTransport>,
+        sound: Arc<dyn SoundCapture>,
+        platform: Arc<dyn PlatformCapabilities>,
+        selection: DeviceSelection,
+    ) -> Self {
+        Self::with_worker(transport, sound, platform, selection, false)
+    }
+
+    fn with_worker(
+        transport: Arc<dyn DeviceTransport>,
+        sound: Arc<dyn SoundCapture>,
+        platform: Arc<dyn PlatformCapabilities>,
+        selection: DeviceSelection,
+        spawn_worker: bool,
+    ) -> Self {
+        let (tx, rx) = unbounded_channel();
+        let shared = Arc::new(ControlShared {
+            state: Mutex::new(ControlState {
+                phase: "connecting".into(),
+                error: None,
+                battery: None,
+                running: None,
+                mode: None,
+                heating: None,
+                wave: WaveInfo::default(),
+            }),
+            sound_on: AtomicBool::new(false),
+            sound_error: Mutex::new(None),
+            selection: Mutex::new(selection),
+        });
+        let inner = Arc::new(ControlInner {
+            shared: shared.clone(),
+            tx,
+            sound: sound.clone(),
+            worker: Mutex::new(None),
+            closing: AtomicBool::new(false),
+        });
+        let core = ControlCore { inner };
+        if spawn_worker {
+            let worker_shared = shared;
+            let worker_sound = sound;
+            let handle = thread::Builder::new()
+                .name("pulsemuse-control".into())
+                .spawn(move || {
+                    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    else {
+                        return;
+                    };
+                    rt.block_on(worker_loop(
+                        worker_shared,
+                        transport,
+                        worker_sound,
+                        platform,
+                        rx,
+                    ));
+                })
+                .ok();
+            *core.inner.worker.lock().unwrap() = handle;
+        }
+        core
+    }
+
+    // ------------------------------------------------------------ 状态与 API
+
+    pub fn get_state(&self) -> Value {
+        let (phase, error, battery, running, wave) = {
+            let st = self.inner.shared.state.lock().unwrap();
+            (
+                st.phase.clone(),
+                st.error.clone(),
+                st.battery,
+                st.running,
+                st.wave.clone(),
+            )
+        };
+        let snap = self.inner.sound.snapshot();
+        let sound_on = self.inner.shared.sound_on.load(Ordering::SeqCst);
+        let sound_error = self.inner.shared.sound_error.lock().unwrap().clone();
+        json!({
+            "phase": phase,
+            "error": error,
+            "battery": battery,
+            "running": running,
+            "wave": wave,
+            "selected_device": self.selected_device(),
+            "capabilities": self.capabilities(),
+            "sound_on": sound_on,
+            "sound_error": sound_error,
+            "level": snap.level,
+            "db": snap.db,
+            "device": snap.device,
+            "sound_running": snap.running,
+        })
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.inner.shared.state.lock().unwrap().phase == "connected"
+    }
+
+    pub fn capabilities(&self) -> DeviceCapabilities {
+        DeviceCapabilities::tfrock()
+    }
+
+    pub fn selected_device(&self) -> DeviceSelection {
+        self.inner.shared.selection.lock().unwrap().clone()
+    }
+
+    fn send(&self, cmd: ControlCommand) {
+        let _ = self.inner.tx.send(cmd);
+    }
+
+    pub fn vibrate(&self, level: i64) -> Result<Value, String> {
+        if !(0..=50).contains(&level) {
+            return Err("强度必须是 0..50 的整数".into());
+        }
+        if self.is_connected() {
+            self.send(ControlCommand::Vibrate(level as u8));
+        }
+        Ok(self.get_state())
+    }
+
+    pub fn stop(&self) -> Result<Value, String> {
+        if self.inner.shared.sound_on.load(Ordering::SeqCst) {
+            self.set_sound(false);
+        } else if self.is_connected() {
+            self.send(ControlCommand::Stop);
+        }
+        Ok(self.get_state())
+    }
+
+    pub fn set_mode(&self, mode: i64) -> Result<Value, String> {
+        if !(1..=10).contains(&mode) {
+            return Err("模式必须是 1..10 的整数".into());
+        }
+        if self.is_connected() {
+            self.send(ControlCommand::SetMode(mode as u8));
+        }
+        Ok(self.get_state())
+    }
+
+    pub fn set_heat(&self, on: bool) -> Result<Value, String> {
+        if self.is_connected() {
+            self.send(ControlCommand::SetHeat(on));
+        }
+        Ok(self.get_state())
+    }
+
+    pub fn connect_device(
+        &self,
+        address: Option<String>,
+        name: String,
+        kind: String,
+    ) -> Result<Value, String> {
+        let kind = DeviceKind::parse(&kind)?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err("设备名称不能为空".into());
+        }
+        let selection = DeviceSelection {
+            address: address
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            name: name.to_string(),
+            kind,
+        };
+        *self.inner.shared.selection.lock().unwrap() = selection;
+        self.send(ControlCommand::Reconnect);
+        Ok(self.get_state())
+    }
+
+    pub fn reconnect(&self) -> Value {
+        if !self.is_connected() {
+            self.send(ControlCommand::Connect);
+        }
+        self.get_state()
+    }
+
+    pub fn set_sound(&self, on: bool) -> Value {
+        if on {
+            *self.inner.shared.sound_error.lock().unwrap() = None;
+            self.inner.sound.start();
+        } else {
+            self.inner.sound.stop();
+        }
+        self.inner.shared.sound_on.store(on, Ordering::SeqCst);
+        self.get_state()
+    }
+
+    pub fn set_sensitivity(&self, value: f64) -> f64 {
+        let v = if value.is_finite() {
+            value.clamp(0.0, 100.0)
+        } else {
+            50.0
+        };
+        self.inner.sound.set_sensitivity(v);
+        v
+    }
+
+    pub fn start_wave(&self, steps: Value, loop_flag: bool) -> Result<Value, String> {
+        let parsed = wave::parse_steps(&steps)?;
+        self.start_wave_steps(parsed, loop_flag)
+    }
+
+    pub fn start_wave_steps(&self, steps: Vec<WaveStep>, loop_flag: bool) -> Result<Value, String> {
+        if steps.is_empty() {
+            return Err("波形至少需要一个步骤".into());
+        }
+        if self.inner.shared.sound_on.load(Ordering::SeqCst) {
+            self.set_sound(false);
+        }
+        if self.is_connected() {
+            self.send(ControlCommand::Wave(steps, loop_flag));
+        }
+        Ok(self.get_state())
+    }
+
+    pub fn stop_wave(&self) -> Value {
+        if self.is_connected() {
+            self.send(ControlCommand::WaveStop);
+        }
+        self.get_state()
+    }
+
+    pub fn api_status(&self) -> Result<Value, String> {
+        let st = self.inner.shared.state.lock().unwrap();
+        if st.phase != "connected" {
+            return Err("设备未连接".into());
+        }
+        let sound_on = self.inner.shared.sound_on.load(Ordering::SeqCst);
+        Ok(json!({
+            "connected": true,
+            "battery": st.battery,
+            "running": st.running,
+            "mode": st.mode,
+            "heating": st.heating,
+            "wave": st.wave.clone(),
+            "sound_on": sound_on,
+            "capabilities": self.capabilities(),
+        }))
+    }
+
+    pub fn sound_snapshot(&self) -> SoundSnapshot {
+        self.inner.sound.snapshot()
+    }
+
+    pub fn shutdown(&self) {
+        if self.inner.closing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.inner.sound.stop();
+        self.inner.shared.sound_on.store(false, Ordering::SeqCst);
+        let connected = self.is_connected();
+        let handle = self.inner.worker.lock().unwrap().take();
+        if connected {
+            let (ack_tx, ack_rx) = std_mpsc::sync_channel(1);
+            if self
+                .inner
+                .tx
+                .send(ControlCommand::Shutdown(Some(ack_tx)))
+                .is_ok()
+            {
+                let _ = ack_rx.recv_timeout(Duration::from_millis(2500));
+            }
+            if let Some(h) = handle {
+                let _ = h.join();
+            }
+        } else {
+            let _ = self.inner.tx.send(ControlCommand::Shutdown(None));
+        }
+    }
+}
+
+impl Device for ControlCore {
+    fn capabilities(&self) -> DeviceCapabilities {
+        ControlCore::capabilities(self)
+    }
+
+    fn is_connected(&self) -> bool {
+        ControlCore::is_connected(self)
+    }
+
+    fn execute(&self, action: DeviceAction) -> Result<(), String> {
+        match action {
+            DeviceAction::Vibrate { level } => ControlCore::vibrate(self, level as i64).map(|_| ()),
+            DeviceAction::Wave { steps, loop_ } => {
+                ControlCore::start_wave_steps(self, steps, loop_).map(|_| ())
+            }
+            DeviceAction::Stop => ControlCore::stop(self).map(|_| ()),
+            DeviceAction::SetPreset { mode } => {
+                ControlCore::set_mode(self, mode as i64).map(|_| ())
+            }
+            DeviceAction::SetHeat { on } => ControlCore::set_heat(self, on).map(|_| ()),
+        }
+    }
+
+    fn status(&self) -> Result<Value, String> {
+        self.api_status()
+    }
+}
+
+async fn worker_loop(
+    shared: Arc<ControlShared>,
+    transport: Arc<dyn DeviceTransport>,
+    sound: Arc<dyn SoundCapture>,
+    platform: Arc<dyn PlatformCapabilities>,
+    mut rx: UnboundedReceiver<ControlCommand>,
+) {
+    let mut worker = ControlMachine::new(shared, transport, sound, platform);
+    let ok = worker.connect().await;
+    worker.retry_after = if ok {
+        Instant::now()
+    } else {
+        Instant::now() + RECONNECT_DELAY
+    };
+    let mut ticker = tokio::time::interval(Duration::from_millis(50));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => worker.on_tick().await,
+            cmd = rx.recv() => match cmd {
+                Some(ControlCommand::Shutdown(ack)) => {
+                    worker.shutdown(ack).await;
+                    break;
+                }
+                Some(cmd) => worker.on_cmd(cmd).await,
+                None => break,
+            }
+        }
+    }
+}
+
+struct ControlMachine {
+    shared: Arc<ControlShared>,
+    transport: Arc<dyn DeviceTransport>,
+    sound: Arc<dyn SoundCapture>,
+    platform: Arc<dyn PlatformCapabilities>,
+    link: Option<Box<dyn DeviceLink>>,
+    connected: bool,
+    last_sent: Option<i32>,
+    prev_sound: bool,
+    wave: WaveSequencer,
+    retry_after: Instant,
+    disconnect_strikes: u32,
+    last_connection_check: Instant,
+    foreground_active: bool,
+}
+
+impl ControlMachine {
+    fn new(
+        shared: Arc<ControlShared>,
+        transport: Arc<dyn DeviceTransport>,
+        sound: Arc<dyn SoundCapture>,
+        platform: Arc<dyn PlatformCapabilities>,
+    ) -> Self {
+        ControlMachine {
+            shared,
+            transport,
+            sound,
+            platform,
+            link: None,
+            connected: false,
+            last_sent: None,
+            prev_sound: false,
+            wave: WaveSequencer::default(),
+            retry_after: Instant::now(),
+            disconnect_strikes: 0,
+            last_connection_check: Instant::now(),
+            foreground_active: false,
+        }
+    }
+
+    fn update_state<F: FnOnce(&mut ControlState)>(&self, f: F) {
+        let mut st = self.shared.state.lock().unwrap();
+        f(&mut st);
+    }
+
+    fn apply_status(&self, status: &DeviceStatus) {
+        self.update_state(|st| {
+            if status.battery.is_some() {
+                st.battery = status.battery;
+            }
+            if status.state.is_some() {
+                st.running = Some(status.state == Some(1));
+            }
+            if status.mode.is_some() {
+                st.mode = status.mode;
+            }
+            st.heating = status.heating;
+        });
+    }
+
+    fn sync_foreground_service(&mut self) {
+        let active = self.connected
+            || self.shared.sound_on.load(Ordering::SeqCst)
+            || self.wave.active();
+        if active != self.foreground_active {
+            self.foreground_active = active;
+            self.platform.set_foreground_service(active);
+        }
+    }
+
+    async fn connect(&mut self) -> bool {
+        self.update_state(|st| {
+            st.phase = "connecting".into();
+            st.error = None;
+        });
+        let selection = self.shared.selection.lock().unwrap().clone();
+        let result = self
+            .transport
+            .connect(&selection, SCAN_TIMEOUT_SECS)
+            .await;
+        match result {
+            Ok((link, status)) => {
+                self.link = Some(link);
+                self.connected = true;
+                self.last_sent = None;
+                self.disconnect_strikes = 0;
+                self.last_connection_check = Instant::now();
+                if let Some(status) = status {
+                    self.apply_status(&status);
+                }
+                self.update_state(|st| {
+                    st.phase = "connected".into();
+                    st.error = None;
+                });
+                self.sync_foreground_service();
+                true
+            }
+            Err(e) => {
+                self.link = None;
+                self.connected = false;
+                self.update_state(|st| {
+                    st.phase = "disconnected".into();
+                    st.error = Some(e);
+                });
+                self.sync_foreground_service();
+                false
+            }
+        }
+    }
+
+    async fn drop_connection(&mut self, msg: String) {
+        self.wave.stop();
+        if let Some(link) = self.link.as_mut() {
+            link.disconnect().await;
+        }
+        self.link = None;
+        self.connected = false;
+        self.last_sent = None;
+        self.disconnect_strikes = 0;
+        self.last_connection_check = Instant::now();
+        self.retry_after = Instant::now() + RECONNECT_DELAY;
+        self.update_state(|st| {
+            st.phase = "disconnected".into();
+            st.error = Some(msg);
+        });
+        self.sync_foreground_service();
+    }
+
+    async fn guard(&mut self, result: Result<(), String>) -> bool {
+        match result {
+            Ok(()) => true,
+            Err(e) => {
+                if self.connected {
+                    self.drop_connection(format!("连接断开（{e}）")).await;
+                }
+                false
+            }
+        }
+    }
+
+    async fn sync_sound_transition(&mut self) {
+        let sound_on = self.shared.sound_on.load(Ordering::SeqCst);
+        if self.prev_sound && !sound_on {
+            self.prev_sound = false;
+            self.last_sent = None;
+            if self.connected {
+                let res = match self.link.as_mut() {
+                    Some(link) => link.stop().await,
+                    None => Ok(()),
+                };
+                self.guard(res).await;
+            }
+        }
+    }
+
+    fn publish_wave(&mut self, now: Instant) {
+        let info = WaveInfo::from_sequencer(&self.wave, now);
+        self.update_state(|st| st.wave = info);
+    }
+
+    async fn on_tick(&mut self) {
+        let now = Instant::now();
+        let mut sound_on = self.shared.sound_on.load(Ordering::SeqCst);
+        if sound_on {
+            if let Some(err) = self.sound.snapshot().error {
+                self.sound.stop();
+                self.shared.sound_on.store(false, Ordering::SeqCst);
+                *self.shared.sound_error.lock().unwrap() = Some(err);
+                sound_on = false;
+            }
+        }
+
+        if let Some(link) = self.link.as_mut() {
+            let statuses = link.drain_statuses();
+            for status in statuses {
+                self.apply_status(&status);
+            }
+        }
+
+        if self.connected
+            && now.duration_since(self.last_connection_check) >= Duration::from_secs(1)
+        {
+            self.last_connection_check = now;
+            let still_connected = match self.link.as_mut() {
+                Some(link) => match link.is_connected().await {
+                    Ok(connected) => connected,
+                    Err(_) => true,
+                },
+                None => false,
+            };
+            if !still_connected {
+                self.disconnect_strikes += 1;
+                if self.disconnect_strikes >= 2 {
+                    self.drop_connection("连接断开（设备已断开）".into()).await;
+                }
+            } else {
+                self.disconnect_strikes = 0;
+            }
+        }
+
+        if !self.connected {
+            if sound_on && now >= self.retry_after {
+                let ok = self.connect().await;
+                self.retry_after = if ok {
+                    Instant::now()
+                } else {
+                    Instant::now() + RECONNECT_DELAY
+                };
+            }
+            self.prev_sound = false;
+            self.publish_wave(now);
+            self.sync_foreground_service();
+            return;
+        }
+
+        self.sync_sound_transition().await;
+        if !self.connected {
+            self.publish_wave(now);
+            self.sync_foreground_service();
+            return;
+        }
+
+        // 波形推进
+        if self.wave.active() {
+            if sound_on {
+                self.wave.stop();
+            } else {
+                let (step, alive) = self.wave.tick(now);
+                let res = if let Some(link) = self.link.as_mut() {
+                    if !alive {
+                        self.wave.stop();
+                        link.stop().await
+                    } else if let Some(step) = step {
+                        link.vibrate(step.level(), true).await
+                    } else {
+                        Ok(())
+                    }
+                } else {
+                    Ok(())
+                };
+                self.guard(res).await;
+            }
+        }
+
+        // 声音共鸣：强度变化时走无响应通道
+        if self.connected && sound_on {
+            let level = self.sound.snapshot().level.clamp(0, 50) as u8;
+            if self.last_sent != Some(level as i32) {
+                let res = match self.link.as_mut() {
+                    Some(link) => link.vibrate(level, true).await,
+                    None => Ok(()),
+                };
+                if self.guard(res).await {
+                    self.last_sent = Some(level as i32);
+                }
+            }
+        }
+
+        self.prev_sound = sound_on;
+        self.publish_wave(now);
+        self.sync_foreground_service();
+    }
+
+    async fn on_cmd(&mut self, cmd: ControlCommand) {
+        self.sync_sound_transition().await;
+        match cmd {
+            ControlCommand::Connect => {
+                if !self.connected {
+                    let ok = self.connect().await;
+                    self.retry_after = if ok {
+                        Instant::now()
+                    } else {
+                        Instant::now() + RECONNECT_DELAY
+                    };
+                }
+            }
+            ControlCommand::Reconnect => {
+                self.wave.stop();
+                let was_connected = self.connected;
+                if let Some(link) = self.link.as_mut() {
+                    if was_connected {
+                        let _ = link.stop().await;
+                    }
+                    link.disconnect().await;
+                }
+                self.link = None;
+                self.connected = false;
+                self.last_sent = None;
+                let ok = self.connect().await;
+                self.retry_after = if ok {
+                    Instant::now()
+                } else {
+                    Instant::now() + RECONNECT_DELAY
+                };
+            }
+            ControlCommand::Vibrate(level) => {
+                if self.connected {
+                    self.wave.stop();
+                    let res = match self.link.as_mut() {
+                        Some(link) => link.vibrate(level, false).await,
+                        None => Ok(()),
+                    };
+                    self.guard(res).await;
+                }
+            }
+            ControlCommand::SetMode(mode) => {
+                if self.connected {
+                    self.wave.stop();
+                    let res = match self.link.as_mut() {
+                        Some(link) => link.set_mode(mode).await,
+                        None => Ok(()),
+                    };
+                    self.guard(res).await;
+                }
+            }
+            ControlCommand::SetHeat(on) => {
+                if self.connected {
+                    let res = match self.link.as_mut() {
+                        Some(link) => link.heat(on).await,
+                        None => Ok(()),
+                    };
+                    self.guard(res).await;
+                }
+            }
+            ControlCommand::Wave(steps, loop_flag) => {
+                if self.connected && !self.shared.sound_on.load(Ordering::SeqCst) {
+                    self.wave.stop();
+                    let first = self.wave.start(steps, loop_flag, Instant::now());
+                    let res = match self.link.as_mut() {
+                        Some(link) => link.vibrate(first.level(), true).await,
+                        None => Ok(()),
+                    };
+                    self.guard(res).await;
+                }
+            }
+            ControlCommand::WaveStop => {
+                if self.connected && self.wave.active() {
+                    self.wave.stop();
+                    let res = match self.link.as_mut() {
+                        Some(link) => link.stop().await,
+                        None => Ok(()),
+                    };
+                    self.guard(res).await;
+                }
+            }
+            ControlCommand::Stop => {
+                if self.connected {
+                    self.wave.stop();
+                    let res = match self.link.as_mut() {
+                        Some(link) => link.stop().await,
+                        None => Ok(()),
+                    };
+                    self.guard(res).await;
+                }
+            }
+            ControlCommand::Shutdown(_) => {}
+        }
+        self.publish_wave(Instant::now());
+        self.sync_foreground_service();
+    }
+
+    async fn shutdown(&mut self, ack: Option<std_mpsc::SyncSender<()>>) {
+        self.wave.stop();
+        let was_connected = self.connected;
+        if let Some(link) = self.link.as_mut() {
+            if was_connected {
+                let _ = link.stop().await;
+            }
+            link.disconnect().await;
+        }
+        self.link = None;
+        self.connected = false;
+        self.sync_foreground_service();
+        if let Some(tx) = ack {
+            let _ = tx.send(());
+        }
+    }
+}

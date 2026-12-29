@@ -9,6 +9,38 @@ pub struct WaveStep {
     pub seconds: f64,
 }
 
+/// 波形播放状态快照，供状态查询与界面展示。
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct WaveInfo {
+    pub active: bool,
+    #[serde(rename = "loop")]
+    pub loop_: bool,
+    pub index: usize,
+    pub total: usize,
+    pub strength: f64,
+    pub remaining: f64,
+    pub elapsed: f64,
+    pub duration: f64,
+}
+
+impl WaveInfo {
+    pub fn from_sequencer(sequencer: &WaveSequencer, now: Instant) -> Self {
+        match sequencer.current() {
+            Some(step) => WaveInfo {
+                active: true,
+                loop_: sequencer.is_loop(),
+                index: sequencer.index() + 1,
+                total: sequencer.len(),
+                strength: step.strength,
+                remaining: (sequencer.remaining(now) * 100.0).round() / 100.0,
+                elapsed: (sequencer.elapsed(now) * 100.0).round() / 100.0,
+                duration: (sequencer.total_seconds() * 100.0).round() / 100.0,
+            },
+            None => WaveInfo::default(),
+        }
+    }
+}
+
 impl WaveStep {
     /// 0..100% 映射到设备强度 0..50。
     pub fn level(&self) -> u8 {
@@ -189,6 +221,22 @@ mod tests {
         ] {
             assert!(parse_steps(&bad).is_err(), "should reject {bad}");
         }
+    }
+
+    #[test]
+    fn wave_info_reports_progress() {
+        let now = Instant::now();
+        let mut seq = WaveSequencer::default();
+        assert_eq!(WaveInfo::from_sequencer(&seq, now), WaveInfo::default());
+        seq.start(steps(), false, now);
+        let info = WaveInfo::from_sequencer(&seq, now + Duration::from_secs_f64(2.0));
+        assert!(info.active);
+        assert_eq!(info.index, 1);
+        assert_eq!(info.total, 3);
+        assert_eq!(info.strength, 30.0);
+        assert_eq!(info.remaining, 3.0);
+        assert_eq!(info.elapsed, 2.0);
+        assert_eq!(info.duration, 35.0);
     }
 
     #[test]

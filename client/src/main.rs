@@ -4,6 +4,7 @@ mod controller;
 mod devices;
 mod events;
 mod mcp;
+mod platform;
 mod service;
 mod sound;
 
