@@ -11,20 +11,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun ControlScreen() {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp).testTag("screen-control"),
-    ) {
-        Text("控制", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "设备连接、强度、预设模式、波形与声音共鸣将在后续步骤接入。",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
-}
-
-@Composable
 fun AiScreen() {
     Column(
         modifier = Modifier.fillMaxSize().padding(24.dp).testTag("screen-ai"),

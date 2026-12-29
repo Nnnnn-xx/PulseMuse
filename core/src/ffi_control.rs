@@ -1,0 +1,354 @@
+//! UniFFI bridge for Android device control.
+//!
+//! The Rust [`ControlCore`] owns the connection state machine, intensity
+//! validation, stop handling and foreground-service transitions. Kotlin
+//! supplies the BLE transport and foreground-service host through foreign
+//! traits so the platform layer stays replaceable in tests.
+
+use std::fmt;
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use serde_json::Value;
+
+use crate::control::ControlCore;
+use crate::device::{
+    DeviceKind, DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport,
+};
+use crate::platform::PlatformCapabilities;
+use crate::sound::{SoundCapture, SoundSnapshot};
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
+pub enum BleError {
+    PermissionDenied,
+    BluetoothUnavailable,
+    NotFound,
+    ConnectFailed(String),
+    GattFailed(String),
+    Io(String),
+}
+
+impl fmt::Display for BleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PermissionDenied => write!(f, "缺少蓝牙权限"),
+            Self::BluetoothUnavailable => write!(f, "蓝牙未开启或不可用"),
+            Self::NotFound => write!(f, "未找到设备；请确认设备已开机并靠近手机后重试"),
+            Self::ConnectFailed(msg) => write!(f, "连接设备失败：{msg}"),
+            Self::GattFailed(msg) => write!(f, "GATT 操作失败：{msg}"),
+            Self::Io(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for BleError {}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BleDevice {
+    pub address: String,
+    pub name: String,
+    pub rssi: Option<i16>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SavedDevice {
+    pub address: Option<String>,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BleStatus {
+    pub battery: Option<u8>,
+    pub state: Option<u8>,
+    pub mode: Option<u8>,
+    pub heating: Option<bool>,
+}
+
+impl From<BleStatus> for DeviceStatus {
+    fn from(status: BleStatus) -> Self {
+        DeviceStatus {
+            battery: status.battery,
+            state: status.state,
+            mode: status.mode,
+            heating: status.heating,
+        }
+    }
+}
+
+/// Kotlin BLE transport seam. One active connection at a time; the Rust core
+/// calls these methods from its control worker thread.
+#[uniffi::export(with_foreign)]
+pub trait BleTransport: Send + Sync {
+    fn connect(
+        &self,
+        address: Option<String>,
+        name: String,
+        timeout_secs: u64,
+    ) -> Result<Option<BleStatus>, BleError>;
+    fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError>;
+    fn set_mode(&self, mode: u8) -> Result<(), BleError>;
+    fn heat(&self, on: bool) -> Result<(), BleError>;
+    fn stop(&self) -> Result<(), BleError>;
+    fn is_connected(&self) -> Result<bool, BleError>;
+    fn disconnect(&self);
+    fn drain_statuses(&self) -> Vec<BleStatus>;
+}
+
+/// Kotlin foreground-service seam driven by the Rust core.
+#[uniffi::export(with_foreign)]
+pub trait ForegroundServiceHost: Send + Sync {
+    fn set_foreground_service(&self, active: bool);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
+pub enum ControlError {
+    InvalidInput(String),
+    Failed(String),
+}
+
+impl fmt::Display for ControlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidInput(msg) | Self::Failed(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+impl std::error::Error for ControlError {}
+
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ControlSnapshot {
+    pub phase: String,
+    pub error: Option<String>,
+    pub battery: Option<u8>,
+    pub running: Option<bool>,
+    pub connected: bool,
+    pub selected_address: Option<String>,
+    pub selected_name: String,
+}
+
+struct AndroidTransport(Arc<dyn BleTransport>);
+
+impl DeviceTransport for AndroidTransport {
+    fn connect<'a>(
+        &'a self,
+        selection: &'a DeviceSelection,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<(Box<dyn DeviceLink>, Option<DeviceStatus>), String>> {
+        Box::pin(async move {
+            let status = self
+                .0
+                .connect(
+                    selection.address.clone(),
+                    selection.name.clone(),
+                    timeout_secs,
+                )
+                .map_err(|e| e.to_string())?;
+            let link: Box<dyn DeviceLink> = Box::new(AndroidLink(self.0.clone()));
+            Ok((link, status.map(DeviceStatus::from)))
+        })
+    }
+}
+
+struct AndroidLink(Arc<dyn BleTransport>);
+
+impl DeviceLink for AndroidLink {
+    fn vibrate<'a>(&'a mut self, level: u8, fast: bool) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.0.vibrate(level, fast).map_err(|e| e.to_string()) })
+    }
+
+    fn set_mode<'a>(&'a mut self, mode: u8) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.0.set_mode(mode).map_err(|e| e.to_string()) })
+    }
+
+    fn heat<'a>(&'a mut self, on: bool) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.0.heat(on).map_err(|e| e.to_string()) })
+    }
+
+    fn stop<'a>(&'a mut self) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move { self.0.stop().map_err(|e| e.to_string()) })
+    }
+
+    fn is_connected<'a>(&'a mut self) -> BoxFuture<'a, Result<bool, String>> {
+        Box::pin(async move { self.0.is_connected().map_err(|e| e.to_string()) })
+    }
+
+    fn disconnect<'a>(&'a mut self) -> BoxFuture<'a, ()> {
+        Box::pin(async move { self.0.disconnect() })
+    }
+
+    fn drain_statuses(&mut self) -> Vec<DeviceStatus> {
+        self.0
+            .drain_statuses()
+            .into_iter()
+            .map(DeviceStatus::from)
+            .collect()
+    }
+}
+
+struct AndroidPlatform(Arc<dyn ForegroundServiceHost>);
+
+impl PlatformCapabilities for AndroidPlatform {
+    fn set_foreground_service(&self, active: bool) {
+        self.0.set_foreground_service(active);
+    }
+}
+
+struct SilentSound;
+
+impl SoundCapture for SilentSound {
+    fn snapshot(&self) -> SoundSnapshot {
+        SoundSnapshot::default()
+    }
+
+    fn set_sensitivity(&self, _value: f64) {}
+
+    fn start(&self) {}
+
+    fn stop(&self) {}
+}
+
+/// Map the 0–100 manual intensity shown on mobile to the device's 0–50 level,
+/// matching the desktop client's rounding.
+pub fn intensity_to_device_level(percent: u8) -> u8 {
+    let clamped = percent.min(100) as f64;
+    (clamped / 2.0).round() as u8
+}
+
+/// Android control handle backed by the shared Rust [`ControlCore`].
+#[derive(uniffi::Object)]
+pub struct AndroidControl {
+    core: ControlCore,
+}
+
+#[uniffi::export]
+impl AndroidControl {
+    #[uniffi::constructor]
+    pub fn new(
+        transport: Arc<dyn BleTransport>,
+        foreground: Arc<dyn ForegroundServiceHost>,
+        address: Option<String>,
+        name: String,
+    ) -> Self {
+        let selection = DeviceSelection {
+            address: address
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
+            name: if name.trim().is_empty() {
+                "TF-ROCK".to_string()
+            } else {
+                name.trim().to_string()
+            },
+            kind: DeviceKind::TfRock,
+        };
+        let core = ControlCore::new_idle(
+            Arc::new(AndroidTransport(transport)),
+            Arc::new(SilentSound),
+            Arc::new(AndroidPlatform(foreground)),
+            selection,
+        );
+        Self { core }
+    }
+
+    pub fn snapshot(&self) -> ControlSnapshot {
+        let state = self.core.get_state();
+        let selected = self.core.selected_device();
+        ControlSnapshot {
+            phase: state
+                .get("phase")
+                .and_then(Value::as_str)
+                .unwrap_or("disconnected")
+                .to_string(),
+            error: state
+                .get("error")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            battery: state
+                .get("battery")
+                .and_then(Value::as_u64)
+                .map(|value| value as u8),
+            running: state.get("running").and_then(Value::as_bool),
+            connected: self.core.is_connected(),
+            selected_address: selected.address,
+            selected_name: selected.name,
+        }
+    }
+
+    /// Set manual intensity as 0–100; mapped to the device's 0–50 level.
+    pub fn set_intensity(&self, percent: u8) -> Result<(), ControlError> {
+        let level = intensity_to_device_level(percent);
+        self.core
+            .vibrate(level as i64)
+            .map(|_| ())
+            .map_err(ControlError::Failed)
+    }
+
+    pub fn stop(&self) -> Result<(), ControlError> {
+        self.core.stop().map(|_| ()).map_err(ControlError::Failed)
+    }
+
+    pub fn connect_device(&self, address: Option<String>, name: String) -> Result<(), ControlError> {
+        self.core
+            .connect_device(address, name, "tfrock".to_string())
+            .map(|_| ())
+            .map_err(ControlError::InvalidInput)
+    }
+
+    pub fn reconnect(&self) {
+        let _ = self.core.reconnect();
+    }
+
+    pub fn shutdown(&self) {
+        self.core.shutdown();
+    }
+}
+
+/// Read the last selected device from `config.json` (`device` object).
+#[uniffi::export]
+pub fn read_device_selection(data_dir: String) -> SavedDevice {
+    let cfg = crate::settings::load_config(&std::path::PathBuf::from(data_dir).join("config.json"));
+    let device = cfg.get("device");
+    let address = device
+        .and_then(|d| d.get("address"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    let name = device
+        .and_then(|d| d.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("TF-ROCK")
+        .to_string();
+    SavedDevice { address, name }
+}
+
+/// Persist the last selected device into `config.json` (`device` object).
+#[uniffi::export]
+pub fn save_device_selection(
+    data_dir: String,
+    address: Option<String>,
+    name: String,
+) -> Result<(), crate::ffi::CoreError> {
+    let address = address
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    let name = if name.trim().is_empty() {
+        "TF-ROCK".to_string()
+    } else {
+        name.trim().to_string()
+    };
+    let patch = serde_json::json!({
+        "device": {
+            "address": address,
+            "name": name,
+            "kind": "tfrock",
+        }
+    });
+    crate::settings::update_config(
+        &std::path::PathBuf::from(data_dir).join("config.json"),
+        &patch,
+    )
+    .map_err(|_| crate::ffi::CoreError::Io)
+}

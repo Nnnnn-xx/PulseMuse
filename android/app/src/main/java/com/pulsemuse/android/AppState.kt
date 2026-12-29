@@ -8,7 +8,10 @@ import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.CoreException
 
 /** Shell state loaded from the Rust core on startup and persisted back on change. */
-class AppState(private val bridge: CoreBridge) {
+class AppState(
+    private val bridge: CoreBridge,
+    val device: DeviceController,
+) {
     var theme: AppTheme by mutableStateOf(bridge.readTheme())
         private set
 
