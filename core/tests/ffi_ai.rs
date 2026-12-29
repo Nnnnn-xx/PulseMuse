@@ -334,3 +334,195 @@ fn ffi_ai_streams_chat_through_listener_and_persists_messages() {
     server.join();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ffi_ai_assist_write_uses_assist_role_model_and_reasoning_effort() {
+    let dir = temp_dir("assist");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let server = FakeServer::start(1, |_request| {
+        let payload = json!({
+            "choices": [{
+                "delta": {"content": "{\"name\":\"星野\",\"content\":\"你是星野。\"}"},
+                "finish_reason": "stop"
+            }]
+        });
+        let sse = format!("data: {payload}\n\ndata: [DONE]\n\n");
+        ("text/event-stream".into(), sse)
+    });
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir.clone(), listener).unwrap();
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "本地假模型".into(),
+                server.base_url.clone(),
+                "sk-assist".into(),
+                vec!["chat-model".into(), "assist-model".into()],
+            )
+            .unwrap(),
+    );
+    let chat_id = state["models"][0]["id"].as_i64().unwrap();
+    let assist_id = state["models"][1]["id"].as_i64().unwrap();
+    core.set_roles_json(
+        json!({
+            "chat": {"model_id": chat_id, "reasoning_effort": "low"},
+            "assist": {"model_id": assist_id, "reasoning_effort": "high"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let result = parse(
+        &core
+            .assist_write(
+                "persona".into(),
+                "".into(),
+                "".into(),
+                "写一个温柔的女仆".into(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(result["name"], "星野");
+    assert_eq!(result["content"], "你是星野。");
+
+    let request = &server.requests()[0];
+    assert!(request.starts_with("POST /v1/chat/completions "), "{request}");
+    assert!(request.contains("Bearer sk-assist"), "{request}");
+    assert!(request.contains("\"model\":\"assist-model\""), "{request}");
+    assert!(request.contains("\"reasoning_effort\":\"high\""), "{request}");
+    assert!(request.contains("人设卡"), "{request}");
+    server.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_ai_assist_write_requires_assist_role_model() {
+    let dir = temp_dir("assist-missing");
+    let core = AiCore::new(
+        dir.to_string_lossy().into_owned(),
+        Arc::new(RecordingListener::default()),
+    )
+    .unwrap();
+    core.save_provider(
+        None,
+        "本地假模型".into(),
+        "http://127.0.0.1:9/v1".into(),
+        "sk-assist".into(),
+        vec!["assist-model".into()],
+    )
+    .unwrap();
+    core.set_roles_json(
+        json!({"assist": {"model_id": null, "reasoning_effort": "low"}}).to_string(),
+    )
+    .unwrap();
+    let err = core
+        .assist_write("worldbook".into(), "".into(), "".into(), "写世界".into())
+        .unwrap_err();
+    match err {
+        CoreError::Ai(message) => assert!(message.contains("辅助写卡"), "{message}"),
+        other => panic!("unexpected error: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_ai_manages_cards_and_sessions() {
+    let dir = temp_dir("sessions");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir, listener).unwrap();
+
+    let state = parse(
+        &core
+            .create_persona("女仆".into(), "你是女仆小春。".into(), "欢迎回来，主人。".into())
+            .unwrap(),
+    );
+    let persona = state["personas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|persona| persona["name"] == "女仆")
+        .unwrap();
+    let persona_id = persona["id"].as_i64().unwrap();
+    assert_eq!(persona["opening"], "欢迎回来，主人。");
+
+    let state = parse(
+        &core
+            .create_worldbook("学园".into(), "海边的魔法学园。".into())
+            .unwrap(),
+    );
+    let worldbook_id = state["worldbooks"][0]["id"].as_i64().unwrap();
+
+    let state = parse(&core.create_user_card("主角".into(), "普通学生".into()).unwrap());
+    let user_card_id = state["user_cards"][0]["id"].as_i64().unwrap();
+
+    // 创建会话必须选择人设与主角卡。
+    assert!(core
+        .create_session(Some("缺主角卡".into()), persona_id, None, None)
+        .is_err());
+    assert!(core
+        .create_session(Some("缺人设".into()), 999, None, Some(user_card_id))
+        .is_err());
+
+    let state = parse(
+        &core
+            .create_session(
+                Some("主线".into()),
+                persona_id,
+                Some(worldbook_id),
+                Some(user_card_id),
+            )
+            .unwrap(),
+    );
+    let session = &state["sessions"][0];
+    let session_id = session["id"].as_i64().unwrap();
+    assert_eq!(session["name"], "主线");
+    assert_eq!(session["persona_name"], "女仆");
+    assert_eq!(session["worldbook_name"], "学园");
+    assert_eq!(session["user_card_name"], "主角");
+
+    let messages = parse(&core.messages_json(session_id).unwrap());
+    assert_eq!(messages["messages"][0]["content"], "欢迎回来，主人。");
+    assert_eq!(messages["messages"][0]["is_opening"], true);
+
+    let state = parse(&core.rename_session(session_id, "新名字".into()).unwrap());
+    assert_eq!(state["sessions"][0]["name"], "新名字");
+    assert!(core.rename_session(session_id, "  ".into()).is_err());
+
+    // 被会话引用的卡片不能删除。
+    assert!(core.delete_persona(persona_id).is_err());
+    assert!(core.delete_user_card(user_card_id).is_err());
+    assert!(core.delete_worldbook(worldbook_id).is_err());
+
+    let state = parse(&core.update_persona(persona_id, "女仆".into(), "更新后的人设".into(), "新开场白".into()).unwrap());
+    let updated = state["personas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|persona| persona["id"] == persona_id)
+        .unwrap();
+    assert_eq!(updated["content"], "更新后的人设");
+    assert_eq!(updated["opening"], "新开场白");
+    let state = parse(&core.update_worldbook(worldbook_id, "学园".into(), "更新后的世界".into()).unwrap());
+    assert_eq!(state["worldbooks"][0]["content"], "更新后的世界");
+    let state = parse(&core.update_user_card(user_card_id, "主角".into(), "更新后的主角".into()).unwrap());
+    assert_eq!(state["user_cards"][0]["content"], "更新后的主角");
+
+    let state = parse(&core.delete_session(session_id).unwrap());
+    assert!(state["sessions"].as_array().unwrap().is_empty());
+    assert!(core.messages_json(session_id).is_err());
+
+    let state = parse(&core.delete_persona(persona_id).unwrap());
+    assert!(state["personas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|persona| persona["id"] != persona_id));
+    let state = parse(&core.delete_worldbook(worldbook_id).unwrap());
+    assert!(state["worldbooks"].as_array().unwrap().is_empty());
+    let state = parse(&core.delete_user_card(user_card_id).unwrap());
+    assert!(state["user_cards"].as_array().unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

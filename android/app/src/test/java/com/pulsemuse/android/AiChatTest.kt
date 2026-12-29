@@ -35,6 +35,9 @@ class AiChatTest {
             composeRule.onAllNodesWithTag("ai-create-session").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("ai-create-session").performClick()
+        composeRule.onNodeWithTag("new-session-persona-1").performClick()
+        composeRule.onNodeWithTag("new-session-user-card-1").performClick()
+        composeRule.onNodeWithTag("new-session-confirm").performClick()
 
         composeRule.waitUntil(5_000) { state.ai.messages.isNotEmpty() }
         composeRule.onNodeWithText("开场白").assertIsDisplayed()
@@ -66,6 +69,9 @@ class AiChatTest {
             composeRule.onAllNodesWithTag("ai-create-session").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("ai-create-session").performClick()
+        composeRule.onNodeWithTag("new-session-persona-1").performClick()
+        composeRule.onNodeWithTag("new-session-user-card-1").performClick()
+        composeRule.onNodeWithTag("new-session-confirm").performClick()
         composeRule.waitUntil(5_000) { state.ai.messages.isNotEmpty() }
 
         composeRule.onNodeWithTag("ai-input").performTextInput("你好")
@@ -92,6 +98,9 @@ class AiChatTest {
             composeRule.onAllNodesWithTag("ai-create-session").fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("ai-create-session").performClick()
+        composeRule.onNodeWithTag("new-session-persona-1").performClick()
+        composeRule.onNodeWithTag("new-session-user-card-1").performClick()
+        composeRule.onNodeWithTag("new-session-confirm").performClick()
         composeRule.waitUntil(5_000) { state.ai.messages.isNotEmpty() }
 
         composeRule.onNodeWithTag("ai-input").performTextInput("你好")

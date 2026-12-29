@@ -39,13 +39,24 @@ interface AiBridge {
     fun fetchModels(baseUrl: String, apiKey: String): List<String>
     fun setRolesJson(rolesJson: String): String
     fun setReasoningEffort(effort: String): String
+    fun assistWrite(kind: String, name: String, content: String, request: String): String
+    fun createPersona(name: String, content: String, opening: String): String
+    fun updatePersona(id: Long, name: String, content: String, opening: String): String
+    fun deletePersona(id: Long): String
+    fun createWorldbook(name: String, content: String): String
+    fun updateWorldbook(id: Long, name: String, content: String): String
+    fun deleteWorldbook(id: Long): String
     fun createUserCard(name: String, content: String): String
+    fun updateUserCard(id: Long, name: String, content: String): String
+    fun deleteUserCard(id: Long): String
     fun createSession(
         name: String?,
         personaId: Long,
         worldbookId: Long?,
         userCardId: Long?,
     ): String
+    fun renameSession(id: Long, name: String): String
+    fun deleteSession(id: Long): String
     fun messagesJson(sessionId: Long): String
     fun sendMessage(sessionId: Long, text: String, requestId: String): String
     fun regenerateLast(sessionId: Long, requestId: String): String
@@ -152,9 +163,31 @@ private class UniffiAiBridge(private val core: AiCore) : AiBridge {
     override fun setRolesJson(rolesJson: String): String = core.setRolesJson(rolesJson)
 
     override fun setReasoningEffort(effort: String): String = core.setReasoningEffort(effort)
+    override fun assistWrite(kind: String, name: String, content: String, request: String): String =
+        core.assistWrite(kind, name, content, request)
+    override fun createPersona(name: String, content: String, opening: String): String =
+        core.createPersona(name, content, opening)
+
+    override fun updatePersona(id: Long, name: String, content: String, opening: String): String =
+        core.updatePersona(id, name, content, opening)
+
+    override fun deletePersona(id: Long): String = core.deletePersona(id)
+
+    override fun createWorldbook(name: String, content: String): String =
+        core.createWorldbook(name, content)
+
+    override fun updateWorldbook(id: Long, name: String, content: String): String =
+        core.updateWorldbook(id, name, content)
+
+    override fun deleteWorldbook(id: Long): String = core.deleteWorldbook(id)
 
     override fun createUserCard(name: String, content: String): String =
         core.createUserCard(name, content)
+
+    override fun updateUserCard(id: Long, name: String, content: String): String =
+        core.updateUserCard(id, name, content)
+
+    override fun deleteUserCard(id: Long): String = core.deleteUserCard(id)
 
     override fun createSession(
         name: String?,
@@ -162,6 +195,10 @@ private class UniffiAiBridge(private val core: AiCore) : AiBridge {
         worldbookId: Long?,
         userCardId: Long?,
     ): String = core.createSession(name, personaId, worldbookId, userCardId)
+
+    override fun renameSession(id: Long, name: String): String = core.renameSession(id, name)
+
+    override fun deleteSession(id: Long): String = core.deleteSession(id)
 
     override fun messagesJson(sessionId: Long): String = core.messagesJson(sessionId)
 

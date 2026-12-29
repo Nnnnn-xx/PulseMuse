@@ -857,11 +857,25 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_sound_level_from_rms(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_assist_write(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_create_persona(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_session(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_user_card(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_create_worldbook(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_delete_persona(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_delete_provider(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_delete_session(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_delete_user_card(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_delete_worldbook(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_get_state_json(
     ): Int
@@ -887,6 +901,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_remove_model(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_rename_session(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_retry_memory_update(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_save_provider(
@@ -906,6 +922,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_pulsemuse_core_checksum_method_aicore_stop_generation(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_update_memory_now(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_update_persona(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_update_user_card(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_update_worldbook(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aieventlistener_on_event(
     ): Int
@@ -993,11 +1015,25 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_constructor_aicore_new(`dataDir`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_pulsemuse_core_fn_method_aicore_assist_write(`ptr`: Long,`kind`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_create_persona(`ptr`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`opening`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_create_session(`ptr`: Long,`name`: RustBuffer.ByValue,`personaId`: Long,`worldbookId`: RustBuffer.ByValue,`userCardId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_create_user_card(`ptr`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_create_worldbook(`ptr`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_delete_persona(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_delete_provider(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_delete_session(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_delete_user_card(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_delete_worldbook(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_get_state_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1023,6 +1059,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_remove_model(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_rename_session(`ptr`: Long,`id`: Long,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_retry_memory_update(`ptr`: Long,`sessionId`: Long,`requestId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_save_provider(`ptr`: Long,`id`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`baseUrl`: RustBuffer.ByValue,`apiKey`: RustBuffer.ByValue,`models`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1042,6 +1080,12 @@ internal object UniffiLib {
     external fun uniffi_pulsemuse_core_fn_method_aicore_stop_generation(`ptr`: Long,`sessionId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_update_memory_now(`ptr`: Long,`sessionId`: Long,`requestId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_update_persona(`ptr`: Long,`id`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`opening`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_update_user_card(`ptr`: Long,`id`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_update_worldbook(`ptr`: Long,`id`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_clone_aieventlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
@@ -1329,13 +1373,34 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_sound_level_from_rms() and 0xFFFF) != 20953) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_assist_write() and 0xFFFF) != 22204) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_create_persona() and 0xFFFF) != 62398) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_create_session() and 0xFFFF) != 13187) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_create_user_card() and 0xFFFF) != 6974) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_create_worldbook() and 0xFFFF) != 59149) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_delete_persona() and 0xFFFF) != 17774) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_delete_provider() and 0xFFFF) != 21277) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_delete_session() and 0xFFFF) != 41458) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_delete_user_card() and 0xFFFF) != 1843) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_delete_worldbook() and 0xFFFF) != 36613) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_get_state_json() and 0xFFFF) != 59570) {
@@ -1374,6 +1439,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_remove_model() and 0xFFFF) != 31532) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_rename_session() and 0xFFFF) != 22713) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_retry_memory_update() and 0xFFFF) != 53228) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1402,6 +1470,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_update_memory_now() and 0xFFFF) != 61336) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_update_persona() and 0xFFFF) != 12043) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_update_user_card() and 0xFFFF) != 39493) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_update_worldbook() and 0xFFFF) != 40453) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aieventlistener_on_event() and 0xFFFF) != 49385) {
@@ -2023,11 +2100,28 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
  */
 public interface AiCoreInterface {
     
+    /**
+     * 使用「辅助写卡」角色配置的模型与思考强度生成或润色卡片。
+     */
+    fun `assistWrite`(`kind`: kotlin.String, `name`: kotlin.String, `content`: kotlin.String, `request`: kotlin.String): kotlin.String
+    
+    fun `createPersona`(`name`: kotlin.String, `content`: kotlin.String, `opening`: kotlin.String): kotlin.String
+    
     fun `createSession`(`name`: kotlin.String?, `personaId`: kotlin.Long, `worldbookId`: kotlin.Long?, `userCardId`: kotlin.Long?): kotlin.String
     
     fun `createUserCard`(`name`: kotlin.String, `content`: kotlin.String): kotlin.String
     
+    fun `createWorldbook`(`name`: kotlin.String, `content`: kotlin.String): kotlin.String
+    
+    fun `deletePersona`(`id`: kotlin.Long): kotlin.String
+    
     fun `deleteProvider`(`id`: kotlin.Long): kotlin.String
+    
+    fun `deleteSession`(`id`: kotlin.Long): kotlin.String
+    
+    fun `deleteUserCard`(`id`: kotlin.Long): kotlin.String
+    
+    fun `deleteWorldbook`(`id`: kotlin.Long): kotlin.String
     
     fun `getStateJson`(): kotlin.String
     
@@ -2053,6 +2147,8 @@ public interface AiCoreInterface {
     
     fun `removeModel`(`id`: kotlin.Long): kotlin.String
     
+    fun `renameSession`(`id`: kotlin.Long, `name`: kotlin.String): kotlin.String
+    
     fun `retryMemoryUpdate`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String
     
     fun `saveProvider`(`id`: kotlin.Long?, `name`: kotlin.String, `baseUrl`: kotlin.String, `apiKey`: kotlin.String, `models`: List<kotlin.String>): kotlin.String
@@ -2072,6 +2168,12 @@ public interface AiCoreInterface {
     fun `stopGeneration`(`sessionId`: kotlin.Long): kotlin.String
     
     fun `updateMemoryNow`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String
+    
+    fun `updatePersona`(`id`: kotlin.Long, `name`: kotlin.String, `content`: kotlin.String, `opening`: kotlin.String): kotlin.String
+    
+    fun `updateUserCard`(`id`: kotlin.Long, `name`: kotlin.String, `content`: kotlin.String): kotlin.String
+    
+    fun `updateWorldbook`(`id`: kotlin.Long, `name`: kotlin.String, `content`: kotlin.String): kotlin.String
     
     companion object
 }
@@ -2192,6 +2294,44 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
     }
 
     
+    /**
+     * 使用「辅助写卡」角色配置的模型与思考强度生成或润色卡片。
+     */
+    @Throws(CoreException::class)override fun `assistWrite`(`kind`: kotlin.String, `name`: kotlin.String, `content`: kotlin.String, `request`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_assist_write(
+        it,
+        
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),
+        FfiConverterString.lower(`request`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `createPersona`(`name`: kotlin.String, `content`: kotlin.String, `opening`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_create_persona(
+        it,
+        
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),
+        FfiConverterString.lower(`opening`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)override fun `createSession`(`name`: kotlin.String?, `personaId`: kotlin.Long, `worldbookId`: kotlin.Long?, `userCardId`: kotlin.Long?): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2226,11 +2366,87 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
     
 
     
+    @Throws(CoreException::class)override fun `createWorldbook`(`name`: kotlin.String, `content`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_create_worldbook(
+        it,
+        
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `deletePersona`(`id`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_delete_persona(
+        it,
+        
+        FfiConverterLong.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)override fun `deleteProvider`(`id`: kotlin.Long): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_delete_provider(
+        it,
+        
+        FfiConverterLong.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `deleteSession`(`id`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_delete_session(
+        it,
+        
+        FfiConverterLong.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `deleteUserCard`(`id`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_delete_user_card(
+        it,
+        
+        FfiConverterLong.lower(`id`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `deleteWorldbook`(`id`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_delete_worldbook(
         it,
         
         FfiConverterLong.lower(`id`),_status)
@@ -2431,6 +2647,22 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
     
 
     
+    @Throws(CoreException::class)override fun `renameSession`(`id`: kotlin.Long, `name`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_rename_session(
+        it,
+        
+        FfiConverterLong.lower(`id`),
+        FfiConverterString.lower(`name`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)override fun `retryMemoryUpdate`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2583,6 +2815,58 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
         
         FfiConverterLong.lower(`sessionId`),
         FfiConverterString.lower(`requestId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `updatePersona`(`id`: kotlin.Long, `name`: kotlin.String, `content`: kotlin.String, `opening`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_update_persona(
+        it,
+        
+        FfiConverterLong.lower(`id`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),
+        FfiConverterString.lower(`opening`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `updateUserCard`(`id`: kotlin.Long, `name`: kotlin.String, `content`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_update_user_card(
+        it,
+        
+        FfiConverterLong.lower(`id`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `updateWorldbook`(`id`: kotlin.Long, `name`: kotlin.String, `content`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_update_worldbook(
+        it,
+        
+        FfiConverterLong.lower(`id`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),_status)
 }
     }
     )

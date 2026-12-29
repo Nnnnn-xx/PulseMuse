@@ -34,6 +34,7 @@ data class SettingsGroup(val title: String, val summary: String)
 val SETTINGS_GROUPS = listOf(
     SettingsGroup("通用", "界面主题与应用偏好"),
     SettingsGroup("模型配置", "供应商、模型列表与角色模型"),
+    SettingsGroup("角色库", "人设卡、主角卡与世界书"),
     SettingsGroup("WebDAV 同步", "同步地址、同步密码与同步项"),
     SettingsGroup("控制规则", "共享控制规则与设备控制规则"),
     SettingsGroup("系统提示词", "调整 AI 文风与写作规则"),
@@ -74,6 +75,7 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
             when (group.title) {
                 "通用" -> ThemeSelector(state)
                 "模型配置" -> ModelConfigSection(state.ai)
+                "角色库" -> RoleLibrarySection(state.ai, Modifier.padding(top = 8.dp))
                 "WebDAV 同步" -> WebDavSettings(state)
                 "控制规则" -> SkillSettings(state)
                 "系统提示词" -> SystemPromptSettings(state)
