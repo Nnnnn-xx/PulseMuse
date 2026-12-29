@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -345,13 +346,13 @@ private fun SkillSettings(state: AppState) {
             value = sharedSkill,
             onValueChange = { sharedSkill = it },
             label = { Text("共享控制规则") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("shared-skill-input"),
+            modifier = Modifier.fillMaxWidth().height(140.dp).testTag("shared-skill-input"),
         )
         OutlinedTextField(
             value = skill,
             onValueChange = { skill = it },
             label = { Text("设备控制规则（Skill）") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("skill-input"),
+            modifier = Modifier.fillMaxWidth().height(140.dp).testTag("skill-input"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
@@ -388,7 +389,7 @@ private fun SystemPromptSettings(state: AppState) {
             value = systemPrompt,
             onValueChange = { systemPrompt = it },
             label = { Text("系统提示词") },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).testTag("system-prompt-input"),
+            modifier = Modifier.fillMaxWidth().height(160.dp).testTag("system-prompt-input"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
