@@ -1,6 +1,7 @@
 package com.pulsemuse.android.ui
 
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -344,71 +345,116 @@ fun FullDeviceStatusBar(
             } else {
                 orderedHudTables(tables).forEach { table ->
                     val expanded = table.summary.id in expandedTables
-                    Column(
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("device-status-table-${table.summary.id}"),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        ),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    expandedTables = if (expanded) {
-                                        expandedTables - table.summary.id
-                                    } else {
-                                        expandedTables + table.summary.id
-                                    }
-                                }
-                                .padding(vertical = 4.dp)
-                                .testTag("device-status-table-toggle-${table.summary.id}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
-                                if (expanded) "▾" else "▸",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                table.summary.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                "${table.rows.size} 行",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (expanded) {
-                            if (table.rows.isEmpty()) {
-                                Text(
-                                    "这张表还没有数据",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            } else {
-                                table.rows.forEach { row ->
-                                    val entries = memoryFieldEntries(table.summary.columns, row)
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("device-status-row-${table.summary.id}-${row.rowId}"),
-                                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    ) {
-                                        if (entries.isEmpty()) {
-                                            Text("（空行）", style = MaterialTheme.typography.bodySmall)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        expandedTables = if (expanded) {
+                                            expandedTables - table.summary.id
                                         } else {
-                                            entries.forEach { (name, value) ->
-                                                Text(
-                                                    "$name：$value",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .testTag(
-                                                            "device-status-field-${table.summary.id}-${row.rowId}-$name",
-                                                        ),
-                                                )
+                                            expandedTables + table.summary.id
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp)
+                                    .testTag("device-status-table-toggle-${table.summary.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    if (expanded) "▾" else "▸",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    table.summary.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                ) {
+                                    Text(
+                                        "${table.rows.size} 行",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            if (expanded) {
+                                if (table.rows.isEmpty()) {
+                                    Text(
+                                        "这张表还没有数据",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    table.rows.forEach { row ->
+                                        val entries = memoryFieldEntries(table.summary.columns, row)
+                                        Surface(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("device-status-row-${table.summary.id}-${row.rowId}"),
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                            ),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                if (entries.isEmpty()) {
+                                                    Text("（空行）", style = MaterialTheme.typography.bodySmall)
+                                                } else {
+                                                    entries.chunked(2).forEach { pair ->
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                        ) {
+                                                            pair.forEach { (name, value) ->
+                                                                Column(
+                                                                    modifier = Modifier
+                                                                        .weight(1f)
+                                                                        .testTag(
+                                                                            "device-status-field-${table.summary.id}-${row.rowId}-$name",
+                                                                        ),
+                                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                                ) {
+                                                                    Text(
+                                                                        name,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.primary,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                    )
+                                                                    Text(
+                                                                        value,
+                                                                        style = MaterialTheme.typography.bodySmall,
+                                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }

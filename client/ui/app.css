@@ -3132,8 +3132,12 @@ h2,
 .ai-hud-row-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hud-border);
+  border-radius: 8px;
+  background: var(--hud-wave-bg);
 }
 
 .ai-hud-row-field b {
