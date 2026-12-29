@@ -31,6 +31,26 @@ struct ControlState {
     wave: WaveInfo,
 }
 
+/// 控制核心的强类型状态快照，供 FFI 层直接映射，避免 JSON 往返。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlSnapshotData {
+    pub phase: String,
+    pub error: Option<String>,
+    pub battery: Option<u8>,
+    pub running: Option<bool>,
+    pub connected: bool,
+    pub selected_address: Option<String>,
+    pub selected_name: String,
+    pub mode: Option<u8>,
+    pub heating: Option<bool>,
+    pub wave: WaveInfo,
+    pub sound_on: bool,
+    pub sound_error: Option<String>,
+    pub sound_level: i32,
+    pub sound_db: f64,
+    pub sound_running: bool,
+}
+
 struct ControlShared {
     state: Mutex<ControlState>,
     sound_on: AtomicBool,
@@ -155,7 +175,7 @@ impl ControlCore {
 
     // ------------------------------------------------------------ 状态与 API
 
-    pub fn get_state(&self) -> Value {
+    pub fn snapshot(&self) -> ControlSnapshotData {
         let (phase, error, battery, running, mode, heating, wave) = {
             let st = self.inner.shared.state.lock().unwrap();
             (
@@ -168,25 +188,46 @@ impl ControlCore {
                 st.wave.clone(),
             )
         };
-        let snap = self.inner.sound.snapshot();
-        let sound_on = self.inner.shared.sound_on.load(Ordering::SeqCst);
-        let sound_error = self.inner.shared.sound_error.lock().unwrap().clone();
+        let sound = self.inner.sound.snapshot();
+        let selected = self.selected_device();
+        ControlSnapshotData {
+            phase,
+            error,
+            battery,
+            running,
+            connected: self.is_connected(),
+            selected_address: selected.address,
+            selected_name: selected.name,
+            mode,
+            heating,
+            wave,
+            sound_on: self.inner.shared.sound_on.load(Ordering::SeqCst),
+            sound_error: self.inner.shared.sound_error.lock().unwrap().clone(),
+            sound_level: sound.level,
+            sound_db: sound.db,
+            sound_running: sound.running,
+        }
+    }
+
+    pub fn get_state(&self) -> Value {
+        let snap = self.snapshot();
+        let sound = self.inner.sound.snapshot();
         json!({
-            "phase": phase,
-            "error": error,
-            "battery": battery,
-            "running": running,
-            "mode": mode,
-            "heating": heating,
-            "wave": wave,
+            "phase": snap.phase,
+            "error": snap.error,
+            "battery": snap.battery,
+            "running": snap.running,
+            "mode": snap.mode,
+            "heating": snap.heating,
+            "wave": snap.wave,
             "selected_device": self.selected_device(),
             "capabilities": self.capabilities(),
-            "sound_on": sound_on,
-            "sound_error": sound_error,
-            "level": snap.level,
-            "db": snap.db,
-            "device": snap.device,
-            "sound_running": snap.running,
+            "sound_on": snap.sound_on,
+            "sound_error": snap.sound_error,
+            "level": snap.sound_level,
+            "db": snap.sound_db,
+            "device": sound.device,
+            "sound_running": snap.sound_running,
         })
     }
 

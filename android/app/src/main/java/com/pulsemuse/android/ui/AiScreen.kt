@@ -122,12 +122,6 @@ fun AiScreen(state: AppState) {
                     Text("记忆表")
                 }
                 TextButton(
-                    onClick = { showLibrary = true },
-                    modifier = Modifier.testTag("ai-open-library"),
-                ) {
-                    Text("角色库")
-                }
-                TextButton(
                     onClick = { showNewSession = true },
                     modifier = Modifier.testTag("ai-new-session"),
                 ) {
@@ -299,6 +293,10 @@ fun AiScreen(state: AppState) {
                     },
                     onRename = { renameTarget = it },
                     onDelete = { deleteTarget = it },
+                    onOpenLibrary = {
+                        showLibrary = true
+                        drawerOpen = false
+                    },
                 )
             }
         }
@@ -366,6 +364,7 @@ private fun SessionDrawerContent(
     onNew: () -> Unit,
     onRename: (SessionSummary) -> Unit,
     onDelete: (SessionSummary) -> Unit,
+    onOpenLibrary: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp).testTag("session-drawer")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -381,6 +380,12 @@ private fun SessionDrawerContent(
                 Icon(Icons.Default.Add, contentDescription = null)
                 Text("新建")
             }
+        }
+        TextButton(
+            onClick = onOpenLibrary,
+            modifier = Modifier.testTag("ai-open-library"),
+        ) {
+            Text("角色库（人设卡 / 主角卡 / 世界书）")
         }
         if (ai.snapshot.sessions.isEmpty()) {
             Text(

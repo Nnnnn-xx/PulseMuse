@@ -12,49 +12,134 @@ pub enum CardKind {
     UserCard,
 }
 
+struct CardKindMeta {
+    sync_item_name: &'static str,
+    sync_dir: &'static str,
+    table: &'static str,
+    label: &'static str,
+    ref_column: &'static str,
+    has_opening: bool,
+}
+
 impl CardKind {
-    pub fn sync_item_name(self) -> &'static str {
+    fn meta(self) -> CardKindMeta {
         match self {
-            Self::Persona => "persona",
-            Self::Worldbook => "worldbook",
-            Self::UserCard => "user_card",
+            Self::Persona => CardKindMeta {
+                sync_item_name: "persona",
+                sync_dir: "personas",
+                table: "personas",
+                label: "人设",
+                ref_column: "persona_id",
+                has_opening: true,
+            },
+            Self::Worldbook => CardKindMeta {
+                sync_item_name: "worldbook",
+                sync_dir: "worldbooks",
+                table: "worldbooks",
+                label: "世界书",
+                ref_column: "worldbook_id",
+                has_opening: false,
+            },
+            Self::UserCard => CardKindMeta {
+                sync_item_name: "user_card",
+                sync_dir: "user_cards",
+                table: "user_cards",
+                label: "主角卡",
+                ref_column: "user_card_id",
+                has_opening: false,
+            },
         }
+    }
+
+    pub fn sync_item_name(self) -> &'static str {
+        self.meta().sync_item_name
     }
 
     pub fn sync_dir(self) -> &'static str {
-        match self {
-            Self::Persona => "personas",
-            Self::Worldbook => "worldbooks",
-            Self::UserCard => "user_cards",
-        }
+        self.meta().sync_dir
     }
 
     fn table(self) -> &'static str {
-        match self {
-            Self::Persona => "personas",
-            Self::Worldbook => "worldbooks",
-            Self::UserCard => "user_cards",
-        }
+        self.meta().table
     }
 
     fn label(self) -> &'static str {
-        match self {
-            Self::Persona => "人设",
-            Self::Worldbook => "世界书",
-            Self::UserCard => "主角卡",
-        }
+        self.meta().label
     }
 
     fn ref_column(self) -> &'static str {
-        match self {
-            Self::Persona => "persona_id",
-            Self::Worldbook => "worldbook_id",
-            Self::UserCard => "user_card_id",
-        }
+        self.meta().ref_column
     }
 
-    fn has_opening(self) -> bool {
-        matches!(self, Self::Persona)
+}
+
+fn insert_card_sql(meta: &CardKindMeta) -> String {
+    if meta.has_opening {
+        format!(
+            "INSERT INTO {} (sync_id, name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            meta.table
+        )
+    } else {
+        format!(
+            "INSERT INTO {} (sync_id, name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
+            meta.table
+        )
+    }
+}
+
+fn update_card_sql(meta: &CardKindMeta) -> String {
+    if meta.has_opening {
+        format!(
+            "UPDATE {} SET name = ?1, content = ?2, opening = ?3, updated_at = ?4 WHERE id = ?5",
+            meta.table
+        )
+    } else {
+        format!(
+            "UPDATE {} SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
+            meta.table
+        )
+    }
+}
+
+fn select_cards_sql(meta: &CardKindMeta) -> String {
+    if meta.has_opening {
+        format!(
+            "SELECT sync_id, name, content, opening, created_at, updated_at FROM {} ORDER BY id ASC",
+            meta.table
+        )
+    } else {
+        format!(
+            "SELECT sync_id, name, content, '', created_at, updated_at FROM {} ORDER BY id ASC",
+            meta.table
+        )
+    }
+}
+
+fn upsert_update_sql(meta: &CardKindMeta) -> String {
+    if meta.has_opening {
+        format!(
+            "UPDATE {} SET name = ?1, content = ?2, opening = ?3, created_at = ?4, updated_at = ?5 WHERE id = ?6",
+            meta.table
+        )
+    } else {
+        format!(
+            "UPDATE {} SET name = ?1, content = ?2, created_at = ?3, updated_at = ?4 WHERE id = ?5",
+            meta.table
+        )
+    }
+}
+
+fn upsert_insert_sql(meta: &CardKindMeta) -> String {
+    if meta.has_opening {
+        format!(
+            "INSERT INTO {} (sync_id, name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            meta.table
+        )
+    } else {
+        format!(
+            "INSERT INTO {} (sync_id, name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            meta.table
+        )
     }
 }
 
@@ -78,20 +163,13 @@ fn create_card_with_opening(
     let name = required(name, &format!("{}名称不能为空", kind.label()))?;
     let content = required(content, &format!("{}内容不能为空", kind.label()))?;
     let sync_id = new_sync_id();
-    let result = if kind.has_opening() {
+    let meta = kind.meta();
+    let sql = insert_card_sql(&meta);
+    let result = if meta.has_opening {
         let opening = opening.unwrap_or("").trim();
-        conn.execute(
-            "INSERT INTO personas (sync_id, name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-            rusqlite::params![sync_id, name, content, opening, now_ts()],
-        )
+        conn.execute(&sql, rusqlite::params![sync_id, name, content, opening, now_ts()])
     } else {
-        conn.execute(
-            &format!(
-                "INSERT INTO {} (sync_id, name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-                kind.table()
-            ),
-            rusqlite::params![sync_id, name, content, now_ts()],
-        )
+        conn.execute(&sql, rusqlite::params![sync_id, name, content, now_ts()])
     };
     result.map_err(|e| format!("保存{}失败：{e}", kind.label()))?;
     Ok(())
@@ -111,20 +189,13 @@ fn update_card_with_opening(
 ) -> Result<(), String> {
     let name = required(name, &format!("{}名称不能为空", kind.label()))?;
     let content = required(content, &format!("{}内容不能为空", kind.label()))?;
-    let changed = if kind.has_opening() {
+    let meta = kind.meta();
+    let sql = update_card_sql(&meta);
+    let changed = if meta.has_opening {
         let opening = opening.unwrap_or("").trim();
-        conn.execute(
-            "UPDATE personas SET name = ?1, content = ?2, opening = ?3, updated_at = ?4 WHERE id = ?5",
-            rusqlite::params![name, content, opening, now_ts(), id],
-        )
+        conn.execute(&sql, rusqlite::params![name, content, opening, now_ts(), id])
     } else {
-        conn.execute(
-            &format!(
-                "UPDATE {} SET name = ?1, content = ?2, updated_at = ?3 WHERE id = ?4",
-                kind.table()
-            ),
-            rusqlite::params![name, content, now_ts(), id],
-        )
+        conn.execute(&sql, rusqlite::params![name, content, now_ts(), id])
     }
     .map_err(|e| format!("更新{}失败：{e}", kind.label()))?;
     if changed == 0 {
@@ -310,17 +381,7 @@ pub fn list_cards_for_sync(
     conn: &Connection,
     kind: CardKind,
 ) -> Result<Vec<CardRecord>, String> {
-    let sql = if kind.has_opening() {
-        format!(
-            "SELECT sync_id, name, content, opening, created_at, updated_at FROM {} ORDER BY id ASC",
-            kind.table()
-        )
-    } else {
-        format!(
-            "SELECT sync_id, name, content, '', created_at, updated_at FROM {} ORDER BY id ASC",
-            kind.table()
-        )
-    };
+    let sql = select_cards_sql(&kind.meta());
     conn.prepare(&sql)
         .and_then(|mut stmt| {
             stmt.query_map([], |row| {
@@ -353,13 +414,12 @@ pub fn upsert_card_from_sync(
         )
         .optional()
         .map_err(|e| format!("查找{}同步数据失败：{e}", kind.label()))?;
+    let meta = kind.meta();
     let result = if let Some(id) = existing {
-        if kind.has_opening() {
+        let sql = upsert_update_sql(&meta);
+        if meta.has_opening {
             conn.execute(
-                &format!(
-                    "UPDATE {} SET name = ?1, content = ?2, opening = ?3, created_at = ?4, updated_at = ?5 WHERE id = ?6",
-                    kind.table()
-                ),
+                &sql,
                 rusqlite::params![
                     name,
                     content,
@@ -371,42 +431,36 @@ pub fn upsert_card_from_sync(
             )
         } else {
             conn.execute(
-                &format!(
-                    "UPDATE {} SET name = ?1, content = ?2, created_at = ?3, updated_at = ?4 WHERE id = ?5",
-                    kind.table()
-                ),
+                &sql,
                 rusqlite::params![name, content, record.created_at, record.updated_at, id],
             )
         }
-    } else if kind.has_opening() {
-        conn.execute(
-            &format!(
-                "INSERT INTO {} (sync_id, name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                kind.table()
-            ),
-            rusqlite::params![
-                record.sync_id,
-                name,
-                content,
-                record.opening.trim(),
-                record.created_at,
-                record.updated_at
-            ],
-        )
     } else {
-        conn.execute(
-            &format!(
-                "INSERT INTO {} (sync_id, name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)",
-                kind.table()
-            ),
-            rusqlite::params![
-                record.sync_id,
-                name,
-                content,
-                record.created_at,
-                record.updated_at
-            ],
-        )
+        let sql = upsert_insert_sql(&meta);
+        if meta.has_opening {
+            conn.execute(
+                &sql,
+                rusqlite::params![
+                    record.sync_id,
+                    name,
+                    content,
+                    record.opening.trim(),
+                    record.created_at,
+                    record.updated_at
+                ],
+            )
+        } else {
+            conn.execute(
+                &sql,
+                rusqlite::params![
+                    record.sync_id,
+                    name,
+                    content,
+                    record.created_at,
+                    record.updated_at
+                ],
+            )
+        }
     };
     result.map_err(|e| format!("保存{}同步数据失败：{e}", kind.label()))?;
     Ok(())
@@ -465,22 +519,15 @@ pub fn create_conflict_copy(
     let sync_id = new_sync_id();
     let now = now_ts();
     let name = format!("{}（冲突副本 {}）", record.name.trim(), now);
-    let result = if kind.has_opening() {
+    let meta = kind.meta();
+    let sql = insert_card_sql(&meta);
+    let result = if meta.has_opening {
         conn.execute(
-            &format!(
-                "INSERT INTO {} (sync_id, name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-                kind.table()
-            ),
+            &sql,
             rusqlite::params![sync_id, name, record.content, record.opening.trim(), now],
         )
     } else {
-        conn.execute(
-            &format!(
-                "INSERT INTO {} (sync_id, name, content, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-                kind.table()
-            ),
-            rusqlite::params![sync_id, name, record.content, now],
-        )
+        conn.execute(&sql, rusqlite::params![sync_id, name, record.content, now])
     };
     result.map_err(|e| format!("创建{}冲突副本失败：{e}", kind.label()))?;
     Ok(CardRecord {

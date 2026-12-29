@@ -113,6 +113,10 @@ class SessionCardsUiTest {
         val bridge = FakeCoreBridge()
         val state = openAi(bridge)
 
+        composeRule.onNodeWithTag("ai-open-drawer").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("ai-open-library").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("ai-open-library").performClick()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag("role-library").fetchSemanticsNodes().isNotEmpty()

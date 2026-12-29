@@ -1332,3 +1332,68 @@ fn wrong_password_does_not_overwrite_session_remote() {
         .unwrap();
     assert_eq!(name, "B 本地修改");
 }
+
+#[test]
+fn missing_remote_files_do_not_delete_local_data() {
+    let a = TempDir::new("missing-remote-a");
+    let dav = FakeWebDav::new();
+    let s = settings(SyncItems {
+        personas: true,
+        sessions: true,
+        ..SyncItems::default()
+    });
+    write_config(
+        &a.path,
+        json!({
+            "ai": {
+                "shared_skill": "共享秘密规则",
+                "skill": "设备秘密规则",
+                "system_prompt": "秘密系统提示",
+            }
+        }),
+    );
+    let conn = open_sessions(&a.path);
+    cards::create_persona(&conn, "人设M", "内容M", "开场M").unwrap();
+    let (_, sync_id) = seed_session(&conn, "会话M");
+    sync(&a.path, &dav, "pw", &s);
+    assert!(!dav.snapshot().is_empty());
+
+    // 同一 URL 下远端文件全部缺失（例如新目录），不能当作删除传播。
+    let empty = FakeWebDav::new();
+    let report = sync(&a.path, &empty, "pw", &s);
+    assert!(report.deleted_local.is_empty(), "{report:?}");
+    assert_eq!(read_config(&a.path)["ai"]["skill"], "设备秘密规则");
+    assert!(card_by_name(&conn, CardKind::Persona, "人设M").is_some());
+    assert!(session_id_by_sync_id(&conn, &sync_id).is_some());
+    assert!(empty.snapshot().contains_key("skill.enc"));
+    assert!(empty.snapshot().keys().any(|key| key.starts_with("personas/")));
+    assert!(empty
+        .snapshot()
+        .contains_key(&format!("sessions/{sync_id}.enc")));
+}
+
+#[test]
+fn sync_state_is_scoped_to_webdav_url() {
+    let a = TempDir::new("scope-a");
+    let dav1 = FakeWebDav::new();
+    let s1 = settings(SyncItems::default());
+    write_config(
+        &a.path,
+        json!({
+            "ai": {
+                "shared_skill": "共享秘密规则",
+                "skill": "设备秘密规则",
+                "system_prompt": "秘密系统提示",
+            }
+        }),
+    );
+    sync(&a.path, &dav1, "pw", &s1);
+
+    let dav2 = FakeWebDav::new();
+    let mut s2 = s1.clone();
+    s2.url = "https://dav.example/other".into();
+    let report = sync(&a.path, &dav2, "pw", &s2);
+    assert!(report.deleted_local.is_empty(), "{report:?}");
+    assert_eq!(read_config(&a.path)["ai"]["skill"], "设备秘密规则");
+    assert!(dav2.snapshot().contains_key("skill.enc"));
+}

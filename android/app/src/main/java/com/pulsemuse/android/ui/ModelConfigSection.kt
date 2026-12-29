@@ -32,12 +32,15 @@ import com.pulsemuse.android.AiState
 import com.pulsemuse.android.ProviderConfig
 import kotlinx.coroutines.launch
 
-private val EFFORT_OPTIONS = listOf(
+internal val EFFORT_OPTIONS = listOf(
     "none" to "无",
     "low" to "低",
     "medium" to "中",
     "high" to "高",
 )
+
+internal fun effortLabel(effort: String): String =
+    EFFORT_OPTIONS.firstOrNull { it.first == effort }?.second ?: effort
 
 @Composable
 fun ModelConfigSection(ai: AiState) {

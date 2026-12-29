@@ -55,6 +55,18 @@ where
     runtime.block_on(future)
 }
 
+fn webdav_method(name: &[u8]) -> Result<Method, String> {
+    Method::from_bytes(name).map_err(|e| format!("WebDAV 方法无效：{e}"))
+}
+
+fn propfind_method() -> Result<Method, String> {
+    webdav_method(b"PROPFIND")
+}
+
+fn mkcol_method() -> Result<Method, String> {
+    webdav_method(b"MKCOL")
+}
+
 fn status_error(status: reqwest::StatusCode) -> String {
     match status.as_u16() {
         401 | 403 => "WebDAV 认证失败，请检查用户名和应用密码".to_string(),
@@ -113,8 +125,7 @@ impl HttpWebDavClient {
 impl WebDav for HttpWebDavClient {
     fn test_connection(&self) -> Result<(), String> {
         run(async {
-            let propfind = Method::from_bytes(b"PROPFIND")
-                .map_err(|e| format!("WebDAV 方法无效：{e}"))?;
+            let propfind = propfind_method()?;
             let response = self
                 .request(propfind, "")
                 .header("Depth", "0")
@@ -126,8 +137,7 @@ impl WebDav for HttpWebDavClient {
                 return Ok(());
             }
             if status == reqwest::StatusCode::NOT_FOUND {
-                let mkcol = Method::from_bytes(b"MKCOL")
-                    .map_err(|e| format!("WebDAV 方法无效：{e}"))?;
+                let mkcol = mkcol_method()?;
                 let response = self
                     .request(mkcol, "")
                     .send()
@@ -183,8 +193,7 @@ impl WebDav for HttpWebDavClient {
 
     fn mkcol(&self, path: &str) -> Result<(), String> {
         run(async {
-            let mkcol = Method::from_bytes(b"MKCOL")
-                .map_err(|e| format!("WebDAV 方法无效：{e}"))?;
+            let mkcol = mkcol_method()?;
             let response = self
                 .request(mkcol, path)
                 .send()
@@ -201,8 +210,7 @@ impl WebDav for HttpWebDavClient {
 
     fn list(&self, path: &str) -> Result<Vec<String>, String> {
         run(async {
-            let propfind = Method::from_bytes(b"PROPFIND")
-                .map_err(|e| format!("WebDAV 方法无效：{e}"))?;
+            let propfind = propfind_method()?;
             let response = self
                 .request(propfind, path)
                 .header("Depth", "1")

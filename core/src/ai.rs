@@ -152,16 +152,29 @@ pub(crate) fn ensure_column(
     Ok(())
 }
 
-pub(crate) fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
-    let seeded: Option<String> = conn
+fn meta_flag_set(conn: &Connection, key: &str) -> Result<bool, String> {
+    let value: Option<String> = conn
         .query_row(
-            "SELECT value FROM app_meta WHERE key = 'builtin_persona_seeded'",
-            [],
+            "SELECT value FROM app_meta WHERE key = ?1",
+            [key],
             |row| row.get(0),
         )
         .optional()
         .map_err(|e| format!("读取内置人设状态失败：{e}"))?;
-    if seeded.is_some() {
+    Ok(value.is_some())
+}
+
+fn set_meta_flag(conn: &Connection, key: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT OR REPLACE INTO app_meta (key, value) VALUES (?1, '1')",
+        [key],
+    )
+    .map_err(|e| format!("记录内置人设状态失败：{e}"))?;
+    Ok(())
+}
+
+pub(crate) fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
+    if meta_flag_set(conn, "builtin_persona_seeded")? {
         return Ok(());
     }
     let now = now_ts();
@@ -176,24 +189,11 @@ pub(crate) fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
         ],
     )
     .map_err(|e| format!("写入内置人设失败：{e}"))?;
-    conn.execute(
-        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('builtin_persona_seeded', '1')",
-        [],
-    )
-    .map_err(|e| format!("记录内置人设状态失败：{e}"))?;
-    Ok(())
+    set_meta_flag(conn, "builtin_persona_seeded")
 }
 
 pub(crate) fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), String> {
-    let done: Option<String> = conn
-        .query_row(
-            "SELECT value FROM app_meta WHERE key = 'builtin_persona_opening_v1'",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|e| format!("读取内置人设开场白状态失败：{e}"))?;
-    if done.is_some() {
+    if meta_flag_set(conn, "builtin_persona_opening_v1")? {
         return Ok(());
     }
     let now = now_ts();
@@ -202,12 +202,7 @@ pub(crate) fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), Stri
         rusqlite::params![BUILTIN_PERSONA_OPENING, now, BUILTIN_PERSONA_NAME],
     )
     .map_err(|e| format!("更新内置人设开场白失败：{e}"))?;
-    conn.execute(
-        "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('builtin_persona_opening_v1', '1')",
-        [],
-    )
-    .map_err(|e| format!("记录内置人设开场白状态失败：{e}"))?;
-    Ok(())
+    set_meta_flag(conn, "builtin_persona_opening_v1")
 }
 
 impl AiService {
@@ -257,109 +252,10 @@ impl AiService {
         }
         let conn =
             Connection::open(&db_path).map_err(|e| format!("打开 AI 数据库失败：{e}"))?;
-        conn.execute_batch(
-            "PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS app_meta (
-                 key TEXT PRIMARY KEY,
-                 value TEXT NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS personas (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 name TEXT NOT NULL,
-                 content TEXT NOT NULL,
-                 opening TEXT NOT NULL DEFAULT '',
-                 created_at INTEGER NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS worldbooks (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 name TEXT NOT NULL,
-                 content TEXT NOT NULL,
-                 created_at INTEGER NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS user_cards (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 name TEXT NOT NULL,
-                 content TEXT NOT NULL,
-                 created_at INTEGER NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS sessions (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 sync_id TEXT NOT NULL DEFAULT '',
-                 name TEXT NOT NULL,
-                 persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE RESTRICT,
-                 worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT,
-                 user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT,
-                 created_at INTEGER NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS messages (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-                 role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
-                 content TEXT NOT NULL,
-                 is_opening INTEGER NOT NULL DEFAULT 0,
-                 has_control INTEGER NOT NULL DEFAULT 0,
-                 created_at INTEGER NOT NULL,
-                 updated_at INTEGER NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);",
-        )
-        .map_err(|e| format!("初始化 AI 数据库失败：{e}"))?;
-        ensure_column(
-            &conn,
-            "sessions",
-            "user_card_id",
-            "user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT",
-        )?;
-        ensure_column(
-            &conn,
-            "personas",
-            "opening",
-            "opening TEXT NOT NULL DEFAULT ''",
-        )?;
-        ensure_column(
-            &conn,
-            "messages",
-            "is_opening",
-            "is_opening INTEGER NOT NULL DEFAULT 0",
-        )?;
-        ensure_column(
-            &conn,
-            "messages",
-            "has_control",
-            "has_control INTEGER NOT NULL DEFAULT 0",
-        )?;
-        ensure_column(
-            &conn,
-            "personas",
-            "sync_id",
-            "sync_id TEXT NOT NULL DEFAULT ''",
-        )?;
-        ensure_column(
-            &conn,
-            "worldbooks",
-            "sync_id",
-            "sync_id TEXT NOT NULL DEFAULT ''",
-        )?;
-        ensure_column(
-            &conn,
-            "user_cards",
-            "sync_id",
-            "sync_id TEXT NOT NULL DEFAULT ''",
-        )?;
-        ensure_column(
-            &conn,
-            "sessions",
-            "sync_id",
-            "sync_id TEXT NOT NULL DEFAULT ''",
-        )?;
-        cards::populate_missing_sync_ids(&conn)?;
-        sessions::populate_missing_session_sync_ids(&conn)?;
-        seed_builtin_persona(&conn)?;
-        seed_builtin_persona_opening(&conn)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(|e| format!("初始化 AI 数据库失败：{e}"))?;
+        cards::ensure_card_schema(&conn)?;
+        sessions::ensure_session_schema(&conn)?;
         memory::init_schema(&conn)?;
         init_schedule_schema(&conn)?;
         recover_schedule_rows(&conn, &config_path)?;

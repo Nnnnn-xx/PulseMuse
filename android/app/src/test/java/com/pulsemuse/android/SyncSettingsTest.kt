@@ -235,4 +235,39 @@ class SyncSettingsTest {
         assertTrue(bridge.syncSettings.items.sessions)
         assertTrue(bridge.syncSettings.items.modelConfig)
     }
+
+    @Test
+    fun syncNowSavesUnsavedWebDavFormBeforeSyncing() {
+        val bridge = FakeCoreBridge()
+        val storage = InMemorySecureStorage()
+        val state = state(bridge, storage)
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
+
+        openSettingsGroup("WebDAV 同步")
+        type("webdav-url", "https://dav.example/new")
+        type("webdav-username", "bob")
+        type("webdav-app-password", "app-new")
+        type("sync-password", "sync-new")
+        click("sync-now")
+
+        assertEquals("https://dav.example/new", bridge.syncSettings.url)
+        assertEquals("bob", bridge.syncSettings.username)
+        assertEquals("app-new", bridge.syncSettings.appPassword)
+        assertEquals("sync-new", storage.readSyncPassword())
+        assertEquals(1, bridge.syncCalls)
+        assertEquals("sync-new", bridge.lastSyncPassword)
+    }
+
+    @Test
+    fun autoSyncTriggersAfterAiDataChanges() {
+        val bridge = configuredBridge()
+        val state = state(bridge, InMemorySecureStorage("sync-secret"))
+
+        state.ai.saveProvider(null, "供应商", "https://api.example/v1", "key", listOf("model"))
+        assertEquals(1, bridge.syncCalls)
+        state.ai.savePersona(null, "人设", "内容", "")
+        assertEquals(2, bridge.syncCalls)
+        state.ai.createSession("会话", 1, null, 1)
+        assertEquals(3, bridge.syncCalls)
+    }
 }

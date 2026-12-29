@@ -185,14 +185,13 @@ class DeviceController(
     }
 
     fun setIntensity(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        state = state.copy(
-            intensity = clamped,
-            actionError = null,
-            running = if (state.connected) clamped > 0 else state.running,
-        )
         try {
-            bridge.setIntensity(clamped)
+            val applied = bridge.setIntensity(percent)
+            state = state.copy(
+                intensity = applied,
+                actionError = null,
+                running = if (state.connected) applied > 0 else state.running,
+            )
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "设置强度失败"))
         }
@@ -269,20 +268,15 @@ class DeviceController(
     }
 
     fun setSensitivity(percent: Int) {
-        val clamped = percent.coerceIn(0, 100)
-        state = state.copy(sensitivity = clamped)
         try {
-            bridge.setSensitivity(clamped.toDouble())
+            val applied = bridge.setSensitivity(percent.toDouble())
+            state = state.copy(sensitivity = applied.toInt())
         } catch (e: Exception) {
             state = state.copy(soundError = errorMessage(e, "设置敏感度失败"))
         }
     }
 
     fun setMode(mode: Int) {
-        if (mode !in 1..10) {
-            state = state.copy(actionError = "模式必须是 1..10")
-            return
-        }
         state = state.copy(actionError = null)
         try {
             bridge.setMode(mode)

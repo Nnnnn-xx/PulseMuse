@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::ai::AiService;
 use crate::config;
+use crate::device::Device;
 use crate::events::{AiEvent, EventSink};
 use crate::ffi_control::AndroidControl;
 use crate::memory::MemoryWriteMode;
@@ -159,12 +160,11 @@ fn parse_rows_json(rows_json: &str) -> Result<Vec<Value>, CoreError> {
     serde_json::from_str::<Vec<Value>>(rows_json).map_err(|_| CoreError::InvalidJson)
 }
 
-#[uniffi::export]
 impl AiCore {
-    #[uniffi::constructor]
-    pub fn new(
+    fn create(
         data_dir: String,
         listener: Arc<dyn AiEventListener>,
+        device: Arc<dyn Device>,
     ) -> Result<Arc<Self>, CoreError> {
         let dir = PathBuf::from(&data_dir);
         std::fs::create_dir_all(&dir).map_err(|_| CoreError::Io)?;
@@ -173,10 +173,21 @@ impl AiCore {
             config_file(&data_dir),
             Arc::new(HttpModelClient::new()),
             Arc::new(CallbackEventSink { listener }),
-            Arc::new(UnavailableDevice),
+            device,
         )
         .map_err(ai_error)?;
         Ok(Arc::new(Self { service }))
+    }
+}
+
+#[uniffi::export]
+impl AiCore {
+    #[uniffi::constructor]
+    pub fn new(
+        data_dir: String,
+        listener: Arc<dyn AiEventListener>,
+    ) -> Result<Arc<Self>, CoreError> {
+        Self::create(data_dir, listener, Arc::new(UnavailableDevice))
     }
 
     /// 与 [`AiCore::new`] 相同，但把 Android 设备控制接入内置 AI 工具层，
@@ -187,17 +198,7 @@ impl AiCore {
         listener: Arc<dyn AiEventListener>,
         control: Arc<AndroidControl>,
     ) -> Result<Arc<Self>, CoreError> {
-        let dir = PathBuf::from(&data_dir);
-        std::fs::create_dir_all(&dir).map_err(|_| CoreError::Io)?;
-        let service = AiService::with_deps(
-            dir.join("ai.db"),
-            config_file(&data_dir),
-            Arc::new(HttpModelClient::new()),
-            Arc::new(CallbackEventSink { listener }),
-            control,
-        )
-        .map_err(ai_error)?;
-        Ok(Arc::new(Self { service }))
+        Self::create(data_dir, listener, control)
     }
 
     pub fn get_state_json(&self) -> Result<String, CoreError> {

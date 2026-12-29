@@ -268,14 +268,12 @@ impl Toy {
     }
 }
 
-impl From<Status> for DeviceStatus {
-    fn from(status: Status) -> Self {
-        DeviceStatus {
-            battery: status.battery,
-            state: status.state,
-            mode: status.mode,
-            heating: status.heating,
-        }
+fn to_device_status(status: Status) -> DeviceStatus {
+    DeviceStatus {
+        battery: status.battery,
+        state: status.state,
+        mode: status.mode,
+        heating: status.heating,
     }
 }
 
@@ -296,7 +294,7 @@ impl DeviceTransport for TfRockTransport {
             )
             .await?;
             let link: Box<dyn DeviceLink> = Box::new(TfRockLink(toy));
-            Ok((link, status.map(DeviceStatus::from)))
+            Ok((link, status.map(to_device_status)))
         })
     }
 }
@@ -332,7 +330,7 @@ impl DeviceLink for TfRockLink {
         self.0
             .drain_statuses()
             .into_iter()
-            .map(DeviceStatus::from)
+            .map(to_device_status)
             .collect()
     }
 }

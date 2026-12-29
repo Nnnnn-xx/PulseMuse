@@ -14,6 +14,7 @@ import com.pulsemuse.android.service.DeviceControlService
 import com.pulsemuse.core.SoundCapture
 import com.pulsemuse.core.SoundSnapshot
 import com.pulsemuse.core.soundLevelFromRms
+import com.pulsemuse.core.soundSmoothLevel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -193,12 +194,7 @@ class AndroidSoundCapture(
                 val rms = sqrt(sum / read)
                 val db = 20.0 * log10(max(rms, 1e-6))
                 val raw = soundLevelFromRms(rms, sensitivity).toDouble()
-                smoothed = if (raw >= smoothed) {
-                    0.6 * raw + 0.4 * smoothed
-                } else {
-                    0.25 * raw + 0.75 * smoothed
-                }
-                if (raw == 0.0 && smoothed < 0.7) smoothed = 0.0
+                smoothed = soundSmoothLevel(raw, smoothed)
                 state = state.copy(level = smoothed.toInt(), db = db)
             }
         } catch (e: Exception) {

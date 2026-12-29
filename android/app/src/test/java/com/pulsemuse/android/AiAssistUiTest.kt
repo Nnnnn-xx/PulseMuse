@@ -28,6 +28,7 @@ class AiAssistUiTest {
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
         composeRule.onNodeWithTag("tab-ai").performClick()
+        composeRule.onNodeWithTag("ai-open-drawer").performClick()
         composeRule.waitUntil(5_000) {
             composeRule.onAllNodesWithTag("ai-open-library").fetchSemanticsNodes().isNotEmpty()
         }

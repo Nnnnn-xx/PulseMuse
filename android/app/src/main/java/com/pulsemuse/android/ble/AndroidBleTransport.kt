@@ -46,6 +46,7 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
     private val lock = Any()
     private val scanLock = Any()
     private var gatt: BluetoothGatt? = null
+    private var connecting = false
     private var statusChar: BluetoothGattCharacteristic? = null
     private var cmdChar: BluetoothGattCharacteristic? = null
     private var streamChar: BluetoothGattCharacteristic? = null
@@ -64,7 +65,17 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
     private var opOk = false
     private var opValue: ByteArray? = null
 
-    private fun isCurrent(gatt: BluetoothGatt): Boolean = synchronized(lock) { this.gatt === gatt }
+    private fun isCurrent(gatt: BluetoothGatt): Boolean = synchronized(lock) {
+        when {
+            this.gatt === gatt -> true
+            connecting && this.gatt == null -> {
+                // connectGatt 返回前回调可能已经到达，先认领该连接。
+                this.gatt = gatt
+                true
+            }
+            else -> false
+        }
+    }
 
     private val gattCallback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
@@ -155,23 +166,16 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         }
     }
 
-    override fun scanDevices(timeoutSecs: Long): List<BleDevice> = synchronized(scanLock) {
-        val adapter = requireAdapter()
+    private fun scanForResults(
+        adapter: BluetoothAdapter,
+        timeoutSecs: Long,
+        onResult: (ScanResult) -> Boolean,
+    ) {
         val scanner = adapter.bluetoothLeScanner ?: throw BleException.BluetoothUnavailable()
-        val found = ConcurrentHashMap<String, BleDevice>()
         val done = CountDownLatch(1)
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val device = result.device ?: return
-                val name = result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
-                    ?: device.name?.takeIf { it.isNotBlank() }
-                    ?: return
-                val address = device.address
-                val rssi = result.rssi.toShort()
-                val existing = found[address]
-                if (existing == null || (existing.rssi ?: Short.MIN_VALUE) < rssi) {
-                    found[address] = BleDevice(address, name, rssi)
-                }
+                if (onResult(result)) done.countDown()
             }
 
             override fun onScanFailed(errorCode: Int) {
@@ -190,6 +194,24 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         } finally {
             runCatching { scanner.stopScan(callback) }
         }
+    }
+
+    override fun scanDevices(timeoutSecs: Long): List<BleDevice> = synchronized(scanLock) {
+        val adapter = requireAdapter()
+        val found = ConcurrentHashMap<String, BleDevice>()
+        scanForResults(adapter, timeoutSecs) { result ->
+            val device = result.device ?: return@scanForResults false
+            val name = result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
+                ?: device.name?.takeIf { it.isNotBlank() }
+                ?: return@scanForResults false
+            val address = device.address
+            val rssi = result.rssi.toShort()
+            val existing = found[address]
+            if (existing == null || (existing.rssi ?: Short.MIN_VALUE) < rssi) {
+                found[address] = BleDevice(address, name, rssi)
+            }
+            false
+        }
         found.values.sortedByDescending { it.rssi ?: Short.MIN_VALUE }
     }
 
@@ -201,6 +223,7 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
 
         val latch = CountDownLatch(1)
         connectLatch = latch
+        synchronized(lock) { connecting = true }
         val newGatt = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 device.connectGatt(
@@ -215,9 +238,16 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
                 device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             }
         } catch (e: SecurityException) {
+            synchronized(lock) { connecting = false }
             throw BleException.PermissionDenied()
-        } ?: throw BleException.ConnectFailed("无法创建 GATT 连接")
-        synchronized(lock) { gatt = newGatt }
+        } ?: run {
+            synchronized(lock) { connecting = false }
+            throw BleException.ConnectFailed("无法创建 GATT 连接")
+        }
+        synchronized(lock) {
+            if (gatt == null) gatt = newGatt
+            connecting = false
+        }
 
         if (!latch.await(timeout, TimeUnit.SECONDS)) {
             disconnect()
@@ -291,6 +321,7 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         val current = synchronized(lock) {
             val value = gatt
             gatt = null
+            connecting = false
             value
         }
         connected = false
@@ -327,55 +358,51 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         name: String,
         timeoutSecs: Long,
     ): BluetoothDevice? = synchronized(scanLock) {
-        val scanner = adapter.bluetoothLeScanner ?: throw BleException.BluetoothUnavailable()
-        val done = CountDownLatch(1)
         val found = java.util.concurrent.atomic.AtomicReference<BluetoothDevice?>()
         val bestRssi = java.util.concurrent.atomic.AtomicInteger(Int.MIN_VALUE)
-        val callback = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val device = result.device ?: return
-                val candidateName = result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
-                    ?: runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() }
-                val matches = if (!address.isNullOrBlank()) {
-                    device.address.equals(address, ignoreCase = true)
-                } else {
-                    candidateName?.equals(name, ignoreCase = true) == true
-                }
-                if (matches && result.rssi > bestRssi.get()) {
-                    bestRssi.set(result.rssi)
-                    found.set(device)
-                    done.countDown()
-                }
+        scanForResults(adapter, timeoutSecs) { result ->
+            val device = result.device ?: return@scanForResults false
+            val candidateName = result.scanRecord?.deviceName?.takeIf { it.isNotBlank() }
+                ?: runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() }
+            val matches = if (!address.isNullOrBlank()) {
+                device.address.equals(address, ignoreCase = true)
+            } else {
+                candidateName?.equals(name, ignoreCase = true) == true
             }
-
-            override fun onScanFailed(errorCode: Int) {
-                done.countDown()
+            if (matches && result.rssi > bestRssi.get()) {
+                bestRssi.set(result.rssi)
+                found.set(device)
+                true
+            } else {
+                false
             }
-        }
-        try {
-            scanner.startScan(
-                null,
-                ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(),
-                callback,
-            )
-            done.await(timeoutSecs.coerceAtLeast(1), TimeUnit.SECONDS)
-        } catch (e: SecurityException) {
-            throw BleException.PermissionDenied()
-        } finally {
-            runCatching { scanner.stopScan(callback) }
         }
         found.get()
+    }
+
+    private enum class GattOpOutcome { NotStarted, Timeout, Rejected, Ok }
+
+    private fun runGattOp(timeoutSecs: Long, start: () -> Boolean): GattOpOutcome {
+        val latch = CountDownLatch(1)
+        synchronized(lock) {
+            opLatch = latch
+            opOk = false
+            opValue = null
+        }
+        val started = try {
+            start()
+        } catch (e: SecurityException) {
+            throw BleException.PermissionDenied()
+        }
+        if (!started) return GattOpOutcome.NotStarted
+        if (!latch.await(timeoutSecs, TimeUnit.SECONDS)) return GattOpOutcome.Timeout
+        return if (opOk) GattOpOutcome.Ok else GattOpOutcome.Rejected
     }
 
     private fun enableNotifications(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic): Boolean {
         if (!gatt.setCharacteristicNotification(characteristic, true)) return false
         val descriptor = characteristic.getDescriptor(BleProtocol.CCCD) ?: return false
-        val latch = CountDownLatch(1)
-        synchronized(lock) {
-            opLatch = latch
-            opOk = false
-        }
-        val started = try {
+        val outcome = runGattOp(3) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 gatt.writeDescriptor(descriptor, byteArrayOf(0x01, 0x00)) == BluetoothGatt.GATT_SUCCESS
             } else {
@@ -384,28 +411,13 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
                 @Suppress("DEPRECATION")
                 gatt.writeDescriptor(descriptor)
             }
-        } catch (e: SecurityException) {
-            throw BleException.PermissionDenied()
         }
-        if (!started) return false
-        if (!latch.await(3, TimeUnit.SECONDS)) return false
-        return opOk
+        return outcome == GattOpOutcome.Ok
     }
 
     private fun readStatus(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic): BleStatus? {
-        val latch = CountDownLatch(1)
-        synchronized(lock) {
-            opLatch = latch
-            opOk = false
-            opValue = null
-        }
-        val started = try {
-            gatt.readCharacteristic(characteristic)
-        } catch (e: SecurityException) {
-            throw BleException.PermissionDenied()
-        }
-        if (!started) return null
-        if (!latch.await(3, TimeUnit.SECONDS)) return null
+        val outcome = runGattOp(3) { gatt.readCharacteristic(characteristic) }
+        if (outcome != GattOpOutcome.Ok) return null
         return opValue?.let { BleProtocol.parseStatus(it) }
     }
 
@@ -414,12 +426,7 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         val characteristic = (if (fast) streamChar else cmdChar)
             ?: throw BleException.GattFailed("设备未连接")
         val frame = BleProtocol.buildCommand(cmd, arg, seq.incrementAndGet())
-        val latch = CountDownLatch(1)
-        synchronized(lock) {
-            opLatch = latch
-            opOk = false
-        }
-        val started = try {
+        val outcome = runGattOp(3) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val writeType = if (fast) {
                     BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
@@ -439,11 +446,12 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
                 @Suppress("DEPRECATION")
                 current.writeCharacteristic(characteristic)
             }
-        } catch (e: SecurityException) {
-            throw BleException.PermissionDenied()
         }
-        if (!started) throw BleException.GattFailed("写入命令失败")
-        if (!latch.await(3, TimeUnit.SECONDS)) throw BleException.GattFailed("写入命令超时")
-        if (!opOk) throw BleException.GattFailed("写入命令被拒绝")
+        when (outcome) {
+            GattOpOutcome.Ok -> return
+            GattOpOutcome.NotStarted -> throw BleException.GattFailed("写入命令失败")
+            GattOpOutcome.Timeout -> throw BleException.GattFailed("写入命令超时")
+            GattOpOutcome.Rejected -> throw BleException.GattFailed("写入命令被拒绝")
+        }
     }
 }

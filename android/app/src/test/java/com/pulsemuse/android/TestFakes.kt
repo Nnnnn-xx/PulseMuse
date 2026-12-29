@@ -9,6 +9,7 @@ import com.pulsemuse.android.ui.BluetoothPermissionUi
 import com.pulsemuse.android.ui.SoundConsentResult
 import com.pulsemuse.android.ui.SoundPermissionUi
 import com.pulsemuse.core.BleDevice
+import com.pulsemuse.core.ControlException
 import com.pulsemuse.core.ControlSnapshot
 import com.pulsemuse.core.WaveSnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -57,9 +58,11 @@ class FakeDeviceControlBridge(
 
     override fun snapshot(): ControlSnapshot = snapshotValue
 
-    override fun setIntensity(percent: Int) {
+    override fun setIntensity(percent: Int): Int {
         failWith?.let { throw it }
-        intensities += percent
+        val clamped = percent.coerceIn(0, 100)
+        intensities += clamped
+        return clamped
     }
 
     override fun stop() {
@@ -76,6 +79,7 @@ class FakeDeviceControlBridge(
 
     override fun setMode(mode: Int) {
         failWith?.let { throw it }
+        if (mode !in 1..10) throw ControlException.InvalidInput("模式必须是 1..10 的整数")
         modes += mode
     }
 
@@ -101,8 +105,9 @@ class FakeDeviceControlBridge(
 
     override fun setSensitivity(value: Double): Double {
         failWith?.let { throw it }
-        sensitivities += value
-        return value
+        val clamped = value.coerceIn(0.0, 100.0)
+        sensitivities += clamped
+        return clamped
     }
 
     override fun shutdown() {

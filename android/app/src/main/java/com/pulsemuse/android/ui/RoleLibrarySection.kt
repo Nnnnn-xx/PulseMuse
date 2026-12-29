@@ -25,6 +25,13 @@ import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AiState
 import kotlinx.coroutines.launch
 
+internal data class LibraryItem(
+    val id: Long,
+    val name: String,
+    val content: String,
+    val opening: String = "",
+)
+
 enum class RoleLibraryTab(
     val label: String,
     val key: String,
@@ -33,7 +40,40 @@ enum class RoleLibraryTab(
 ) {
     PERSONA("人设卡", "persona", "role-tab-persona", "persona"),
     USER_CARD("主角卡", "user-card", "role-tab-user-card", "user_card"),
-    WORLDBOOK("世界书", "worldbook", "role-tab-worldbook", "worldbook"),
+    WORLDBOOK("世界书", "worldbook", "role-tab-worldbook", "worldbook");
+
+    val supportsOpening: Boolean
+        get() = this == PERSONA
+
+    internal fun items(ai: AiState): List<LibraryItem> = when (this) {
+        PERSONA -> ai.snapshot.personas.map {
+            LibraryItem(it.id, it.name, it.content, it.opening)
+        }
+        USER_CARD -> ai.snapshot.userCards.map {
+            LibraryItem(it.id, it.name, it.content)
+        }
+        WORLDBOOK -> ai.snapshot.worldbooks.map {
+            LibraryItem(it.id, it.name, it.content)
+        }
+    }
+
+    internal fun save(
+        ai: AiState,
+        id: Long?,
+        name: String,
+        content: String,
+        opening: String,
+    ): Boolean = when (this) {
+        PERSONA -> ai.savePersona(id, name, content, opening)
+        USER_CARD -> ai.saveUserCard(id, name, content)
+        WORLDBOOK -> ai.saveWorldbook(id, name, content)
+    }
+
+    internal fun delete(ai: AiState, id: Long): Boolean = when (this) {
+        PERSONA -> ai.deletePersona(id)
+        USER_CARD -> ai.deleteUserCard(id)
+        WORLDBOOK -> ai.deleteWorldbook(id)
+    }
 }
 
 private data class CardEditorTarget(
@@ -135,82 +175,29 @@ fun RoleLibrarySection(ai: AiState, modifier: Modifier = Modifier) {
                     }
                 }
 
-                when (tab) {
-                    RoleLibraryTab.PERSONA -> {
-                        if (ai.snapshot.personas.isEmpty()) {
-                            EmptyLibraryHint("还没有人设卡")
-                        }
-                        ai.snapshot.personas.forEach { persona ->
-                            LibraryCardRow(
-                                tab = tab,
-                                id = persona.id,
-                                name = persona.name,
-                                preview = persona.content,
-                                onEdit = {
-                                    editor = CardEditorTarget(
-                                        tab,
-                                        persona.id,
-                                        persona.name,
-                                        persona.content,
-                                        persona.opening,
-                                    )
-                                },
-                                onDelete = {
-                                    deleting = CardDeleteTarget(tab, persona.id, persona.name)
-                                },
+                val items = tab.items(ai)
+                if (items.isEmpty()) {
+                    EmptyLibraryHint("还没有${tab.label}")
+                }
+                items.forEach { item ->
+                    LibraryCardRow(
+                        tab = tab,
+                        id = item.id,
+                        name = item.name,
+                        preview = item.content,
+                        onEdit = {
+                            editor = CardEditorTarget(
+                                tab,
+                                item.id,
+                                item.name,
+                                item.content,
+                                item.opening,
                             )
-                        }
-                    }
-                    RoleLibraryTab.USER_CARD -> {
-                        if (ai.snapshot.userCards.isEmpty()) {
-                            EmptyLibraryHint("还没有主角卡")
-                        }
-                        ai.snapshot.userCards.forEach { card ->
-                            LibraryCardRow(
-                                tab = tab,
-                                id = card.id,
-                                name = card.name,
-                                preview = card.content,
-                                onEdit = {
-                                    editor = CardEditorTarget(
-                                        tab,
-                                        card.id,
-                                        card.name,
-                                        card.content,
-                                        "",
-                                    )
-                                },
-                                onDelete = {
-                                    deleting = CardDeleteTarget(tab, card.id, card.name)
-                                },
-                            )
-                        }
-                    }
-                    RoleLibraryTab.WORLDBOOK -> {
-                        if (ai.snapshot.worldbooks.isEmpty()) {
-                            EmptyLibraryHint("还没有世界书")
-                        }
-                        ai.snapshot.worldbooks.forEach { worldbook ->
-                            LibraryCardRow(
-                                tab = tab,
-                                id = worldbook.id,
-                                name = worldbook.name,
-                                preview = worldbook.content,
-                                onEdit = {
-                                    editor = CardEditorTarget(
-                                        tab,
-                                        worldbook.id,
-                                        worldbook.name,
-                                        worldbook.content,
-                                        "",
-                                    )
-                                },
-                                onDelete = {
-                                    deleting = CardDeleteTarget(tab, worldbook.id, worldbook.name)
-                                },
-                            )
-                        }
-                    }
+                        },
+                        onDelete = {
+                            deleting = CardDeleteTarget(tab, item.id, item.name)
+                        },
+                    )
                 }
             }
         }
@@ -223,14 +210,6 @@ private data class AssistPick(
     val content: String,
     val opening: String = "",
 )
-
-private fun effortLabel(effort: String): String = when (effort) {
-    "none" -> "无"
-    "low" -> "低"
-    "medium" -> "中"
-    "high" -> "高"
-    else -> effort
-}
 
 @Composable
 private fun AssistPanel(
@@ -251,16 +230,8 @@ private fun AssistPanel(
     var resultContent by remember(result) { mutableStateOf(result?.content ?: "") }
     val assistRole = ai.snapshot.roles.assist
     val assistModel = ai.snapshot.models.firstOrNull { it.id == assistRole.modelId }?.model
-    val picks = when (kindTab) {
-        RoleLibraryTab.PERSONA -> ai.snapshot.personas.map {
-            AssistPick(it.id, it.name, it.content, it.opening)
-        }
-        RoleLibraryTab.USER_CARD -> ai.snapshot.userCards.map {
-            AssistPick(it.id, it.name, it.content)
-        }
-        RoleLibraryTab.WORLDBOOK -> ai.snapshot.worldbooks.map {
-            AssistPick(it.id, it.name, it.content)
-        }
+    val picks = kindTab.items(ai).map {
+        AssistPick(it.id, it.name, it.content, it.opening)
     }
 
     Card(
@@ -396,7 +367,7 @@ private fun AssistPanel(
                     maxLines = 6,
                     modifier = Modifier.fillMaxWidth().testTag("assist-result-content"),
                 )
-                if (kindTab == RoleLibraryTab.PERSONA) {
+                if (kindTab.supportsOpening) {
                     OutlinedTextField(
                         value = resultOpening,
                         onValueChange = { resultOpening = it },
@@ -418,14 +389,13 @@ private fun AssistPanel(
                     }
                     Button(
                         onClick = {
-                            val saved = when (kindTab) {
-                                RoleLibraryTab.PERSONA ->
-                                    ai.savePersona(null, resultName, resultContent, resultOpening)
-                                RoleLibraryTab.USER_CARD ->
-                                    ai.saveUserCard(null, resultName, resultContent)
-                                RoleLibraryTab.WORLDBOOK ->
-                                    ai.saveWorldbook(null, resultName, resultContent)
-                            }
+                            val saved = kindTab.save(
+                                ai,
+                                null,
+                                resultName,
+                                resultContent,
+                                resultOpening,
+                            )
                             if (saved) onSaved(kindTab)
                         },
                         modifier = Modifier.testTag("assist-save"),
@@ -510,7 +480,7 @@ private fun CardEditorPanel(
     var name by remember(target) { mutableStateOf(target.name) }
     var content by remember(target) { mutableStateOf(target.content) }
     var opening by remember(target) { mutableStateOf(target.opening) }
-    val isPersona = target.tab == RoleLibraryTab.PERSONA
+    val isPersona = target.tab.supportsOpening
     val title = if (target.id == null) "新增${target.tab.label}" else "编辑${target.tab.label}"
 
     Card(
@@ -569,14 +539,7 @@ private fun CardEditorPanel(
                 }
                 TextButton(
                     onClick = {
-                        val saved = when (target.tab) {
-                            RoleLibraryTab.PERSONA ->
-                                ai.savePersona(target.id, name, content, opening)
-                            RoleLibraryTab.USER_CARD ->
-                                ai.saveUserCard(target.id, name, content)
-                            RoleLibraryTab.WORLDBOOK ->
-                                ai.saveWorldbook(target.id, name, content)
-                        }
+                        val saved = target.tab.save(ai, target.id, name, content, opening)
                         if (saved) onDismiss()
                     },
                     modifier = Modifier.testTag("role-editor-save"),
@@ -626,11 +589,7 @@ private fun CardDeletePanel(
                 }
                 TextButton(
                     onClick = {
-                        val deleted = when (target.tab) {
-                            RoleLibraryTab.PERSONA -> ai.deletePersona(target.id)
-                            RoleLibraryTab.USER_CARD -> ai.deleteUserCard(target.id)
-                            RoleLibraryTab.WORLDBOOK -> ai.deleteWorldbook(target.id)
-                        }
+                        val deleted = target.tab.delete(ai, target.id)
                         if (deleted) onDismiss()
                     },
                     modifier = Modifier.testTag("role-delete-confirm"),

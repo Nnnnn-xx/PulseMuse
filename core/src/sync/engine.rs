@@ -96,6 +96,10 @@ struct SyncState {
     #[serde(default = "state_version")]
     version: u32,
     #[serde(default)]
+    url: String,
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
     items: BTreeMap<String, ItemState>,
 }
 
@@ -125,8 +129,30 @@ enum MergeAction {
     },
 }
 
-fn decide_merge(local: Option<Value>, remote: Option<Value>, base: Option<Value>) -> MergeAction {
-    decide_merge_by(local, remote, base, &|value| value.clone())
+/// 远端文件状态：缺失文件与删除标记必须区分，缺失不能当作删除传播。
+enum RemoteEntry {
+    Missing,
+    Tombstone,
+    Present(Value),
+}
+
+fn merge_action(
+    local: Option<Value>,
+    remote: RemoteEntry,
+    base: Option<Value>,
+    key: &dyn Fn(&Value) -> Value,
+) -> MergeAction {
+    match remote {
+        RemoteEntry::Missing => {
+            if local.is_none() && base.is_none() {
+                MergeAction::None
+            } else {
+                MergeAction::Push(local)
+            }
+        }
+        RemoteEntry::Tombstone => decide_merge_by(local, None, base, key),
+        RemoteEntry::Present(value) => decide_merge_by(local, Some(value), base, key),
+    }
 }
 
 fn decide_merge_by(
@@ -174,6 +200,42 @@ fn decide_merge_by(
 
 fn item_file(item: &str) -> String {
     format!("{item}.enc")
+}
+
+fn decode_payload(
+    password: &str,
+    bytes: &[u8],
+    expected_item: &str,
+) -> Result<SyncPayload, String> {
+    let value = crypto::decrypt_json(password, bytes)?;
+    let payload: SyncPayload =
+        serde_json::from_value(value).map_err(|_| "同步文件内容无效".to_string())?;
+    if payload.version != crypto::SYNC_VERSION {
+        return Err(format!("不支持的同步文件版本：{}", payload.version));
+    }
+    if payload.item != expected_item {
+        return Err("同步文件类型不匹配".to_string());
+    }
+    Ok(payload)
+}
+
+fn push_payload(
+    path: &str,
+    item: &str,
+    content: Option<&Value>,
+    client: &dyn WebDav,
+    password: &str,
+) -> Result<(), String> {
+    let payload = SyncPayload {
+        version: crypto::SYNC_VERSION,
+        item: item.to_string(),
+        updated_at: now_ts(),
+        deleted: content.is_none(),
+        content: content.cloned(),
+    };
+    let value = serde_json::to_value(&payload).map_err(|e| format!("序列化同步数据失败：{e}"))?;
+    let bytes = crypto::encrypt_json(password, &value)?;
+    client.put(path, &bytes)
 }
 
 fn enabled_items(settings: &SyncSettings) -> Vec<&'static str> {
@@ -343,16 +405,7 @@ fn push_item(
     client: &dyn WebDav,
     password: &str,
 ) -> Result<(), String> {
-    let payload = SyncPayload {
-        version: crypto::SYNC_VERSION,
-        item: item.to_string(),
-        updated_at: now_ts(),
-        deleted: content.is_none(),
-        content: content.cloned(),
-    };
-    let value = serde_json::to_value(&payload).map_err(|e| format!("序列化同步数据失败：{e}"))?;
-    let bytes = crypto::encrypt_json(password, &value)?;
-    client.put(&item_file(item), &bytes)
+    push_payload(&item_file(item), item, content, client, password)
 }
 
 fn write_conflict_copy(
@@ -404,12 +457,15 @@ fn sync_item(
     client: &dyn WebDav,
     report: &mut SyncReport,
 ) -> Result<Option<Value>, String> {
-    let remote = match remote_payload {
-        Some(payload) if payload.deleted => None,
-        Some(payload) => payload.content.clone(),
-        None => None,
+    let remote_entry = match remote_payload {
+        None => RemoteEntry::Missing,
+        Some(payload) if payload.deleted => RemoteEntry::Tombstone,
+        Some(payload) => match payload.content.clone() {
+            Some(value) => RemoteEntry::Present(value),
+            None => RemoteEntry::Tombstone,
+        },
     };
-    let action = decide_merge(local.clone(), remote, base);
+    let action = merge_action(local.clone(), remote_entry, base, &|value| value.clone());
     match action {
         MergeAction::None => Ok(local),
         MergeAction::Push(content) => {
@@ -541,16 +597,8 @@ fn push_card(
     client: &dyn WebDav,
     password: &str,
 ) -> Result<(), String> {
-    let payload = SyncPayload {
-        version: crypto::SYNC_VERSION,
-        item: kind.sync_item_name().to_string(),
-        updated_at: now_ts(),
-        deleted: content.is_none(),
-        content: content.cloned(),
-    };
-    let value = serde_json::to_value(&payload).map_err(|e| format!("序列化同步数据失败：{e}"))?;
-    let bytes = crypto::encrypt_json(password, &value)?;
-    client.put(&format!("{}/{}.enc", kind.sync_dir(), sync_id), &bytes)
+    let path = format!("{}/{}.enc", kind.sync_dir(), sync_id);
+    push_payload(&path, kind.sync_item_name(), content, client, password)
 }
 
 fn apply_card_action(
@@ -646,16 +694,8 @@ fn push_session(
     client: &dyn WebDav,
     password: &str,
 ) -> Result<(), String> {
-    let payload = SyncPayload {
-        version: crypto::SYNC_VERSION,
-        item: ITEM_SESSION.to_string(),
-        updated_at: now_ts(),
-        deleted: content.is_none(),
-        content: content.cloned(),
-    };
-    let value = serde_json::to_value(&payload).map_err(|e| format!("序列化同步数据失败：{e}"))?;
-    let bytes = crypto::encrypt_json(password, &value)?;
-    client.put(&format!("sessions/{sync_id}.enc"), &bytes)
+    let path = format!("sessions/{sync_id}.enc");
+    push_payload(&path, ITEM_SESSION, content, client, password)
 }
 
 fn apply_session_action(
@@ -736,6 +776,38 @@ fn apply_session_action(
     }
 }
 
+fn sync_kind(
+    prefix: &str,
+    local_map: &BTreeMap<String, Value>,
+    remote_map: &BTreeMap<String, Option<Value>>,
+    key: &dyn Fn(&Value) -> Value,
+    state: &mut SyncState,
+    mut apply: impl FnMut(&str, MergeAction, Option<&Value>) -> Result<Option<Value>, String>,
+) -> Result<(), String> {
+    let mut all_ids: BTreeSet<String> = BTreeSet::new();
+    all_ids.extend(local_map.keys().cloned());
+    all_ids.extend(remote_map.keys().cloned());
+    for state_key in state.items.keys() {
+        if let Some(id) = state_key.strip_prefix(prefix) {
+            all_ids.insert(id.to_string());
+        }
+    }
+    for sync_id in all_ids {
+        let state_key = format!("{prefix}{sync_id}");
+        let local = local_map.get(&sync_id).cloned();
+        let remote_entry = match remote_map.get(&sync_id) {
+            None => RemoteEntry::Missing,
+            Some(None) => RemoteEntry::Tombstone,
+            Some(Some(value)) => RemoteEntry::Present(value.clone()),
+        };
+        let base = state.items.get(&state_key).and_then(|entry| entry.base.clone());
+        let action = merge_action(local.clone(), remote_entry, base, key);
+        let new_base = apply(&sync_id, action, local.as_ref())?;
+        state.items.insert(state_key, ItemState { base: new_base });
+    }
+    Ok(())
+}
+
 fn sync_session_kind(
     conn: &Connection,
     password: &str,
@@ -750,32 +822,18 @@ fn sync_session_kind(
         local_map.insert(record.sync_id.clone(), session::session_to_value(record)?);
     }
     let prefix = format!("{ITEM_SESSION}:");
-    let mut all_ids: BTreeSet<String> = BTreeSet::new();
-    all_ids.extend(local_map.keys().cloned());
-    all_ids.extend(remote_sessions.keys().cloned());
-    for key in state.items.keys() {
-        if let Some(id) = key.strip_prefix(&prefix) {
-            all_ids.insert(id.to_string());
-        }
-    }
-    for sync_id in all_ids {
-        let key = format!("{prefix}{sync_id}");
-        let local = local_map.get(&sync_id).cloned();
-        let remote = remote_sessions.get(&sync_id).cloned().flatten();
-        let base = state.items.get(&key).and_then(|entry| entry.base.clone());
-        let action = decide_merge_by(local.clone(), remote, base, &session::session_content_key);
-        let new_base = apply_session_action(
-            conn,
-            &sync_id,
-            action,
-            local.as_ref(),
-            client,
-            password,
-            report,
-        )?;
-        state.items.insert(key, ItemState { base: new_base });
-    }
-    Ok(())
+    sync_kind(
+        &prefix,
+        &local_map,
+        remote_sessions,
+        &session::session_content_key,
+        state,
+        |sync_id, action, local| {
+            apply_session_action(
+                conn, sync_id, action, local, client, password, report,
+            )
+        },
+    )
 }
 
 fn sync_card_kind(
@@ -793,33 +851,18 @@ fn sync_card_kind(
         .map(|record| (record.sync_id.clone(), card_to_value(record)))
         .collect();
     let prefix = format!("{}:", kind.sync_item_name());
-    let mut all_ids: BTreeSet<String> = BTreeSet::new();
-    all_ids.extend(local_map.keys().cloned());
-    all_ids.extend(remote_cards.keys().cloned());
-    for key in state.items.keys() {
-        if let Some(id) = key.strip_prefix(&prefix) {
-            all_ids.insert(id.to_string());
-        }
-    }
-    for sync_id in all_ids {
-        let key = format!("{prefix}{sync_id}");
-        let local = local_map.get(&sync_id).cloned();
-        let remote = remote_cards.get(&sync_id).cloned().flatten();
-        let base = state.items.get(&key).and_then(|entry| entry.base.clone());
-        let action = decide_merge_by(local.clone(), remote, base, &card_content_key);
-        let new_base = apply_card_action(
-            conn,
-            kind,
-            &sync_id,
-            action,
-            local.as_ref(),
-            client,
-            password,
-            report,
-        )?;
-        state.items.insert(key, ItemState { base: new_base });
-    }
-    Ok(())
+    sync_kind(
+        &prefix,
+        &local_map,
+        remote_cards,
+        &card_content_key,
+        state,
+        |sync_id, action, local| {
+            apply_card_action(
+                conn, kind, sync_id, action, local, client, password, report,
+            )
+        },
+    )
 }
 
 /// 使用给定 WebDAV 客户端执行一次双向同步。测试通过内存假实现驱动。
@@ -847,18 +890,7 @@ pub fn sync_with_client(
     for item in &items {
         let bytes = client.get(&item_file(item))?;
         let payload = match bytes {
-            Some(bytes) => {
-                let value = crypto::decrypt_json(password, &bytes)?;
-                let payload: SyncPayload = serde_json::from_value(value)
-                    .map_err(|_| "同步文件内容无效".to_string())?;
-                if payload.version != crypto::SYNC_VERSION {
-                    return Err(format!("不支持的同步文件版本：{}", payload.version));
-                }
-                if payload.item != *item {
-                    return Err("同步文件类型不匹配".to_string());
-                }
-                Some(payload)
-            }
+            Some(bytes) => Some(decode_payload(password, &bytes, item)?),
             None => None,
         };
         remote_items.insert(item, payload);
@@ -876,15 +908,7 @@ pub fn sync_with_client(
             let Some(bytes) = client.get(&path)? else {
                 continue;
             };
-            let value = crypto::decrypt_json(password, &bytes)?;
-            let payload: SyncPayload = serde_json::from_value(value)
-                .map_err(|_| "同步文件内容无效".to_string())?;
-            if payload.version != crypto::SYNC_VERSION {
-                return Err(format!("不支持的同步文件版本：{}", payload.version));
-            }
-            if payload.item != kind.sync_item_name() {
-                return Err("同步文件类型不匹配".to_string());
-            }
+            let payload = decode_payload(password, &bytes, kind.sync_item_name())?;
             let content = if payload.deleted {
                 None
             } else {
@@ -905,15 +929,7 @@ pub fn sync_with_client(
             let Some(bytes) = client.get(&path)? else {
                 continue;
             };
-            let value = crypto::decrypt_json(password, &bytes)?;
-            let payload: SyncPayload = serde_json::from_value(value)
-                .map_err(|_| "同步文件内容无效".to_string())?;
-            if payload.version != crypto::SYNC_VERSION {
-                return Err(format!("不支持的同步文件版本：{}", payload.version));
-            }
-            if payload.item != ITEM_SESSION {
-                return Err("同步文件类型不匹配".to_string());
-            }
+            let payload = decode_payload(password, &bytes, ITEM_SESSION)?;
             let content = if payload.deleted {
                 None
             } else {
@@ -925,6 +941,16 @@ pub fn sync_with_client(
 
     let state_path = data_dir.join("sync_state.json");
     let mut state = load_state(&state_path);
+    let scope_url = settings.url.trim().trim_end_matches('/');
+    let scope_username = settings.username.trim();
+    if state.url != scope_url || state.username != scope_username {
+        state = SyncState {
+            version: STATE_VERSION,
+            url: scope_url.to_string(),
+            username: scope_username.to_string(),
+            items: BTreeMap::new(),
+        };
+    }
 
     // 所有远端文件已读取并解密，确认密码正确后才开始写入。
     client.mkcol("")?;
@@ -990,6 +1016,8 @@ pub fn sync_with_client(
     }
 
     state.version = STATE_VERSION;
+    state.url = scope_url.to_string();
+    state.username = scope_username.to_string();
     save_state(&state_path, &state)?;
     Ok(report)
 }

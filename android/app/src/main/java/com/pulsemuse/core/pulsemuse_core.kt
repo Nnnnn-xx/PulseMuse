@@ -857,6 +857,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_sound_level_from_rms(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_sound_smooth_level(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_tfrock_build_command(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_tfrock_parse_status(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_assist_write(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_persona(
@@ -1111,9 +1117,9 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_heat(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(`ptr`: Long,`percent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
-    ): Unit
-    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(`ptr`: Long,`mode`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(`ptr`: Long,`percent`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(`ptr`: Long,`mode`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_sensitivity(`ptr`: Long,`value`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
@@ -1207,6 +1213,12 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_sound_level_from_rms(`rms`: Double,`sensitivity`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_pulsemuse_core_fn_func_sound_smooth_level(`raw`: Double,`smoothed`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    external fun uniffi_pulsemuse_core_fn_func_tfrock_build_command(`cmd`: Byte,`arg`: Byte,`seq`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_tfrock_parse_status(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun ffi_pulsemuse_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_pulsemuse_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1377,6 +1389,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_sound_level_from_rms() and 0xFFFF) != 20953) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_sound_smooth_level() and 0xFFFF) != 45008) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_tfrock_build_command() and 0xFFFF) != 58080) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_tfrock_parse_status() and 0xFFFF) != 2187) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_assist_write() and 0xFFFF) != 22204) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1497,10 +1518,10 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat() and 0xFFFF) != 30218) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity() and 0xFFFF) != 11521) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity() and 0xFFFF) != 45832) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode() and 0xFFFF) != 62394) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode() and 0xFFFF) != 53599) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sensitivity() and 0xFFFF) != 5722) {
@@ -2002,6 +2023,25 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
         val byteBuf = toUtf8(value)
         buf.putInt(byteBuf.limit())
         buf.put(byteBuf)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
+    override fun read(buf: ByteBuffer): ByteArray {
+        val len = buf.getInt()
+        val byteArr = ByteArray(len)
+        buf.get(byteArr)
+        return byteArr
+    }
+    override fun allocationSize(value: ByteArray): ULong {
+        return 4UL + value.size.toULong()
+    }
+    override fun write(value: ByteArray, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        buf.put(value)
     }
 }
 
@@ -3361,10 +3401,11 @@ public interface AndroidControlInterface {
     
     /**
      * Set manual intensity as 0–100; mapped to the device's 0–50 level.
+     * Returns the clamped percentage applied by the core.
      */
-    fun `setIntensity`(`percent`: kotlin.UByte)
+    fun `setIntensity`(`percent`: kotlin.Long): kotlin.UByte
     
-    fun `setMode`(`mode`: kotlin.UByte)
+    fun `setMode`(`mode`: kotlin.Long)
     
     /**
      * Set sensitivity 0..100; returns the clamped value applied by the core.
@@ -3551,29 +3592,31 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     
     /**
      * Set manual intensity as 0–100; mapped to the device's 0–50 level.
+     * Returns the clamped percentage applied by the core.
      */
-    @Throws(ControlException::class)override fun `setIntensity`(`percent`: kotlin.UByte)
-        = 
+    @Throws(ControlException::class)override fun `setIntensity`(`percent`: kotlin.Long): kotlin.UByte {
+            return FfiConverterUByte.lift(
     callWithHandle {
     uniffiRustCallWithError(ControlException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(
         it,
         
-        FfiConverterUByte.lower(`percent`),_status)
+        FfiConverterLong.lower(`percent`),_status)
 }
     }
-    
+    )
+    }
     
 
     
-    @Throws(ControlException::class)override fun `setMode`(`mode`: kotlin.UByte)
+    @Throws(ControlException::class)override fun `setMode`(`mode`: kotlin.Long)
         = 
     callWithHandle {
     uniffiRustCallWithError(ControlException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(
         it,
         
-        FfiConverterUByte.lower(`mode`),_status)
+        FfiConverterLong.lower(`mode`),_status)
 }
     }
     
@@ -5333,7 +5376,7 @@ public object FfiConverterTypeSoundSnapshot: FfiConverterRustBuffer<SoundSnapsho
 
 
 /**
- * 可单独勾选的同步项；会话记录留给后续步骤。
+ * 可单独勾选的同步项。
  */
 data class SyncItems (
     var `skill`: kotlin.Boolean
@@ -6546,6 +6589,51 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         
         FfiConverterDouble.lower(`rms`),
         FfiConverterDouble.lower(`sensitivity`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 平滑声音电平，供 Android 采集线程复用桌面端算法。
+         */ fun `soundSmoothLevel`(`raw`: kotlin.Double, `smoothed`: kotlin.Double): kotlin.Double {
+            return FfiConverterDouble.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_sound_smooth_level(
+    
+        
+        FfiConverterDouble.lower(`raw`),
+        FfiConverterDouble.lower(`smoothed`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 构建 TF-ROCK 7 字节命令帧。
+         */ fun `tfrockBuildCommand`(`cmd`: kotlin.UByte, `arg`: kotlin.UByte, `seq`: kotlin.UByte): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_tfrock_build_command(
+    
+        
+        FfiConverterUByte.lower(`cmd`),
+        FfiConverterUByte.lower(`arg`),
+        FfiConverterUByte.lower(`seq`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 解析 TF-ROCK 状态通知帧。
+         */ fun `tfrockParseStatus`(`data`: kotlin.ByteArray): BleStatus? {
+            return FfiConverterOptionalTypeBleStatus.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_tfrock_parse_status(
+    
+        
+        FfiConverterByteArray.lower(`data`),_status)
 }
     )
     }

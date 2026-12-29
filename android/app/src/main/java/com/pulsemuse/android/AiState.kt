@@ -262,9 +262,6 @@ internal fun parseMessages(json: String): List<ChatMessage> {
     }
 }
 
-private fun JSONObject.optLongOrNullValue(key: String): Long? =
-    if (isNull(key)) null else optLong(key)
-
 private fun JSONObject.optIntOrNull(key: String): Int? =
     if (isNull(key)) null else optInt(key)
 
@@ -286,8 +283,8 @@ private fun parseColumns(array: JSONArray?): List<MemoryColumn> =
             enumValues = col.optJSONArray("enum")?.let { enumArray ->
                 (0 until enumArray.length()).map { enumArray.optString(it) }
             } ?: emptyList(),
-            min = col.optLongOrNullValue("min"),
-            max = col.optLongOrNullValue("max"),
+            min = col.optLongOrNull("min"),
+            max = col.optLongOrNull("max"),
         )
     }
 
@@ -357,6 +354,7 @@ internal fun coreErrorMessage(error: CoreException, fallback: String): String = 
 class AiState(
     private val bridge: CoreBridge,
     private val onControlApplied: () -> Unit = {},
+    private val onDataChanged: () -> Unit = {},
 ) {
     private val ai: AiBridge = bridge.createAi { eventJson -> handleEvent(eventJson) }
     private var requestCounter = 0L
@@ -423,43 +421,60 @@ class AiState(
         }
     }
 
+    /** 同步拉取远端数据后刷新模型配置、卡片、会话与当前会话消息/记忆表。 */
+    fun refreshAfterSync() {
+        refresh()
+        val sessionId = activeSessionId
+        if (sessionId == null) return
+        if (snapshot.sessions.none { it.id == sessionId }) {
+            activeSessionId = null
+            messages = emptyList()
+            memoryTables = emptyList()
+            selectedMemoryTableId = null
+            memoryTableDetail = null
+            memoryRows = emptyList()
+            memorySchedule = null
+            deviceHudTables = emptyList()
+            snapshot.sessions.lastOrNull()?.let { selectSession(it.id) }
+            return
+        }
+        try {
+            messages = parseMessages(ai.messagesJson(sessionId))
+        } catch (error: CoreException) {
+            chatError = coreErrorMessage(error, "读取消息失败")
+        }
+        loadMemoryTables()
+        loadDeviceHudMemory()
+    }
+
+    private fun configAction(fallback: String, action: () -> String): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(action())
+            configError = null
+            onDataChanged()
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, fallback)
+            false
+        }
+    }
+
     fun saveProvider(
         id: Long?,
         name: String,
         baseUrl: String,
         apiKey: String,
         models: List<String>,
-    ): Boolean {
-        return try {
-            snapshot = parseAiSnapshot(ai.saveProvider(id, name, baseUrl, apiKey, models))
-            configError = null
-            true
-        } catch (error: CoreException) {
-            configError = coreErrorMessage(error, "保存供应商失败")
-            false
-        }
+    ): Boolean = configAction("保存供应商失败") {
+        ai.saveProvider(id, name, baseUrl, apiKey, models)
     }
 
-    fun deleteProvider(id: Long): Boolean {
-        return try {
-            snapshot = parseAiSnapshot(ai.deleteProvider(id))
-            configError = null
-            true
-        } catch (error: CoreException) {
-            configError = coreErrorMessage(error, "删除供应商失败")
-            false
-        }
+    fun deleteProvider(id: Long): Boolean = configAction("删除供应商失败") {
+        ai.deleteProvider(id)
     }
 
-    fun removeModel(id: Long): Boolean {
-        return try {
-            snapshot = parseAiSnapshot(ai.removeModel(id))
-            configError = null
-            true
-        } catch (error: CoreException) {
-            configError = coreErrorMessage(error, "移除模型失败")
-            false
-        }
+    fun removeModel(id: Long): Boolean = configAction("移除模型失败") {
+        ai.removeModel(id)
     }
 
     suspend fun fetchModels(baseUrl: String, apiKey: String): List<String>? {
@@ -478,26 +493,11 @@ class AiState(
             .put("model_id", modelId ?: JSONObject.NULL)
             .put("reasoning_effort", effort)
         val rolesJson = JSONObject().put(roleKey, role).toString()
-        return try {
-            snapshot = parseAiSnapshot(ai.setRolesJson(rolesJson))
-            configError = null
-            true
-        } catch (error: CoreException) {
-            configError = coreErrorMessage(error, "保存角色模型失败")
-            false
-        }
+        return configAction("保存角色模型失败") { ai.setRolesJson(rolesJson) }
     }
 
-    fun setReasoningEffort(effort: String): Boolean {
-        return try {
-            snapshot = parseAiSnapshot(ai.setReasoningEffort(effort))
-            configError = null
-            true
-        } catch (error: CoreException) {
-            configError = coreErrorMessage(error, "保存思考强度失败")
-            false
-        }
-    }
+    fun setReasoningEffort(effort: String): Boolean =
+        configAction("保存思考强度失败") { ai.setReasoningEffort(effort) }
 
     fun saveMemorySettings(intervalLayers: Int, refLayers: Int, contextBudget: Long): Boolean {
         if (intervalLayers < 1) {
@@ -516,6 +516,7 @@ class AiState(
             ai.setMemorySchedule(intervalLayers.toLong(), refLayers.toLong())
             snapshot = parseAiSnapshot(ai.setContextBudget(contextBudget))
             configError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             configError = coreErrorMessage(error, "保存记忆设置失败")
@@ -606,20 +607,30 @@ class AiState(
         }
     }
 
+    private fun buildMemoryRow(
+        rowId: Long?,
+        values: Map<String, String>,
+        detail: MemoryTableDetail,
+    ): JSONObject {
+        val row = JSONObject()
+        if (rowId != null) row.put("row_id", rowId)
+        detail.columns.forEach { column ->
+            row.put(column.name, typedMemoryValue(values[column.name].orEmpty(), column))
+        }
+        return row
+    }
+
     fun saveMemoryRow(rowId: Long, values: Map<String, String>): Boolean {
         val sessionId = activeSessionId ?: return false
         val tableId = selectedMemoryTableId ?: return false
         val detail = memoryTableDetail ?: return false
         return try {
-            val row = JSONObject().put("row_id", rowId)
-            detail.columns.forEach { column ->
-                row.put(column.name, typedMemoryValue(values[column.name].orEmpty(), column))
-            }
-            val rowsJson = JSONArray().put(row).toString()
+            val rowsJson = JSONArray().put(buildMemoryRow(rowId, values, detail)).toString()
             ai.memoryUpsertRows(sessionId, tableId, rowsJson)
             loadMemoryTable(tableId)
             memoryStatus = "已保存：${detail.name}"
             memoryError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             memoryError = coreErrorMessage(error, "保存记忆表失败")
@@ -632,15 +643,12 @@ class AiState(
         val tableId = selectedMemoryTableId ?: return false
         val detail = memoryTableDetail ?: return false
         return try {
-            val row = JSONObject()
-            detail.columns.forEach { column ->
-                row.put(column.name, typedMemoryValue(values[column.name].orEmpty(), column))
-            }
-            val rowsJson = JSONArray().put(row).toString()
+            val rowsJson = JSONArray().put(buildMemoryRow(null, values, detail)).toString()
             ai.memoryInsertRows(sessionId, tableId, rowsJson)
             loadMemoryTable(tableId)
             memoryStatus = "已新增行：${detail.name}"
             memoryError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             memoryError = coreErrorMessage(error, "新增记忆表行失败")
@@ -657,6 +665,7 @@ class AiState(
             loadMemoryTable(tableId)
             memoryStatus = "已删除第 $rowId 行"
             memoryError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             memoryError = coreErrorMessage(error, "删除记忆表行失败")
@@ -672,6 +681,7 @@ class AiState(
             loadMemoryTable(tableId)
             memoryStatus = "注入方式已保存"
             memoryError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             memoryError = coreErrorMessage(error, "保存注入方式失败")
@@ -693,6 +703,7 @@ class AiState(
             memoryStatus = "记忆整理完成"
             memoryRevision += 1
             loadMemoryTables()
+            onDataChanged()
         } catch (error: CoreException) {
             memoryError = coreErrorMessage(error, "记忆整理失败")
             memoryStatus = null
@@ -708,6 +719,7 @@ class AiState(
             memoryStatus = "已跳过待整理记忆"
             memoryError = null
             loadMemoryTables()
+            onDataChanged()
         } catch (error: CoreException) {
             memoryError = coreErrorMessage(error, "跳过记忆整理失败")
         }
@@ -754,6 +766,7 @@ class AiState(
             activeSessionId = sessionId
             messages = parseMessages(ai.messagesJson(sessionId))
             chatError = null
+            onDataChanged()
         } catch (error: CoreException) {
             chatError = coreErrorMessage(error, "创建会话失败")
         }
@@ -777,6 +790,7 @@ class AiState(
             }
             sessionError = null
             chatError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             sessionError = coreErrorMessage(error, "创建会话失败")
@@ -788,6 +802,7 @@ class AiState(
         return try {
             snapshot = parseAiSnapshot(ai.renameSession(sessionId, name))
             sessionError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             sessionError = coreErrorMessage(error, "重命名会话失败")
@@ -806,6 +821,7 @@ class AiState(
                 if (next != null) selectSession(next.id)
             }
             sessionError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             sessionError = coreErrorMessage(error, "删除会话失败")
@@ -875,6 +891,7 @@ class AiState(
         return try {
             snapshot = parseAiSnapshot(action())
             libraryError = null
+            onDataChanged()
             true
         } catch (error: CoreException) {
             libraryError = coreErrorMessage(error, fallback)
@@ -918,22 +935,23 @@ class AiState(
         assistError = null
     }
 
-    suspend fun sendMessage(text: String) {
+    private suspend fun runGeneration(
+        fallback: String,
+        call: suspend (sessionId: Long, requestId: String) -> String,
+    ) {
         val sessionId = activeSessionId ?: return
-        val content = text.trim()
-        if (content.isEmpty() || isStreaming) return
+        if (isStreaming) return
         isStreaming = true
         streamingText = ""
         chatError = null
         val requestId = "android-${System.currentTimeMillis()}-${requestCounter++}"
         try {
-            val result = withContext(Dispatchers.IO) {
-                ai.sendMessage(sessionId, content, requestId)
-            }
+            val result = withContext(Dispatchers.IO) { call(sessionId, requestId) }
             messages = parseMessages(result)
             streamingText = null
+            onDataChanged()
         } catch (error: CoreException) {
-            chatError = coreErrorMessage(error, "发送消息失败")
+            chatError = coreErrorMessage(error, fallback)
             streamingText = null
             try {
                 messages = parseMessages(ai.messagesJson(sessionId))
@@ -945,24 +963,17 @@ class AiState(
         }
     }
 
+    suspend fun sendMessage(text: String) {
+        val content = text.trim()
+        if (content.isEmpty()) return
+        runGeneration("发送消息失败") { sessionId, requestId ->
+            ai.sendMessage(sessionId, content, requestId)
+        }
+    }
+
     suspend fun regenerateLast() {
-        val sessionId = activeSessionId ?: return
-        if (isStreaming) return
-        isStreaming = true
-        streamingText = ""
-        chatError = null
-        val requestId = "android-${System.currentTimeMillis()}-${requestCounter++}"
-        try {
-            val result = withContext(Dispatchers.IO) {
-                ai.regenerateLast(sessionId, requestId)
-            }
-            messages = parseMessages(result)
-            streamingText = null
-        } catch (error: CoreException) {
-            chatError = coreErrorMessage(error, "重新生成失败")
-            streamingText = null
-        } finally {
-            isStreaming = false
+        runGeneration("重新生成失败") { sessionId, requestId ->
+            ai.regenerateLast(sessionId, requestId)
         }
     }
 

@@ -16,7 +16,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+private const val EXIT_SYNC_TIMEOUT_MS = 3000L
 
 /** Shell state loaded from the Rust core on startup and persisted back on change. */
 class AppState(
@@ -39,7 +43,11 @@ class AppState(
 
     val configPath: String = bridge.configPath()
 
-    val ai: AiState = AiState(bridge) { device.refresh() }
+    val ai: AiState = AiState(
+        bridge,
+        onControlApplied = { device.refresh() },
+        onDataChanged = { autoSync() },
+    )
     var syncSettings: SyncSettings by mutableStateOf(bridge.readSyncSettings())
         private set
 
@@ -124,9 +132,56 @@ class AppState(
         autoSync()
     }
 
-    /** 应用退出时触发一次同步；应用关闭后不再做后台同步。 */
+    /** 应用退出时同步等待一次同步（带超时），避免进程结束丢失协程。 */
     fun onAppExit() {
-        autoSync()
+        if (syncSettings.url.isBlank() || syncPassword.isBlank()) return
+        val password = syncPassword
+        val outcome = runBlocking {
+            withTimeoutOrNull(EXIT_SYNC_TIMEOUT_MS) {
+                withContext(ioDispatcher) { runCatching { bridge.syncNow(password) } }
+            }
+        } ?: return
+        outcome.onSuccess { result ->
+            syncStatus = result.message.ifBlank { "同步完成" }
+            syncError = null
+            promptSettings = bridge.readPromptSettings()
+            ai.refreshAfterSync()
+        }.onFailure { error ->
+            syncError = syncErrorMessage(error)
+            syncStatus = null
+        }
+    }
+
+    /** 立即同步前先保存当前表单中的 WebDAV 配置与同步密码。 */
+    fun syncNowWithSettings(
+        url: String,
+        username: String,
+        appPassword: String,
+        syncPassword: String,
+        items: SyncItems,
+    ) {
+        val next = SyncSettings(
+            url = url.trim(),
+            username = username.trim(),
+            appPassword = appPassword.trim(),
+            items = items,
+        )
+        try {
+            bridge.saveSyncSettings(next)
+            syncSettings = next
+            syncError = null
+        } catch (error: CoreException) {
+            syncError = syncErrorMessage(error)
+            return
+        }
+        val trimmedPassword = syncPassword.trim()
+        if (trimmedPassword.isEmpty()) {
+            syncError = "同步密码不能为空"
+            return
+        }
+        secureStorage.writeSyncPassword(trimmedPassword)
+        this.syncPassword = trimmedPassword
+        requestSync()
     }
 
     fun saveSkill(sharedSkill: String, skill: String) {
@@ -189,6 +244,7 @@ class AppState(
                 syncStatus = result.message.ifBlank { "同步完成" }
                 syncError = null
                 promptSettings = bridge.readPromptSettings()
+                ai.refreshAfterSync()
             }.onFailure { error ->
                 syncError = syncErrorMessage(error)
                 syncStatus = null

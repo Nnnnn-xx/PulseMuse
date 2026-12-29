@@ -21,6 +21,7 @@ pub mod sessions;
 pub mod settings;
 pub mod sound;
 pub mod sync;
+pub mod tfrock;
 pub mod tools;
 pub mod util;
 pub mod wave;

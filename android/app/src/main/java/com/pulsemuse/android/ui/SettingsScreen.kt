@@ -29,16 +29,28 @@ import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AppState
 import com.pulsemuse.core.AppTheme
 
-data class SettingsGroup(val title: String, val summary: String)
+enum class SettingsGroupKey {
+    GENERAL,
+    MODEL,
+    WEBDAV,
+    CONTROL,
+    SYSTEM_PROMPT,
+    ABOUT,
+}
+
+data class SettingsGroup(
+    val key: SettingsGroupKey,
+    val title: String,
+    val summary: String,
+)
 
 val SETTINGS_GROUPS = listOf(
-    SettingsGroup("通用", "界面主题与应用偏好"),
-    SettingsGroup("模型配置", "供应商、模型列表与角色模型"),
-    SettingsGroup("角色库", "人设卡、主角卡与世界书"),
-    SettingsGroup("WebDAV 同步", "同步地址、同步密码与同步项"),
-    SettingsGroup("控制规则", "共享控制规则与设备控制规则"),
-    SettingsGroup("系统提示词", "调整 AI 文风与写作规则"),
-    SettingsGroup("关于", "版本与应用私有目录"),
+    SettingsGroup(SettingsGroupKey.GENERAL, "通用", "界面主题与应用偏好"),
+    SettingsGroup(SettingsGroupKey.MODEL, "模型配置", "供应商、模型列表与角色模型"),
+    SettingsGroup(SettingsGroupKey.WEBDAV, "WebDAV 同步", "同步地址、同步密码与同步项"),
+    SettingsGroup(SettingsGroupKey.CONTROL, "控制规则", "共享控制规则与设备控制规则"),
+    SettingsGroup(SettingsGroupKey.SYSTEM_PROMPT, "系统提示词", "调整 AI 文风与写作规则"),
+    SettingsGroup(SettingsGroupKey.ABOUT, "关于", "版本与应用私有目录"),
 )
 
 private val THEME_OPTIONS = listOf(
@@ -72,14 +84,13 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            when (group.title) {
-                "通用" -> ThemeSelector(state)
-                "模型配置" -> ModelConfigSection(state.ai)
-                "角色库" -> RoleLibrarySection(state.ai, Modifier.padding(top = 8.dp))
-                "WebDAV 同步" -> WebDavSettings(state)
-                "控制规则" -> SkillSettings(state)
-                "系统提示词" -> SystemPromptSettings(state)
-                "关于" -> AboutDetails(state)
+            when (group.key) {
+                SettingsGroupKey.GENERAL -> ThemeSelector(state)
+                SettingsGroupKey.MODEL -> ModelConfigSection(state.ai)
+                SettingsGroupKey.WEBDAV -> WebDavSettings(state)
+                SettingsGroupKey.CONTROL -> SkillSettings(state)
+                SettingsGroupKey.SYSTEM_PROMPT -> SystemPromptSettings(state)
+                SettingsGroupKey.ABOUT -> AboutDetails(state)
             }
         }
     }
@@ -184,48 +195,43 @@ private fun WebDavSettings(state: AppState) {
         SyncItemRow(
             label = "Skill（共享控制规则 + 设备控制规则）",
             checked = items.skill,
-            enabled = true,
             testTag = "sync-item-skill",
         ) { items = items.copy(skill = it) }
         SyncItemRow(
             label = "系统提示词",
             checked = items.systemPrompt,
-            enabled = true,
             testTag = "sync-item-system_prompt",
         ) { items = items.copy(systemPrompt = it) }
         SyncItemRow(
             label = "人设卡",
             checked = items.personas,
-            enabled = true,
             testTag = "sync-item-personas",
         ) { items = items.copy(personas = it) }
         SyncItemRow(
             label = "世界书",
             checked = items.worldbooks,
-            enabled = true,
             testTag = "sync-item-worldbooks",
         ) { items = items.copy(worldbooks = it) }
         SyncItemRow(
             label = "主角卡",
             checked = items.userCards,
-            enabled = true,
             testTag = "sync-item-user_cards",
         ) { items = items.copy(userCards = it) }
         SyncItemRow(
             label = "会话记录",
             checked = items.sessions,
-            enabled = true,
             testTag = "sync-item-sessions",
         ) { items = items.copy(sessions = it) }
         SyncItemRow(
             label = "模型配置",
             checked = items.modelConfig,
-            enabled = true,
             testTag = "sync-item-model_config",
         ) { items = items.copy(modelConfig = it) }
 
         Button(
-            onClick = { state.syncNow() },
+            onClick = {
+                state.syncNowWithSettings(url, username, appPassword, syncPassword, items)
+            },
             enabled = !state.syncing,
             modifier = Modifier.testTag("sync-now"),
         ) { Text(if (state.syncing) "同步中…" else "立即同步") }
@@ -246,7 +252,6 @@ private fun WebDavSettings(state: AppState) {
 private fun SyncItemRow(
     label: String,
     checked: Boolean,
-    enabled: Boolean,
     testTag: String,
     onChange: (Boolean) -> Unit,
 ) {
@@ -254,7 +259,6 @@ private fun SyncItemRow(
         Checkbox(
             checked = checked,
             onCheckedChange = onChange,
-            enabled = enabled,
             modifier = Modifier.testTag(testTag),
         )
         Text(label, style = MaterialTheme.typography.bodySmall)

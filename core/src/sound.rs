@@ -25,6 +25,19 @@ pub fn level_from_rms(rms: f64, sensitivity: f64) -> i32 {
     ((db + 50.0) / 50.0 * 50.0).round() as i32
 }
 
+/// 平滑声音电平：上升快、下降慢，接近零时归零。
+pub fn smooth_level(raw: f64, smoothed: f64) -> f64 {
+    let mut next = if raw >= smoothed {
+        0.6 * raw + 0.4 * smoothed
+    } else {
+        0.25 * raw + 0.75 * smoothed
+    };
+    if raw == 0.0 && next < 0.7 {
+        next = 0.0;
+    }
+    next
+}
+
 /// 声音采集接缝：平台适配器负责启动/停止采集并暴露最新电平快照。
 pub trait SoundCapture: Send + Sync {
     fn snapshot(&self) -> SoundSnapshot;

@@ -11,7 +11,7 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 
-pub use pulsemuse_core::sound::{level_from_rms, SoundSnapshot};
+pub use pulsemuse_core::sound::{level_from_rms, smooth_level, SoundSnapshot};
 use pulsemuse_core::sound::SoundCapture;
 
 pub struct SoundMonitor {
@@ -207,14 +207,7 @@ fn capture_loop(
                     let sens = *sensitivity.lock().unwrap();
                     let db = 20.0 * rms.max(1e-6).log10();
                     let raw = level_from_rms(rms, sens) as f64;
-                    if raw >= smoothed {
-                        smoothed = 0.6 * raw + 0.4 * smoothed;
-                    } else {
-                        smoothed = 0.25 * raw + 0.75 * smoothed;
-                    }
-                    if raw == 0.0 && smoothed < 0.7 {
-                        smoothed = 0.0;
-                    }
+                    smoothed = smooth_level(raw, smoothed);
                     let mut s = snapshot.lock().unwrap();
                     s.level = smoothed.round() as i32;
                     s.db = db;
@@ -223,10 +216,7 @@ fn capture_loop(
                     last_packet = Instant::now();
                 } else if last_packet.elapsed() > Duration::from_millis(300) {
                     // WASAPI loopback 在系统停止播放后不再送包，超时后衰减到 0
-                    smoothed = 0.25 * 0.0 + 0.75 * smoothed;
-                    if smoothed < 0.7 {
-                        smoothed = 0.0;
-                    }
+                    smoothed = smooth_level(0.0, smoothed);
                     let mut s = snapshot.lock().unwrap();
                     s.level = smoothed.round() as i32;
                     s.db = -120.0;

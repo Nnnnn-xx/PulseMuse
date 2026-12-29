@@ -119,6 +119,29 @@ pub fn sound_level_from_rms(rms: f64, sensitivity: f64) -> i32 {
     level_from_rms(rms, sensitivity)
 }
 
+/// 平滑声音电平，供 Android 采集线程复用桌面端算法。
+#[uniffi::export]
+pub fn sound_smooth_level(raw: f64, smoothed: f64) -> f64 {
+    crate::sound::smooth_level(raw, smoothed)
+}
+
+/// 构建 TF-ROCK 7 字节命令帧。
+#[uniffi::export]
+pub fn tfrock_build_command(cmd: u8, arg: u8, seq: u8) -> Vec<u8> {
+    crate::tfrock::build_command(cmd, arg, seq).to_vec()
+}
+
+/// 解析 TF-ROCK 状态通知帧。
+#[uniffi::export]
+pub fn tfrock_parse_status(data: Vec<u8>) -> Option<BleStatus> {
+    crate::tfrock::parse_status(&data).map(|status| BleStatus {
+        battery: status.battery,
+        state: status.state,
+        mode: status.mode,
+        heating: status.heating,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
 pub enum ControlError {
     InvalidInput(String),
@@ -318,60 +341,34 @@ impl AndroidControl {
     }
 
     pub fn snapshot(&self) -> ControlSnapshot {
-        let state = self.core.get_state();
-        let selected = self.core.selected_device();
+        let snap = self.core.snapshot();
         ControlSnapshot {
-            phase: state
-                .get("phase")
-                .and_then(Value::as_str)
-                .unwrap_or("disconnected")
-                .to_string(),
-            error: state
-                .get("error")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            battery: state
-                .get("battery")
-                .and_then(Value::as_u64)
-                .map(|value| value as u8),
-            running: state.get("running").and_then(Value::as_bool),
-            connected: self.core.is_connected(),
-            selected_address: selected.address,
-            selected_name: selected.name,
-            mode: state
-                .get("mode")
-                .and_then(Value::as_u64)
-                .map(|value| value as u8),
-            heating: state.get("heating").and_then(Value::as_bool),
-            wave: state
-                .get("wave")
-                .cloned()
-                .and_then(|value| serde_json::from_value::<WaveInfo>(value).ok())
-                .map(WaveSnapshot::from)
-                .unwrap_or_default(),
-            sound_on: state.get("sound_on").and_then(Value::as_bool).unwrap_or(false),
-            sound_error: state
-                .get("sound_error")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            sound_level: state
-                .get("level")
-                .and_then(Value::as_i64)
-                .unwrap_or(0) as i32,
-            sound_db: state.get("db").and_then(Value::as_f64).unwrap_or(-120.0),
-            sound_running: state
-                .get("sound_running")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
+            phase: snap.phase,
+            error: snap.error,
+            battery: snap.battery,
+            running: snap.running,
+            connected: snap.connected,
+            selected_address: snap.selected_address,
+            selected_name: snap.selected_name,
+            mode: snap.mode,
+            heating: snap.heating,
+            wave: WaveSnapshot::from(snap.wave),
+            sound_on: snap.sound_on,
+            sound_error: snap.sound_error,
+            sound_level: snap.sound_level,
+            sound_db: snap.sound_db,
+            sound_running: snap.sound_running,
         }
     }
 
     /// Set manual intensity as 0–100; mapped to the device's 0–50 level.
-    pub fn set_intensity(&self, percent: u8) -> Result<(), ControlError> {
-        let level = intensity_to_device_level(percent);
+    /// Returns the clamped percentage applied by the core.
+    pub fn set_intensity(&self, percent: i64) -> Result<u8, ControlError> {
+        let clamped = percent.clamp(0, 100) as u8;
+        let level = intensity_to_device_level(clamped);
         self.core
             .vibrate(level as i64)
-            .map(|_| ())
+            .map(|_| clamped)
             .map_err(ControlError::Failed)
     }
 
@@ -379,9 +376,9 @@ impl AndroidControl {
         self.core.stop().map(|_| ()).map_err(ControlError::Failed)
     }
 
-    pub fn set_mode(&self, mode: u8) -> Result<(), ControlError> {
+    pub fn set_mode(&self, mode: i64) -> Result<(), ControlError> {
         self.core
-            .set_mode(mode as i64)
+            .set_mode(mode)
             .map(|_| ())
             .map_err(ControlError::InvalidInput)
     }

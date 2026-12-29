@@ -8,7 +8,7 @@ import com.pulsemuse.core.WaveStepInput
 /** Kotlin seam over the Rust AndroidControl object; tests substitute a fake. */
 interface DeviceControlBridge {
     fun snapshot(): ControlSnapshot
-    fun setIntensity(percent: Int)
+    fun setIntensity(percent: Int): Int
     fun stop()
     fun connectDevice(address: String?, name: String)
     fun reconnect()
@@ -24,9 +24,8 @@ interface DeviceControlBridge {
 class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceControlBridge {
     override fun snapshot(): ControlSnapshot = control.snapshot()
 
-    override fun setIntensity(percent: Int) {
-        control.setIntensity(percent.coerceIn(0, 100).toUByte())
-    }
+    override fun setIntensity(percent: Int): Int =
+        control.setIntensity(percent.toLong()).toInt()
 
     override fun stop() {
         control.stop()
@@ -41,7 +40,7 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
     }
 
     override fun setMode(mode: Int) {
-        control.setMode(mode.coerceIn(1, 10).toUByte())
+        control.setMode(mode.toLong())
     }
 
     override fun setHeat(on: Boolean) {
@@ -63,8 +62,7 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
         control.setSound(on)
     }
 
-    override fun setSensitivity(value: Double): Double =
-        control.setSensitivity(value.coerceIn(0.0, 100.0))
+    override fun setSensitivity(value: Double): Double = control.setSensitivity(value)
 
     override fun shutdown() {
         control.shutdown()
