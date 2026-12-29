@@ -78,7 +78,7 @@ pub fn toy_tool_specs_with_limits(limits: ControlLimits) -> Vec<ToolSpec> {
                         "type": "integer",
                         "minimum": limits.min_level,
                         "maximum": 50,
-                        "description": format!("震动强度 {}..50；约 10-20 轻度、25-35 中等、40-50 强烈。", limits.min_level)
+                        "description": format!("震动强度 {}..50；约 25-32 轻度、35-43 中等、45-50 强烈。", limits.min_level)
                     },
                     "seconds": {
                         "type": "number",

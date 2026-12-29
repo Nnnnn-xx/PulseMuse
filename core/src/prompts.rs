@@ -267,9 +267,9 @@ mod tests {
         assert!(!DEFAULT_SKILL.contains("发动能力"));
         assert!(SHARED_CONTROL_SKILL.contains("30 秒"));
         assert!(DEFAULT_SKILL.contains("至少 30 秒"));
-        assert!(DEFAULT_SKILL.contains("10–20"));
-        assert!(DEFAULT_SKILL.contains("25–35"));
-        assert!(DEFAULT_SKILL.contains("40–50"));
+        assert!(DEFAULT_SKILL.contains("25–32"));
+        assert!(DEFAULT_SKILL.contains("35–43"));
+        assert!(DEFAULT_SKILL.contains("45–50"));
         assert!(DEFAULT_SKILL.contains("loop=true"));
         assert!(DEFAULT_SKILL.contains("MCP"));
         assert!(DEFAULT_SKILL.contains("记忆表"));
