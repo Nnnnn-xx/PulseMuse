@@ -956,7 +956,7 @@ impl AiService {
     }
 }
 
-pub(super) fn init_schedule_schema(conn: &Connection) -> Result<(), String> {
+pub(crate) fn init_schedule_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS memory_schedule_state (
              session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,

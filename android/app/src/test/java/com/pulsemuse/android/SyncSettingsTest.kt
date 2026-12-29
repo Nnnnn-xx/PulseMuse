@@ -1,7 +1,7 @@
 package com.pulsemuse.android
 
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -216,21 +216,23 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun syncItemCheckboxesPersistAndSessionRecordsRemainDisabled() {
+    fun syncItemCheckboxesPersistIncludingSessionRecords() {
         val bridge = FakeCoreBridge()
         val state = state(bridge)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
+        composeRule.onNodeWithTag("sync-item-sessions").performScrollTo().assertIsEnabled()
         click("sync-item-skill")
         click("sync-item-personas")
+        click("sync-item-sessions")
         click("sync-item-model_config")
         click("webdav-save")
 
         assertFalse(bridge.syncSettings.items.skill)
         assertTrue(bridge.syncSettings.items.systemPrompt)
         assertTrue(bridge.syncSettings.items.personas)
+        assertTrue(bridge.syncSettings.items.sessions)
         assertTrue(bridge.syncSettings.items.modelConfig)
-        composeRule.onNodeWithTag("sync-item-sessions").performScrollTo().assertIsNotEnabled()
     }
 }

@@ -14,6 +14,7 @@ use crate::cards::{self, CardKind, CardRecord};
 use crate::config;
 use crate::settings::{load_config, update_config};
 use crate::sync::crypto;
+use crate::sync::session;
 use crate::sync::webdav::WebDav;
 use crate::sync::{SyncItems, SyncResult, SyncSettings};
 use crate::util::now_ts;
@@ -21,6 +22,7 @@ use crate::util::now_ts;
 pub const ITEM_SKILL: &str = "skill";
 pub const ITEM_SYSTEM_PROMPT: &str = "system_prompt";
 pub const ITEM_MODEL_CONFIG: &str = "model_config";
+const ITEM_SESSION: &str = "session";
 const STATE_VERSION: u32 = 1;
 
 /// 一次同步的详细结果。
@@ -638,6 +640,144 @@ fn apply_card_action(
     }
 }
 
+fn push_session(
+    sync_id: &str,
+    content: Option<&Value>,
+    client: &dyn WebDav,
+    password: &str,
+) -> Result<(), String> {
+    let payload = SyncPayload {
+        version: crypto::SYNC_VERSION,
+        item: ITEM_SESSION.to_string(),
+        updated_at: now_ts(),
+        deleted: content.is_none(),
+        content: content.cloned(),
+    };
+    let value = serde_json::to_value(&payload).map_err(|e| format!("序列化同步数据失败：{e}"))?;
+    let bytes = crypto::encrypt_json(password, &value)?;
+    client.put(&format!("sessions/{sync_id}.enc"), &bytes)
+}
+
+fn apply_session_action(
+    conn: &Connection,
+    sync_id: &str,
+    action: MergeAction,
+    local: Option<&Value>,
+    client: &dyn WebDav,
+    password: &str,
+    report: &mut SyncReport,
+) -> Result<Option<Value>, String> {
+    let item_name = ITEM_SESSION.to_string();
+    match action {
+        MergeAction::None => Ok(local.cloned()),
+        MergeAction::Push(content) => {
+            push_session(sync_id, content.as_ref(), client, password)?;
+            if content.is_some() {
+                report.pushed.push(item_name);
+            } else {
+                report.deleted_remote.push(item_name);
+            }
+            Ok(content)
+        }
+        MergeAction::Pull(content) => match content {
+            Some(value) => {
+                let record = session::value_to_session(&value)?;
+                if record.sync_id != sync_id {
+                    return Err("同步会话记录标识不匹配".into());
+                }
+                session::apply_session_record(conn, &record)?;
+                report.pulled.push(item_name);
+                Ok(Some(value))
+            }
+            None => {
+                session::delete_session_by_sync_id(conn, sync_id)?;
+                report.deleted_local.push(item_name);
+                Ok(None)
+            }
+        },
+        MergeAction::ConflictKeepLocal {
+            local: local_content,
+            conflict,
+            reason: _,
+        } => {
+            if let Some(conflict_value) = conflict.as_ref() {
+                let record = session::value_to_session(conflict_value)?;
+                let copy = session::create_conflict_copy(conn, &record)?;
+                let copy_value = session::session_to_value(&copy)?;
+                push_session(&copy.sync_id, Some(&copy_value), client, password)?;
+            }
+            push_session(sync_id, local_content.as_ref(), client, password)?;
+            report.conflicts.push(item_name.clone());
+            report.pushed.push(item_name);
+            Ok(local_content)
+        }
+        MergeAction::ConflictKeepRemote {
+            remote,
+            conflict,
+            reason: _,
+        } => {
+            if let Some(conflict_value) = conflict.as_ref() {
+                let record = session::value_to_session(conflict_value)?;
+                let copy = session::create_conflict_copy(conn, &record)?;
+                let copy_value = session::session_to_value(&copy)?;
+                push_session(&copy.sync_id, Some(&copy_value), client, password)?;
+            }
+            if let Some(remote_value) = remote.as_ref() {
+                let record = session::value_to_session(remote_value)?;
+                if record.sync_id != sync_id {
+                    return Err("同步会话记录标识不匹配".into());
+                }
+                session::apply_session_record(conn, &record)?;
+            }
+            report.conflicts.push(item_name.clone());
+            report.pulled.push(item_name);
+            Ok(remote)
+        }
+    }
+}
+
+fn sync_session_kind(
+    conn: &Connection,
+    password: &str,
+    client: &dyn WebDav,
+    remote_sessions: &BTreeMap<String, Option<Value>>,
+    state: &mut SyncState,
+    report: &mut SyncReport,
+) -> Result<(), String> {
+    let local_sessions = session::list_sessions_for_sync(conn)?;
+    let mut local_map: BTreeMap<String, Value> = BTreeMap::new();
+    for record in &local_sessions {
+        local_map.insert(record.sync_id.clone(), session::session_to_value(record)?);
+    }
+    let prefix = format!("{ITEM_SESSION}:");
+    let mut all_ids: BTreeSet<String> = BTreeSet::new();
+    all_ids.extend(local_map.keys().cloned());
+    all_ids.extend(remote_sessions.keys().cloned());
+    for key in state.items.keys() {
+        if let Some(id) = key.strip_prefix(&prefix) {
+            all_ids.insert(id.to_string());
+        }
+    }
+    for sync_id in all_ids {
+        let key = format!("{prefix}{sync_id}");
+        let local = local_map.get(&sync_id).cloned();
+        let remote = remote_sessions.get(&sync_id).cloned().flatten();
+        let base = state.items.get(&key).and_then(|entry| entry.base.clone());
+        let action = decide_merge_by(local.clone(), remote, base, &session::session_content_key);
+        let new_base = apply_session_action(
+            conn,
+            &sync_id,
+            action,
+            local.as_ref(),
+            client,
+            password,
+            report,
+        )?;
+        state.items.insert(key, ItemState { base: new_base });
+    }
+    Ok(())
+}
+
 fn sync_card_kind(
     conn: &Connection,
     kind: CardKind,
@@ -695,8 +835,9 @@ pub fn sync_with_client(
     }
     let items = enabled_items(settings);
     let card_kinds = enabled_card_kinds(settings);
+    let sessions_enabled = settings.items.sessions;
     let mut report = SyncReport::default();
-    if items.is_empty() && card_kinds.is_empty() {
+    if items.is_empty() && card_kinds.is_empty() && !sessions_enabled {
         report.note = Some("没有勾选可同步的同步项".to_string());
         return Ok(report);
     }
@@ -754,6 +895,34 @@ pub fn sync_with_client(
         remote_cards.insert(*kind, cards_map);
     }
 
+    let mut remote_sessions: BTreeMap<String, Option<Value>> = BTreeMap::new();
+    if sessions_enabled {
+        for file in client.list("sessions")? {
+            let Some(sync_id) = file.strip_suffix(".enc") else {
+                continue;
+            };
+            let path = format!("sessions/{file}");
+            let Some(bytes) = client.get(&path)? else {
+                continue;
+            };
+            let value = crypto::decrypt_json(password, &bytes)?;
+            let payload: SyncPayload = serde_json::from_value(value)
+                .map_err(|_| "同步文件内容无效".to_string())?;
+            if payload.version != crypto::SYNC_VERSION {
+                return Err(format!("不支持的同步文件版本：{}", payload.version));
+            }
+            if payload.item != ITEM_SESSION {
+                return Err("同步文件类型不匹配".to_string());
+            }
+            let content = if payload.deleted {
+                None
+            } else {
+                payload.content
+            };
+            remote_sessions.insert(sync_id.to_string(), content);
+        }
+    }
+
     let state_path = data_dir.join("sync_state.json");
     let mut state = load_state(&state_path);
 
@@ -782,11 +951,15 @@ pub fn sync_with_client(
         }
     }
 
-    if !card_kinds.is_empty() {
+    if !card_kinds.is_empty() || sessions_enabled {
         let db_path = data_dir.join("ai.db");
         let conn = Connection::open(&db_path)
             .map_err(|e| format!("打开 AI 数据库失败：{e}"))?;
-        cards::ensure_card_schema(&conn)?;
+        if sessions_enabled {
+            session::ensure_sync_schema(&conn)?;
+        } else {
+            cards::ensure_card_schema(&conn)?;
+        }
         for kind in &card_kinds {
             client.mkcol(kind.sync_dir())?;
             let remote_map = remote_cards
@@ -799,6 +972,17 @@ pub fn sync_with_client(
                 password,
                 client,
                 &remote_map,
+                &mut state,
+                &mut report,
+            )?;
+        }
+        if sessions_enabled {
+            client.mkcol("sessions")?;
+            sync_session_kind(
+                &conn,
+                password,
+                client,
+                &remote_sessions,
                 &mut state,
                 &mut report,
             )?;

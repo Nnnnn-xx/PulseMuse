@@ -104,7 +104,7 @@ struct ResolvedPromptParts {
 
 mod chat;
 mod compression;
-mod memory_schedule;
+pub(crate) mod memory_schedule;
 
 use memory_schedule::{
     init_schedule_row_for_session, init_schedule_schema, load_schedule_runtimes,
@@ -287,6 +287,7 @@ impl AiService {
              );
              CREATE TABLE IF NOT EXISTS sessions (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 sync_id TEXT NOT NULL DEFAULT '',
                  name TEXT NOT NULL,
                  persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE RESTRICT,
                  worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT,
@@ -349,7 +350,14 @@ impl AiService {
             "sync_id",
             "sync_id TEXT NOT NULL DEFAULT ''",
         )?;
+        ensure_column(
+            &conn,
+            "sessions",
+            "sync_id",
+            "sync_id TEXT NOT NULL DEFAULT ''",
+        )?;
         cards::populate_missing_sync_ids(&conn)?;
+        sessions::populate_missing_session_sync_ids(&conn)?;
         seed_builtin_persona(&conn)?;
         seed_builtin_persona_opening(&conn)?;
         memory::init_schema(&conn)?;

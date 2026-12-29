@@ -17,7 +17,7 @@ use pulsemuse_core::sync::{
     read_sync_settings, sync_with_client, write_sync_settings, HttpWebDavClient, SyncItems,
     SyncReport, SyncSettings, WebDav,
 };
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
 struct TempDir {
@@ -1005,4 +1005,293 @@ fn fresh_device_merges_builtin_persona_without_conflict_copy() {
     assert_eq!(cards_a.len(), 1);
     assert_eq!(cards_b.len(), 1);
     assert_eq!(cards_b[0].sync_id, cards::BUILTIN_PERSONA_SYNC_ID);
+}
+
+fn open_sessions(dir: &Path) -> Connection {
+    let conn = Connection::open(dir.join("ai.db")).unwrap();
+    cards::ensure_card_schema(&conn).unwrap();
+    pulsemuse_core::sessions::ensure_session_schema(&conn).unwrap();
+    pulsemuse_core::memory::init_schema(&conn).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS memory_schedule_state (
+             session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+             state TEXT NOT NULL DEFAULT 'idle',
+             processed_layers INTEGER NOT NULL DEFAULT 0,
+             last_error TEXT,
+             last_request_id TEXT,
+             last_summary TEXT,
+             last_updated_at INTEGER,
+             retry_count INTEGER NOT NULL DEFAULT 0,
+             skipped_count INTEGER NOT NULL DEFAULT 0
+         );",
+    )
+    .unwrap();
+    conn
+}
+
+fn session_only_settings() -> SyncSettings {
+    settings(SyncItems {
+        skill: false,
+        system_prompt: false,
+        personas: false,
+        worldbooks: false,
+        user_cards: false,
+        sessions: true,
+        model_config: false,
+    })
+}
+
+fn seed_session(conn: &Connection, name: &str) -> (i64, String) {
+    cards::create_persona(conn, "人设S", "人设内容S", "开场白S").unwrap();
+    cards::create_worldbook(conn, "世界S", "世界内容S").unwrap();
+    cards::create_user_card(conn, "主角S", "主角内容S").unwrap();
+    let persona = card_by_name(conn, CardKind::Persona, "人设S").unwrap();
+    let worldbook = card_by_name(conn, CardKind::Worldbook, "世界S").unwrap();
+    let user_card = card_by_name(conn, CardKind::UserCard, "主角S").unwrap();
+    let persona_id = card_local_id(conn, "personas", &persona.sync_id);
+    let worldbook_id = card_local_id(conn, "worldbooks", &worldbook.sync_id);
+    let user_card_id = card_local_id(conn, "user_cards", &user_card.sync_id);
+    let session_id = pulsemuse_core::sessions::create_session(
+        conn,
+        Some(name),
+        persona_id,
+        Some(worldbook_id),
+        Some(user_card_id),
+    )
+    .unwrap();
+    pulsemuse_core::sessions::insert_message(conn, session_id, "user", "你好").unwrap();
+    pulsemuse_core::sessions::insert_message_with_control(conn, session_id, "assistant", "回应", true)
+        .unwrap();
+    conn.execute(
+        "INSERT INTO memory_rows (session_id, table_id, row_id, data, updated_at)
+         VALUES (?1, 'global_data', 1, ?2, 100)",
+        rusqlite::params![session_id, r#"{"time":"黄昏","location":"港口"}"#],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO memory_table_settings (session_id, table_id, injection_mode)
+         VALUES (?1, 'global_data', 'full')",
+        [session_id],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO memory_counters (session_id, table_id, last_row_id, last_code)
+         VALUES (?1, 'global_data', 1, 0)",
+        [session_id],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO memory_schedule_state (session_id, state, processed_layers)
+         VALUES (?1, 'idle', 2)",
+        [session_id],
+    )
+    .unwrap();
+    let sync_id: String = conn
+        .query_row(
+            "SELECT sync_id FROM sessions WHERE id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    (session_id, sync_id)
+}
+
+fn session_id_by_sync_id(conn: &Connection, sync_id: &str) -> Option<i64> {
+    conn.query_row(
+        "SELECT id FROM sessions WHERE sync_id = ?1",
+        [sync_id],
+        |row| row.get(0),
+    )
+    .optional()
+    .unwrap()
+}
+
+fn session_names(conn: &Connection) -> Vec<String> {
+    conn.prepare("SELECT name FROM sessions ORDER BY id ASC")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+#[test]
+fn session_records_sync_metadata_messages_memory_and_embedded_snapshots() {
+    let a = TempDir::new("session-a");
+    let b = TempDir::new("session-b");
+    let dav = FakeWebDav::new();
+    let s = session_only_settings();
+    let conn_a = open_sessions(&a.path);
+    let (_, sync_id) = seed_session(&conn_a, "冒险");
+
+    let report = sync(&a.path, &dav, "pw", &s);
+    assert!(report.pushed.iter().any(|item| item == "session"), "{report:?}");
+    let files = dav.snapshot();
+    let bytes = files
+        .get(&format!("sessions/{sync_id}.enc"))
+        .expect("session file uploaded");
+    let text = String::from_utf8_lossy(bytes);
+    assert!(!text.contains("冒险"));
+    assert!(!text.contains("人设内容S"));
+    let decrypted = crypto::decrypt_json("pw", bytes).unwrap();
+    assert_eq!(decrypted["item"], "session");
+    let content = &decrypted["content"];
+    assert_eq!(content["name"], "冒险");
+    assert_eq!(content["persona"]["content"], "人设内容S");
+    assert_eq!(content["worldbook"]["content"], "世界内容S");
+    assert_eq!(content["user_card"]["content"], "主角内容S");
+    assert_eq!(content["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(content["memory"]["rows"][0]["data"]["location"], "港口");
+
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.pulled.iter().any(|item| item == "session"), "{report:?}");
+    let conn_b = open_sessions(&b.path);
+    let session_id = session_id_by_sync_id(&conn_b, &sync_id).unwrap();
+    let ctx = pulsemuse_core::sessions::session_context(&conn_b, session_id).unwrap();
+    assert_eq!(ctx.persona, "人设内容S");
+    assert_eq!(ctx.worldbook.as_deref(), Some("世界内容S"));
+    assert_eq!(ctx.user_card.as_deref(), Some("主角内容S"));
+    let messages = pulsemuse_core::sessions::load_messages(&conn_b, session_id).unwrap();
+    assert_eq!(messages.len(), 3);
+    assert!(messages[0].is_opening);
+    assert!(messages[2].has_control);
+    let rows = pulsemuse_core::memory::rows_value(&conn_b, session_id, "global_data").unwrap();
+    assert_eq!(rows["rows"][0]["location"], "港口");
+    let def = pulsemuse_core::memory::table_def("global_data").unwrap();
+    let mode = pulsemuse_core::memory::effective_injection_mode(&conn_b, session_id, def).unwrap();
+    assert_eq!(mode.as_str(), "full");
+    pulsemuse_core::sessions::insert_message(&conn_b, session_id, "user", "继续").unwrap();
+    assert_eq!(
+        pulsemuse_core::sessions::load_messages(&conn_b, session_id)
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn session_sync_two_way_conflict_keeps_both_versions() {
+    let a = TempDir::new("session-conflict-a");
+    let b = TempDir::new("session-conflict-b");
+    let dav = FakeWebDav::new();
+    let s = session_only_settings();
+    let conn_a = open_sessions(&a.path);
+    let (_, sync_id) = seed_session(&conn_a, "原始会话");
+    sync(&a.path, &dav, "pw", &s);
+    sync(&b.path, &dav, "pw", &s);
+
+    let conn_b = open_sessions(&b.path);
+    let b_session = session_id_by_sync_id(&conn_b, &sync_id).unwrap();
+    pulsemuse_core::sessions::insert_message(&conn_b, b_session, "user", "B 新消息").unwrap();
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.pushed.iter().any(|item| item == "session"), "{report:?}");
+    let report = sync(&a.path, &dav, "pw", &s);
+    assert!(report.pulled.iter().any(|item| item == "session"), "{report:?}");
+    let a_session = session_id_by_sync_id(&conn_a, &sync_id).unwrap();
+    assert_eq!(
+        pulsemuse_core::sessions::load_messages(&conn_a, a_session)
+            .unwrap()
+            .len(),
+        4
+    );
+
+    pulsemuse_core::sessions::rename_session(&conn_a, a_session, "A 版本").unwrap();
+    sync(&a.path, &dav, "pw", &s);
+    pulsemuse_core::sessions::rename_session(&conn_b, b_session, "B 版本").unwrap();
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.conflicts.iter().any(|item| item == "session"), "{report:?}");
+    let names = session_names(&conn_b);
+    assert!(names.iter().any(|name| name == "B 版本"), "{names:?}");
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("A 版本（冲突副本")),
+        "{names:?}"
+    );
+    let conflict_count = dav
+        .snapshot()
+        .keys()
+        .filter(|path| path.starts_with("sessions/") && path.ends_with(".enc"))
+        .count();
+    assert_eq!(conflict_count, 2);
+
+    sync(&a.path, &dav, "pw", &s);
+    let names = session_names(&conn_a);
+    assert!(names.iter().any(|name| name == "B 版本"), "{names:?}");
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("A 版本（冲突副本")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn session_deletion_propagates_and_delete_vs_modify_keeps_modified() {
+    let a = TempDir::new("session-delete-a");
+    let b = TempDir::new("session-delete-b");
+    let dav = FakeWebDav::new();
+    let s = session_only_settings();
+    let conn_a = open_sessions(&a.path);
+    let (a_session, sync_id) = seed_session(&conn_a, "待删除会话");
+    sync(&a.path, &dav, "pw", &s);
+    sync(&b.path, &dav, "pw", &s);
+
+    pulsemuse_core::sessions::delete_session(&conn_a, a_session).unwrap();
+    let report = sync(&a.path, &dav, "pw", &s);
+    assert!(report.deleted_remote.iter().any(|item| item == "session"), "{report:?}");
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.deleted_local.iter().any(|item| item == "session"), "{report:?}");
+    let conn_b = open_sessions(&b.path);
+    assert!(session_id_by_sync_id(&conn_b, &sync_id).is_none());
+
+    let (a_session, sync_id) = seed_session(&conn_a, "删除与修改");
+    sync(&a.path, &dav, "pw", &s);
+    sync(&b.path, &dav, "pw", &s);
+    pulsemuse_core::sessions::delete_session(&conn_a, a_session).unwrap();
+    sync(&a.path, &dav, "pw", &s);
+    let conn_b = open_sessions(&b.path);
+    let b_session = session_id_by_sync_id(&conn_b, &sync_id).unwrap();
+    pulsemuse_core::sessions::rename_session(&conn_b, b_session, "B 修改版").unwrap();
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.conflicts.iter().any(|item| item == "session"), "{report:?}");
+    let names = session_names(&conn_b);
+    assert!(names.iter().any(|name| name == "B 修改版"), "{names:?}");
+    assert!(
+        names
+            .iter()
+            .any(|name| name.starts_with("B 修改版（冲突副本")),
+        "{names:?}"
+    );
+    sync(&a.path, &dav, "pw", &s);
+    let names = session_names(&conn_a);
+    assert!(names.iter().any(|name| name == "B 修改版"), "{names:?}");
+}
+
+#[test]
+fn session_sync_item_toggle_skips_session_records() {
+    let a = TempDir::new("session-toggle-a");
+    let b = TempDir::new("session-toggle-b");
+    let dav = FakeWebDav::new();
+    let conn_a = open_sessions(&a.path);
+    let (_, sync_id) = seed_session(&conn_a, "不勾选会话");
+    let disabled = settings(SyncItems {
+        skill: false,
+        system_prompt: false,
+        personas: false,
+        worldbooks: false,
+        user_cards: false,
+        sessions: false,
+        model_config: false,
+    });
+    let report = sync(&a.path, &dav, "pw", &disabled);
+    assert!(report.note.is_some());
+    assert!(dav.snapshot().is_empty());
+
+    let enabled = session_only_settings();
+    sync(&a.path, &dav, "pw", &enabled);
+    assert!(dav.snapshot().contains_key(&format!("sessions/{sync_id}.enc")));
+    sync(&b.path, &dav, "pw", &enabled);
+    let conn_b = open_sessions(&b.path);
+    assert!(session_id_by_sync_id(&conn_b, &sync_id).is_some());
 }

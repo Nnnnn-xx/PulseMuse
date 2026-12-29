@@ -212,11 +212,11 @@ private fun WebDavSettings(state: AppState) {
             testTag = "sync-item-user_cards",
         ) { items = items.copy(userCards = it) }
         SyncItemRow(
-            label = "会话记录（后续版本）",
+            label = "会话记录",
             checked = items.sessions,
-            enabled = false,
+            enabled = true,
             testTag = "sync-item-sessions",
-        ) {}
+        ) { items = items.copy(sessions = it) }
         SyncItemRow(
             label = "模型配置",
             checked = items.modelConfig,

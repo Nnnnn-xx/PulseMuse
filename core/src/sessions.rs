@@ -1,7 +1,7 @@
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{json, Value};
 
-use crate::util::{now_ts, required};
+use crate::util::{new_sync_id, now_ts, required};
 
 pub struct MessageRow {
     pub id: i64,
@@ -30,6 +30,79 @@ pub struct SessionContext {
     pub worldbook: Option<String>,
     pub user_card_name: Option<String>,
     pub user_card: Option<String>,
+}
+
+/// 为旧数据库中的会话补齐同步标识。
+pub fn populate_missing_session_sync_ids(conn: &Connection) -> Result<(), String> {
+    let rows: Vec<i64> = conn
+        .prepare("SELECT id FROM sessions WHERE sync_id = ''")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| format!("读取会话同步标识失败：{e}"))?;
+    for id in rows {
+        conn.execute(
+            "UPDATE sessions SET sync_id = ?1 WHERE id = ?2",
+            rusqlite::params![new_sync_id(), id],
+        )
+        .map_err(|e| format!("写入会话同步标识失败：{e}"))?;
+    }
+    Ok(())
+}
+
+/// 同步引擎在独立打开数据库时确保会话、消息表与同步标识存在。
+pub fn ensure_session_schema(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sessions (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             sync_id TEXT NOT NULL DEFAULT '',
+             name TEXT NOT NULL,
+             persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE RESTRICT,
+             worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT,
+             user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT,
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS messages (
+             id INTEGER PRIMARY KEY AUTOINCREMENT,
+             session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+             role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+             content TEXT NOT NULL,
+             is_opening INTEGER NOT NULL DEFAULT 0,
+             has_control INTEGER NOT NULL DEFAULT 0,
+             created_at INTEGER NOT NULL,
+             updated_at INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);",
+    )
+    .map_err(|e| format!("初始化会话同步表失败：{e}"))?;
+    crate::ai::ensure_column(
+        conn,
+        "sessions",
+        "sync_id",
+        "sync_id TEXT NOT NULL DEFAULT ''",
+    )?;
+    crate::ai::ensure_column(
+        conn,
+        "sessions",
+        "user_card_id",
+        "user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT",
+    )?;
+    crate::ai::ensure_column(
+        conn,
+        "messages",
+        "is_opening",
+        "is_opening INTEGER NOT NULL DEFAULT 0",
+    )?;
+    crate::ai::ensure_column(
+        conn,
+        "messages",
+        "has_control",
+        "has_control INTEGER NOT NULL DEFAULT 0",
+    )?;
+    populate_missing_session_sync_ids(conn)?;
+    Ok(())
 }
 
 pub fn ensure_session_exists(conn: &Connection, session_id: i64) -> Result<(), String> {
@@ -94,9 +167,16 @@ pub fn create_session(
         return Err("所选主角卡不存在".into());
     }
     conn.execute(
-        "INSERT INTO sessions (name, persona_id, worldbook_id, user_card_id, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
-        rusqlite::params![session_name, persona_id, worldbook_id, user_card_id, now_ts()],
+        "INSERT INTO sessions (sync_id, name, persona_id, worldbook_id, user_card_id, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        rusqlite::params![
+            new_sync_id(),
+            session_name,
+            persona_id,
+            worldbook_id,
+            user_card_id,
+            now_ts()
+        ],
     )
     .map_err(|e| format!("保存会话失败：{e}"))?;
     let session_id = conn.last_insert_rowid();
