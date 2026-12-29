@@ -734,13 +734,6 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 if should_shutdown_on_window_close(window.label()) {
-                    let config_path = default_config_path();
-                    let password = secret::load_sync_password(&config_path);
-                    if !password.trim().is_empty()
-                        && !sync::read_sync_settings(&config_path).url.trim().is_empty()
-                    {
-                        let _ = sync::sync_now(&data_dir(), &password);
-                    }
                     if let Some(ctrl) = window.try_state::<Controller>() {
                         ctrl.shutdown();
                     }
