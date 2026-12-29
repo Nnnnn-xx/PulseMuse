@@ -1596,7 +1596,7 @@ h2,
 
 .modal-settings {
   max-width: 960px;
-  height: min(720px, calc(100vh - 32px));
+  height: min(640px, calc(100vh - 32px));
 }
 
 .modal-small {
@@ -1641,6 +1641,8 @@ h2,
   gap: 16px;
   padding: 16px 12px 20px 20px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
   border-right: 1px solid var(--border-soft);
 }
 

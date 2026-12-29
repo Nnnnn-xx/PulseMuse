@@ -119,8 +119,11 @@ fun ControlScreen(
                     modifier = Modifier.testTag("connection-status"),
                 )
                 Text(
-                    "当前设备：${state.selectedName}" +
-                        (state.selectedAddress?.let { "（$it）" } ?: ""),
+                    if (state.selectedAddress.isNullOrBlank()) {
+                        "当前设备：未选择"
+                    } else {
+                        "当前设备：${state.selectedName}（${state.selectedAddress}）"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Text("设备类型", style = MaterialTheme.typography.labelLarge)
