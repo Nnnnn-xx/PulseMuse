@@ -451,7 +451,7 @@ fn roles_value(roles: &RoleSelections) -> Value {
     })
 }
 
-pub fn write_model_registry(config_path: &Path, registry: &ModelRegistry) -> Result<(), String> {
+fn registry_value(registry: &ModelRegistry) -> Value {
     let providers: Vec<Value> = registry.providers.iter().map(provider_value).collect();
     let models: Vec<Value> = registry
         .models
@@ -459,6 +459,40 @@ pub fn write_model_registry(config_path: &Path, registry: &ModelRegistry) -> Res
         .map(|model| model_value(model, None))
         .collect();
     let roles = roles_value(&registry.roles);
+    json!({
+        "providers": providers,
+        "models": models,
+        "roles": roles,
+    })
+}
+
+pub fn write_model_registry(config_path: &Path, registry: &ModelRegistry) -> Result<(), String> {
+    update_config(config_path, &json!({ "ai": registry_value(registry) }))
+}
+
+/// 模型配置的同步内容：供应商、API Key、模型列表与角色分配。
+pub fn model_registry_sync_value(config_path: &Path) -> Result<Value, String> {
+    let registry = read_model_registry(config_path)?;
+    Ok(registry_value(&registry))
+}
+
+/// 用同步内容覆盖本地模型配置；保留 `ai` 下其他字段。
+pub fn write_model_registry_value(config_path: &Path, value: &Value) -> Result<(), String> {
+    let providers = value
+        .get("providers")
+        .filter(|item| item.is_array())
+        .cloned()
+        .ok_or_else(|| "模型配置缺少供应商列表".to_string())?;
+    let models = value
+        .get("models")
+        .filter(|item| item.is_array())
+        .cloned()
+        .ok_or_else(|| "模型配置缺少模型列表".to_string())?;
+    let roles = value
+        .get("roles")
+        .filter(|item| item.is_object())
+        .cloned()
+        .ok_or_else(|| "模型配置缺少角色分配".to_string())?;
     update_config(
         config_path,
         &json!({

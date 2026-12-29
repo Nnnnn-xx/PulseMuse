@@ -131,7 +131,7 @@ struct AiInner {
     memory_wait_timeout: Duration,
 }
 
-fn ensure_column(
+pub(crate) fn ensure_column(
     conn: &Connection,
     table: &str,
     column: &str,
@@ -152,7 +152,7 @@ fn ensure_column(
     Ok(())
 }
 
-fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
+pub(crate) fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
     let seeded: Option<String> = conn
         .query_row(
             "SELECT value FROM app_meta WHERE key = 'builtin_persona_seeded'",
@@ -166,8 +166,14 @@ fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
     }
     let now = now_ts();
     conn.execute(
-        "INSERT INTO personas (name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)",
-        rusqlite::params![BUILTIN_PERSONA_NAME, BUILTIN_PERSONA_CONTENT, BUILTIN_PERSONA_OPENING, now],
+        "INSERT INTO personas (sync_id, name, content, opening, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        rusqlite::params![
+            crate::cards::BUILTIN_PERSONA_SYNC_ID,
+            BUILTIN_PERSONA_NAME,
+            BUILTIN_PERSONA_CONTENT,
+            BUILTIN_PERSONA_OPENING,
+            now
+        ],
     )
     .map_err(|e| format!("写入内置人设失败：{e}"))?;
     conn.execute(
@@ -178,7 +184,7 @@ fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
     Ok(())
 }
 
-fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), String> {
+pub(crate) fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), String> {
     let done: Option<String> = conn
         .query_row(
             "SELECT value FROM app_meta WHERE key = 'builtin_persona_opening_v1'",
@@ -325,6 +331,25 @@ impl AiService {
             "has_control",
             "has_control INTEGER NOT NULL DEFAULT 0",
         )?;
+        ensure_column(
+            &conn,
+            "personas",
+            "sync_id",
+            "sync_id TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "worldbooks",
+            "sync_id",
+            "sync_id TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "user_cards",
+            "sync_id",
+            "sync_id TEXT NOT NULL DEFAULT ''",
+        )?;
+        cards::populate_missing_sync_ids(&conn)?;
         seed_builtin_persona(&conn)?;
         seed_builtin_persona_opening(&conn)?;
         memory::init_schema(&conn)?;

@@ -5333,7 +5333,7 @@ public object FfiConverterTypeSoundSnapshot: FfiConverterRustBuffer<SoundSnapsho
 
 
 /**
- * 可单独勾选的同步项；当前步骤实现 Skill 与系统提示词，其余项留给后续步骤。
+ * 可单独勾选的同步项；会话记录留给后续步骤。
  */
 data class SyncItems (
     var `skill`: kotlin.Boolean

@@ -19,7 +19,7 @@ fn default_true() -> bool {
     true
 }
 
-/// 可单独勾选的同步项；当前步骤实现 Skill 与系统提示词，其余项留给后续步骤。
+/// 可单独勾选的同步项；会话记录留给后续步骤。
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct SyncItems {
     #[serde(default = "default_true")]

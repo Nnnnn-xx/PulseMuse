@@ -216,17 +216,21 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun syncItemCheckboxesPersistAndFutureItemsAreDisabled() {
+    fun syncItemCheckboxesPersistAndSessionRecordsRemainDisabled() {
         val bridge = FakeCoreBridge()
         val state = state(bridge)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
         click("sync-item-skill")
+        click("sync-item-personas")
+        click("sync-item-model_config")
         click("webdav-save")
 
         assertFalse(bridge.syncSettings.items.skill)
         assertTrue(bridge.syncSettings.items.systemPrompt)
-        composeRule.onNodeWithTag("sync-item-personas").performScrollTo().assertIsNotEnabled()
+        assertTrue(bridge.syncSettings.items.personas)
+        assertTrue(bridge.syncSettings.items.modelConfig)
+        composeRule.onNodeWithTag("sync-item-sessions").performScrollTo().assertIsNotEnabled()
     }
 }
