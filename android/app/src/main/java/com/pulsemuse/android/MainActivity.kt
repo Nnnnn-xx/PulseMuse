@@ -23,13 +23,15 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        System.loadLibrary("pulsemuse_core")
+        TlsInitializer.init(applicationContext)
         val dataDir = filesDir.absolutePath
         val coreBridge = UniffiCoreBridge(dataDir)
         val transport = AndroidBleTransport(applicationContext)
         val host = AndroidForegroundServiceHost(applicationContext)
         val soundCapture = AndroidSoundCapture(applicationContext)
         val saved = coreBridge.readDeviceSelection()
-        val control = AndroidControl(transport, host, soundCapture, saved.address, saved.name)
+        val control = AndroidControl(transport, host, soundCapture, saved.address, saved.name, saved.kind)
         coreBridge.attachControl(control)
         deviceController = DeviceController(
             bridge = UniffiDeviceControlBridge(control),

@@ -632,9 +632,10 @@ fn ffi_ai_control_tools_execute_immediately_on_android_device_and_mark_bubble() 
         Arc::new(FakeSound),
         None,
         "TF-ROCK".into(),
+        "tfrock".into(),
     ));
     control
-        .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
+        .connect_device(Some("AA:BB".into()), "TF-ROCK".into(), "tfrock".into())
         .unwrap();
     wait_until(|| control.snapshot().connected);
 

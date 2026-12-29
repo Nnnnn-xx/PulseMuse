@@ -65,9 +65,10 @@ class ControlScreenTest {
         composeRule.onNodeWithTag("scan-button").performClick()
         composeRule.onNodeWithTag("device-AA:BB").assertIsDisplayed()
         composeRule.onNodeWithTag("device-AA:BB").performClick()
-        composeRule.onNodeWithTag("connect-button").assertIsEnabled().performClick()
+        composeRule.onNodeWithTag("connect-button").performScrollTo().assertIsEnabled().performClick()
 
         assertEquals(listOf<Pair<String?, String>>("AA:BB" to "TF-ROCK"), bridge.connectCalls)
+        assertEquals(listOf("tfrock"), bridge.connectKinds)
     }
 
     @Test

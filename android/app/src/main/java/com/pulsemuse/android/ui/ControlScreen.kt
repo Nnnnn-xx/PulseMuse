@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -95,7 +96,7 @@ fun ControlScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("蓝牙未开启", style = MaterialTheme.typography.titleMedium)
-                    Text("请开启蓝牙后扫描并连接 TF-ROCK。", style = MaterialTheme.typography.bodyMedium)
+                    Text("请开启蓝牙后扫描并连接设备。", style = MaterialTheme.typography.bodyMedium)
                     Button(
                         modifier = Modifier.testTag("enable-bluetooth"),
                         onClick = permissions::enableBluetooth,
@@ -122,6 +123,15 @@ fun ControlScreen(
                         (state.selectedAddress?.let { "（$it）" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Text("设备类型", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.deviceKind == "tfrock",
+                        onClick = { controller.selectDeviceKind("tfrock") },
+                        label = { Text("TF-ROCK") },
+                        modifier = Modifier.testTag("device-kind-tfrock"),
+                    )
+                }
                 state.error?.let { message ->
                     Text(
                         message,

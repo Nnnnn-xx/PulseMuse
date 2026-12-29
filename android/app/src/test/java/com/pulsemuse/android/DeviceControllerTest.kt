@@ -15,7 +15,7 @@ class DeviceControllerTest {
     @Test
     fun loadsLastSelectedDeviceFromConfig() {
         val coreBridge = FakeCoreBridge().apply {
-            savedDevice = SavedDevice("AA:BB", "TF-ROCK")
+            savedDevice = SavedDevice("AA:BB", "TF-ROCK", "tfrock")
         }
         val controller = testDeviceController(coreBridge = coreBridge)
         assertEquals("AA:BB", controller.state.selectedAddress)

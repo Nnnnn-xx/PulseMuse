@@ -66,6 +66,7 @@ class SyncSettingsTest {
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("settings-group-$title"))
+        composeRule.onNodeWithTag("settings-group-toggle-$title").performClick()
     }
 
     private fun click(tag: String) {

@@ -173,6 +173,7 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
         sound.clone(),
         None,
         "TF-ROCK".into(),
+        "tfrock".into(),
     );
 
     std::thread::sleep(Duration::from_millis(120));
@@ -183,7 +184,7 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
     assert!(!foreground.active.load(Ordering::SeqCst));
 
     control
-        .connect_device(Some("AA:BB:CC:DD:EE:FF".into()), "TF-ROCK".into())
+        .connect_device(Some("AA:BB:CC:DD:EE:FF".into()), "TF-ROCK".into(), "tfrock".into())
         .unwrap();
     wait_until(|| control.snapshot().connected);
     assert_eq!(transport.connect_calls.load(Ordering::SeqCst), 1);
@@ -232,9 +233,10 @@ fn android_control_reports_connect_error_and_stays_disconnected() {
         sound.clone(),
         None,
         "TF-ROCK".into(),
+        "tfrock".into(),
     );
 
-    control.connect_device(None, "TF-ROCK".into()).unwrap();
+    control.connect_device(None, "TF-ROCK".into(), "tfrock".into()).unwrap();
     wait_until(|| control.snapshot().error.is_some());
     let snapshot = control.snapshot();
     assert_eq!(snapshot.phase, "disconnected");
@@ -249,9 +251,9 @@ fn android_control_supports_presets_heat_and_wave_progress() {
     let transport = Arc::new(FakeTransport::default());
     let foreground = Arc::new(FakeForeground::default());
     let sound = Arc::new(FakeSound::default());
-    let control = AndroidControl::new(transport.clone(), foreground, sound, None, "TF-ROCK".into());
+    let control = AndroidControl::new(transport.clone(), foreground, sound, None, "TF-ROCK".into(), "tfrock".into());
     control
-        .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
+        .connect_device(Some("AA:BB".into()), "TF-ROCK".into(), "tfrock".into())
         .unwrap();
     wait_until(|| control.snapshot().connected);
 
@@ -311,8 +313,9 @@ fn android_control_starts_sound_and_drives_device_from_level() {
         sound.clone(),
         None,
         "TF-ROCK".into(),
+        "tfrock".into(),
     );
-    control.connect_device(None, "TF-ROCK".into()).unwrap();
+    control.connect_device(None, "TF-ROCK".into(), "tfrock".into()).unwrap();
     wait_until(|| control.snapshot().connected);
 
     assert_eq!(control.set_sensitivity(75.0), 75.0);
@@ -346,9 +349,9 @@ fn android_control_auto_reconnects_after_ble_disconnect() {
     let transport = Arc::new(FakeTransport::default());
     let foreground = Arc::new(FakeForeground::default());
     let sound = Arc::new(FakeSound::default());
-    let control = AndroidControl::new(transport.clone(), foreground, sound, None, "TF-ROCK".into());
+    let control = AndroidControl::new(transport.clone(), foreground, sound, None, "TF-ROCK".into(), "tfrock".into());
     control
-        .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
+        .connect_device(Some("AA:BB".into()), "TF-ROCK".into(), "tfrock".into())
         .unwrap();
     wait_until(|| control.snapshot().connected);
     assert_eq!(transport.connect_calls.load(Ordering::SeqCst), 1);
@@ -375,8 +378,9 @@ fn android_control_surfaces_sound_capture_error_and_stops_sound() {
         sound.clone(),
         None,
         "TF-ROCK".into(),
+        "tfrock".into(),
     );
-    control.connect_device(None, "TF-ROCK".into()).unwrap();
+    control.connect_device(None, "TF-ROCK".into(), "tfrock".into()).unwrap();
     wait_until(|| control.snapshot().connected);
 
     sound.set_error(Some("系统音频采集不可用"));
@@ -408,11 +412,13 @@ fn device_selection_persists_in_config_json() {
     let initial = read_device_selection(data_dir.clone());
     assert_eq!(initial.address, None);
     assert_eq!(initial.name, "TF-ROCK");
+    assert_eq!(initial.kind, "tfrock");
 
-    save_device_selection(data_dir.clone(), Some("AA:BB".into()), "TF-ROCK".into()).unwrap();
+    save_device_selection(data_dir.clone(), Some("AA:BB".into()), "TF-ROCK".into(), "tfrock".into()).unwrap();
     let saved = read_device_selection(data_dir.clone());
     assert_eq!(saved.address.as_deref(), Some("AA:BB"));
     assert_eq!(saved.name, "TF-ROCK");
+    assert_eq!(saved.kind, "tfrock");
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
     assert_eq!(json["device"]["address"], "AA:BB");

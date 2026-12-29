@@ -58,6 +58,7 @@ data class ControlUiState(
     val connected: Boolean = false,
     val selectedAddress: String? = null,
     val selectedName: String = "TF-ROCK",
+    val deviceKind: String = "tfrock",
     val intensity: Int = 0,
     val scanning: Boolean = false,
     val devices: List<BleDevice> = emptyList(),
@@ -93,6 +94,7 @@ class DeviceController(
             state = state.copy(
                 selectedAddress = saved.address,
                 selectedName = saved.name,
+                deviceKind = saved.kind.ifBlank { "tfrock" },
             )
         }
         refresh()
@@ -163,17 +165,22 @@ class DeviceController(
         )
     }
 
+    fun selectDeviceKind(kind: String) {
+        state = state.copy(deviceKind = kind, actionError = null)
+    }
+
     fun connectSelected() {
         val address = state.selectedAddress
         val name = state.selectedName
+        val kind = state.deviceKind
         if (address.isNullOrBlank()) {
             state = state.copy(actionError = "请先选择设备")
             return
         }
         state = state.copy(actionError = null)
         try {
-            bridge.connectDevice(address, name)
-            runCatching { coreBridge.saveDeviceSelection(address, name) }
+            bridge.connectDevice(address, name, kind)
+            runCatching { coreBridge.saveDeviceSelection(address, name, kind) }
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "连接失败"))
         }

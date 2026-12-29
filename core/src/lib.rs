@@ -3,6 +3,8 @@
 
 uniffi::setup_scaffolding!();
 
+#[cfg(target_os = "android")]
+pub mod android_tls;
 pub mod ai;
 pub mod assist;
 pub mod cards;

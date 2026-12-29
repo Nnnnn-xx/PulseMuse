@@ -87,7 +87,7 @@ interface CoreBridge {
     fun setTheme(theme: AppTheme)
     fun createAi(listener: (String) -> Unit): AiBridge
     fun readDeviceSelection(): SavedDevice
-    fun saveDeviceSelection(address: String?, name: String)
+    fun saveDeviceSelection(address: String?, name: String, kind: String)
     fun readSyncSettings(): SyncSettings
     fun saveSyncSettings(settings: SyncSettings)
     fun testWebdavConnection(url: String, username: String, appPassword: String): String
@@ -130,8 +130,8 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
 
     override fun readDeviceSelection(): SavedDevice = ffiReadDeviceSelection(dataDir)
 
-    override fun saveDeviceSelection(address: String?, name: String) =
-        ffiSaveDeviceSelection(dataDir, address, name)
+    override fun saveDeviceSelection(address: String?, name: String, kind: String) =
+        ffiSaveDeviceSelection(dataDir, address, name, kind)
 
     override fun readSyncSettings(): SyncSettings = ffiReadSyncSettings(dataDir)
 

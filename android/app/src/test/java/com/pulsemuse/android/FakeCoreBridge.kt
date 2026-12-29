@@ -39,7 +39,7 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     var configJson: String = "{}"
     var failSave: Boolean = false
     val ai = FakeAiBridge()
-    var savedDevice: SavedDevice = SavedDevice(null, "TF-ROCK")
+    var savedDevice: SavedDevice = SavedDevice(null, "TF-ROCK", "tfrock")
 
     var syncSettings: SyncSettings = SyncSettings(
         url = "",
@@ -104,8 +104,8 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
 
     override fun readDeviceSelection(): SavedDevice = savedDevice
 
-    override fun saveDeviceSelection(address: String?, name: String) {
-        savedDevice = SavedDevice(address, name)
+    override fun saveDeviceSelection(address: String?, name: String, kind: String) {
+        savedDevice = SavedDevice(address, name, kind)
     }
 
     override fun readSyncSettings(): SyncSettings = syncSettings

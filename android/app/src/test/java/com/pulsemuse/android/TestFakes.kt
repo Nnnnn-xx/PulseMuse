@@ -47,6 +47,7 @@ class FakeDeviceControlBridge(
     val intensities = mutableListOf<Int>()
     var stopCalls = 0
     val connectCalls = mutableListOf<Pair<String?, String>>()
+    val connectKinds = mutableListOf<String>()
     val modes = mutableListOf<Int>()
     val heats = mutableListOf<Boolean>()
     val waves = mutableListOf<Pair<List<WaveStepSpec>, Boolean>>()
@@ -70,9 +71,10 @@ class FakeDeviceControlBridge(
         stopCalls++
     }
 
-    override fun connectDevice(address: String?, name: String) {
+    override fun connectDevice(address: String?, name: String, kind: String) {
         failWith?.let { throw it }
         connectCalls += address to name
+        connectKinds += kind
     }
 
     override fun reconnect() {}

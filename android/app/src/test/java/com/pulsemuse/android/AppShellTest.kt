@@ -48,6 +48,7 @@ class AppShellTest {
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-settings").performClick()
+        composeRule.onNodeWithTag("settings-group-toggle-通用").performClick()
         composeRule.onNodeWithTag("theme-深色").performClick()
         assertEquals(AppTheme.DARK, bridge.savedTheme)
         assertEquals(AppTheme.DARK, state.theme)

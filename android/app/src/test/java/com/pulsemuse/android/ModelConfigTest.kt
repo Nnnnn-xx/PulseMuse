@@ -34,6 +34,7 @@ class ModelConfigTest {
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("settings-group-模型配置"))
+        composeRule.onNodeWithTag("settings-group-toggle-模型配置").performClick()
         composeRule.onNodeWithTag("provider-add").performClick()
 
         composeRule.onNodeWithTag("provider-name").performScrollTo().performTextInput("测试供应商")
@@ -80,6 +81,7 @@ class ModelConfigTest {
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("settings-group-模型配置"))
+        composeRule.onNodeWithTag("settings-group-toggle-模型配置").performClick()
         composeRule.onNodeWithTag("provider-add").performClick()
         composeRule.onNodeWithTag("provider-name").performScrollTo().performTextInput("失败供应商")
         composeRule.onNodeWithTag("provider-base-url").performScrollTo().performTextInput("http://127.0.0.1:9/v1")

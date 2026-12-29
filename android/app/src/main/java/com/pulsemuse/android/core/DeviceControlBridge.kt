@@ -10,7 +10,7 @@ interface DeviceControlBridge {
     fun snapshot(): ControlSnapshot
     fun setIntensity(percent: Int): Int
     fun stop()
-    fun connectDevice(address: String?, name: String)
+    fun connectDevice(address: String?, name: String, kind: String)
     fun reconnect()
     fun setMode(mode: Int)
     fun setHeat(on: Boolean)
@@ -31,8 +31,8 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
         control.stop()
     }
 
-    override fun connectDevice(address: String?, name: String) {
-        control.connectDevice(address, name)
+    override fun connectDevice(address: String?, name: String, kind: String) {
+        control.connectDevice(address, name, kind)
     }
 
     override fun reconnect() {

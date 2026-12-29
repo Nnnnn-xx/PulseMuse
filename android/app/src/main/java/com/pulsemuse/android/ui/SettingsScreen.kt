@@ -1,5 +1,6 @@
 package com.pulsemuse.android.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -76,21 +77,39 @@ fun SettingsScreen(state: AppState) {
 
 @Composable
 private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
+    var expanded by remember { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth().testTag("settings-group-${group.title}")) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(group.title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                group.summary,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            when (group.key) {
-                SettingsGroupKey.GENERAL -> ThemeSelector(state)
-                SettingsGroupKey.MODEL -> ModelConfigSection(state.ai)
-                SettingsGroupKey.WEBDAV -> WebDavSettings(state)
-                SettingsGroupKey.CONTROL -> SkillSettings(state)
-                SettingsGroupKey.SYSTEM_PROMPT -> SystemPromptSettings(state)
-                SettingsGroupKey.ABOUT -> AboutDetails(state)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .testTag("settings-group-toggle-${group.title}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(group.title, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        group.summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Text(
+                    if (expanded) "收起" else "展开",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (expanded) {
+                when (group.key) {
+                    SettingsGroupKey.GENERAL -> ThemeSelector(state)
+                    SettingsGroupKey.MODEL -> ModelConfigSection(state.ai)
+                    SettingsGroupKey.WEBDAV -> WebDavSettings(state)
+                    SettingsGroupKey.CONTROL -> SkillSettings(state)
+                    SettingsGroupKey.SYSTEM_PROMPT -> SystemPromptSettings(state)
+                    SettingsGroupKey.ABOUT -> AboutDetails(state)
+                }
             }
         }
     }

@@ -56,6 +56,7 @@ pub struct BleDevice {
 pub struct SavedDevice {
     pub address: Option<String>,
     pub name: String,
+    pub kind: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, uniffi::Record)]
@@ -319,6 +320,7 @@ impl AndroidControl {
         sound: Arc<dyn SoundCapture>,
         address: Option<String>,
         name: String,
+        kind: String,
     ) -> Self {
         let selection = DeviceSelection {
             address: address
@@ -329,7 +331,7 @@ impl AndroidControl {
             } else {
                 name.trim().to_string()
             },
-            kind: DeviceKind::TfRock,
+            kind: DeviceKind::parse(&kind).unwrap_or(DeviceKind::TfRock),
         };
         let core = ControlCore::new_idle(
             Arc::new(AndroidTransport(transport)),
@@ -433,9 +435,14 @@ impl AndroidControl {
         self.core.set_sensitivity(value)
     }
 
-    pub fn connect_device(&self, address: Option<String>, name: String) -> Result<(), ControlError> {
+    pub fn connect_device(
+        &self,
+        address: Option<String>,
+        name: String,
+        kind: String,
+    ) -> Result<(), ControlError> {
         self.core
-            .connect_device(address, name, "tfrock".to_string())
+            .connect_device(address, name, kind)
             .map(|_| ())
             .map_err(ControlError::InvalidInput)
     }
@@ -485,7 +492,14 @@ pub fn read_device_selection(data_dir: String) -> SavedDevice {
         .filter(|value| !value.is_empty())
         .unwrap_or("TF-ROCK")
         .to_string();
-    SavedDevice { address, name }
+    let kind = device
+        .and_then(|d| d.get("kind"))
+        .and_then(Value::as_str)
+        .and_then(|value| DeviceKind::parse(value).ok())
+        .unwrap_or(DeviceKind::TfRock)
+        .as_str()
+        .to_string();
+    SavedDevice { address, name, kind }
 }
 
 /// Persist the last selected device into `config.json` (`device` object).
@@ -494,6 +508,7 @@ pub fn save_device_selection(
     data_dir: String,
     address: Option<String>,
     name: String,
+    kind: String,
 ) -> Result<(), crate::ffi::CoreError> {
     let address = address
         .map(|value| value.trim().to_string())
@@ -503,11 +518,13 @@ pub fn save_device_selection(
     } else {
         name.trim().to_string()
     };
+    let kind = DeviceKind::parse(&kind)
+        .map_err(crate::ffi::CoreError::InvalidInput)?;
     let patch = serde_json::json!({
         "device": {
             "address": address,
             "name": name,
-            "kind": "tfrock",
+            "kind": kind.as_str(),
         }
     });
     crate::settings::update_config(

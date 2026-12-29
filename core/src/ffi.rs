@@ -56,6 +56,7 @@ impl AppTheme {
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
 pub enum CoreError {
     InvalidJson,
+    InvalidInput(String),
     Io,
     Ai(String),
     Sync { detail: String },
@@ -69,6 +70,7 @@ impl fmt::Display for CoreError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidJson => write!(f, "配置不是有效的 JSON 对象"),
+            Self::InvalidInput(message) => write!(f, "{message}"),
             Self::Io => write!(f, "读写配置失败"),
             Self::Ai(message) => write!(f, "{message}"),
             Self::Sync { detail } => write!(f, "{detail}"),
