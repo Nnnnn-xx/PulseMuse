@@ -226,6 +226,20 @@ impl AiCore {
             .map_err(ai_error)
     }
 
+    /// 使用「辅助写卡」角色配置的模型与思考强度生成或润色卡片。
+    pub fn assist_write(
+        &self,
+        kind: String,
+        name: String,
+        content: String,
+        request: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .assist_write(&kind, &name, &content, &request)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
     pub fn create_persona(
         &self,
         name: String,
