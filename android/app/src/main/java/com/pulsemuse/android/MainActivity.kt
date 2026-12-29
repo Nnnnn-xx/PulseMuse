@@ -42,7 +42,6 @@ class MainActivity : ComponentActivity() {
         DeviceControlRuntime.stopAction = { deviceController.stop() }
         DeviceControlRuntime.statusProvider = { deviceController.statusSummary() }
         state = AppState(coreBridge, deviceController, KeystoreSecureStorage(this))
-        state.onAppStart()
         setContent {
             val permissions = rememberBluetoothPermissionUi()
             val soundPermissions = rememberSoundPermissionUi()
@@ -51,7 +50,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        state.onAppExit()
         if (isFinishing) {
             DeviceControlRuntime.stopAction = null
             DeviceControlRuntime.statusProvider = null

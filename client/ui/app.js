@@ -219,6 +219,8 @@
   const aiSyncModelConfig = $("aiSyncModelConfig");
   const aiSyncSaveBtn = $("aiSyncSaveBtn");
   const aiSyncNowBtn = $("aiSyncNowBtn");
+  const aiSyncUploadBtn = $("aiSyncUploadBtn");
+  const aiSyncDownloadBtn = $("aiSyncDownloadBtn");
   const aiSyncStatus = $("aiSyncStatus");
   const newSessionModal = $("newSessionModal");
   const newSessionClose = $("newSessionClose");
@@ -390,9 +392,6 @@
   let aiSyncPasswordValue = "";
   let aiSyncReady = false;
   let aiSyncBusy = false;
-  let aiSyncPending = false;
-  let aiSyncTimer = null;
-  let aiSyncSuppress = false;
 
   for (let m = 1; m <= 10; m++) {
     const btn = document.createElement("button");
@@ -2969,7 +2968,6 @@
     }
     updateCompressionControls();
     void refreshUsage();
-    scheduleAutoSync();
   }
 
   async function refreshAi() {
@@ -3232,9 +3230,6 @@
       aiSyncPasswordValue = password || "";
       fillSyncForm();
       aiSyncReady = true;
-      if (aiSyncSettings.url && aiSyncPasswordValue) {
-        void runSync(false);
-      }
     } catch (err) {
       showAiSettingsError(errText(err));
     }
@@ -3256,21 +3251,8 @@
     hideAiSettingsError();
   }
 
-  function scheduleAutoSync() {
-    if (!aiSyncReady || aiSyncSuppress) return;
-    if (!aiSyncSettings.url || !aiSyncPasswordValue) return;
-    clearTimeout(aiSyncTimer);
-    aiSyncTimer = setTimeout(() => {
-      void runSync(false);
-    }, 1200);
-  }
-
-  async function runSync(saveForm) {
-    if (!api) return;
-    if (aiSyncBusy) {
-      aiSyncPending = true;
-      return;
-    }
+  async function runSync(saveForm, mode = "sync") {
+    if (!api || aiSyncBusy) return;
     if (saveForm) {
       try {
         await saveSyncForm();
@@ -3289,27 +3271,26 @@
     }
     aiSyncBusy = true;
     aiSyncNowBtn.disabled = true;
-    aiSyncStatus.textContent = "同步中…";
+    aiSyncUploadBtn.disabled = true;
+    aiSyncDownloadBtn.disabled = true;
+    aiSyncStatus.textContent = mode === "upload" ? "上传中…" : mode === "download" ? "下载中…" : "同步中…";
     hideAiSettingsError();
     try {
-      const result = await api.sync_now(aiSyncPasswordValue);
-      aiSyncStatus.textContent = (result && result.message) || "同步完成";
-      aiSyncSuppress = true;
-      try {
-        await refreshAi();
-      } finally {
-        aiSyncSuppress = false;
-      }
+      const result = mode === "upload"
+        ? await api.sync_upload(aiSyncPasswordValue)
+        : mode === "download"
+          ? await api.sync_download(aiSyncPasswordValue)
+          : await api.sync_now(aiSyncPasswordValue);
+      aiSyncStatus.textContent = (result && result.message) || "完成";
+      await refreshAi();
     } catch (err) {
       aiSyncStatus.textContent = "";
       showAiSettingsError(errText(err));
     } finally {
       aiSyncBusy = false;
       aiSyncNowBtn.disabled = false;
-      if (aiSyncPending) {
-        aiSyncPending = false;
-        scheduleAutoSync();
-      }
+      aiSyncUploadBtn.disabled = false;
+      aiSyncDownloadBtn.disabled = false;
     }
   }
 
@@ -3556,7 +3537,6 @@
     aiSyncSaveBtn.disabled = true;
     try {
       await saveSyncForm();
-      scheduleAutoSync();
     } catch (err) {
       showAiSettingsError(errText(err));
     } finally {
@@ -3565,7 +3545,15 @@
   });
 
   aiSyncNowBtn.addEventListener("click", () => {
-    void runSync(true);
+    void runSync(true, "sync");
+  });
+
+  aiSyncUploadBtn.addEventListener("click", () => {
+    void runSync(true, "upload");
+  });
+
+  aiSyncDownloadBtn.addEventListener("click", () => {
+    void runSync(true, "download");
   });
 
   aiProviderAdd.addEventListener("click", () => openProviderEditor(null));
@@ -4541,6 +4529,8 @@
       sync_get_password: () => invoke("sync_get_password"),
       sync_set_password: (password) => invoke("sync_set_password", { password }),
       sync_now: (syncPassword) => invoke("sync_now", { syncPassword }),
+      sync_upload: (syncPassword) => invoke("sync_upload", { syncPassword }),
+      sync_download: (syncPassword) => invoke("sync_download", { syncPassword }),
     };
   }
 

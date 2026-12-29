@@ -13,7 +13,7 @@ use serde_json::json;
 
 use crate::settings::{load_config, update_config};
 
-pub use engine::{sync_with_client, SyncReport};
+pub use engine::{sync_with_client, sync_with_client_mode, SyncMode, SyncReport};
 pub use webdav::{HttpWebDavClient, WebDav};
 
 fn default_true() -> bool {
@@ -101,6 +101,20 @@ pub fn test_connection(url: &str, username: &str, app_password: &str) -> Result<
 
 /// 使用 `config.json` 中的同步设置执行一次同步。
 pub fn sync_now(data_dir: &Path, password: &str) -> Result<SyncReport, String> {
+    sync_mode(data_dir, password, SyncMode::Merge)
+}
+
+/// 以本地为准上传到 WebDAV。
+pub fn sync_upload(data_dir: &Path, password: &str) -> Result<SyncReport, String> {
+    sync_mode(data_dir, password, SyncMode::Upload)
+}
+
+/// 以远端为准下载到本地。
+pub fn sync_download(data_dir: &Path, password: &str) -> Result<SyncReport, String> {
+    sync_mode(data_dir, password, SyncMode::Download)
+}
+
+fn sync_mode(data_dir: &Path, password: &str, mode: SyncMode) -> Result<SyncReport, String> {
     let config_path = data_dir.join("config.json");
     let settings = read_sync_settings(&config_path);
     if settings.url.trim().is_empty() {
@@ -110,5 +124,5 @@ pub fn sync_now(data_dir: &Path, password: &str) -> Result<SyncReport, String> {
         return Err("请先设置同步密码".to_string());
     }
     let client = HttpWebDavClient::new(&settings.url, &settings.username, &settings.app_password)?;
-    sync_with_client(data_dir, &config_path, password, &client, &settings)
+    sync_with_client_mode(data_dir, &config_path, password, &client, &settings, mode)
 }

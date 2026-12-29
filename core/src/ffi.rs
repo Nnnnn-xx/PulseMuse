@@ -599,6 +599,22 @@ pub fn sync_now(data_dir: String, sync_password: String) -> Result<SyncResult, C
     Ok(report.into_result())
 }
 
+/// 以本地为准上传到 WebDAV。
+#[uniffi::export]
+pub fn sync_upload(data_dir: String, sync_password: String) -> Result<SyncResult, CoreError> {
+    let report =
+        sync::sync_upload(&PathBuf::from(&data_dir), &sync_password).map_err(sync_error)?;
+    Ok(report.into_result())
+}
+
+/// 以远端为准下载到本地。
+#[uniffi::export]
+pub fn sync_download(data_dir: String, sync_password: String) -> Result<SyncResult, CoreError> {
+    let report =
+        sync::sync_download(&PathBuf::from(&data_dir), &sync_password).map_err(sync_error)?;
+    Ok(report.into_result())
+}
+
 /// 读取当前生效的 Skill 与系统提示词，以及内置默认值。
 #[uniffi::export]
 pub fn read_prompt_settings(data_dir: String) -> PromptSettings {

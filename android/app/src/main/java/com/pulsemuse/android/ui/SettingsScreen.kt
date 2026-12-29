@@ -231,7 +231,7 @@ private fun WebDavSettings(state: AppState) {
 
         Text("同步项", style = MaterialTheme.typography.labelLarge)
         Text(
-            "同步项和 WebDAV 连接信息需点击“保存配置”后生效；立即同步会使用当前填写内容。",
+            "同步项和 WebDAV 连接信息需点击“保存配置”后生效；同步、上传、下载都会使用当前填写内容，不会自动同步。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -271,13 +271,29 @@ private fun WebDavSettings(state: AppState) {
             testTag = "sync-item-model_config",
         ) { items = items.copy(modelConfig = it) }
 
-        Button(
-            onClick = {
-                state.syncNowWithSettings(url, username, appPassword, syncPassword, items)
-            },
-            enabled = !state.syncing,
-            modifier = Modifier.testTag("sync-now"),
-        ) { Text(if (state.syncing) "同步中…" else "立即同步") }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    state.syncNowWithSettings(url, username, appPassword, syncPassword, items)
+                },
+                enabled = !state.syncing,
+                modifier = Modifier.testTag("sync-now"),
+            ) { Text(if (state.syncing) "同步中…" else "同步") }
+            Button(
+                onClick = {
+                    state.uploadWithSettings(url, username, appPassword, syncPassword, items)
+                },
+                enabled = !state.syncing,
+                modifier = Modifier.testTag("sync-upload"),
+            ) { Text("上传") }
+            Button(
+                onClick = {
+                    state.downloadWithSettings(url, username, appPassword, syncPassword, items)
+                },
+                enabled = !state.syncing,
+                modifier = Modifier.testTag("sync-download"),
+            ) { Text("下载") }
+        }
         state.syncStatus?.let {
             Text(it, modifier = Modifier.testTag("sync-status"))
         }

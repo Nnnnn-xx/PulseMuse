@@ -75,6 +75,7 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     var connectionResult: String = "连接成功"
     var connectionError: CoreException? = null
     var syncCalls: Int = 0
+    var lastSyncMode: String? = null
     var lastSyncPassword: String? = null
     var savedSkill: Pair<String, String>? = null
     var savedSystemPrompt: String? = null
@@ -121,6 +122,23 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
 
     override fun syncNow(syncPassword: String): SyncResult {
         syncCalls++
+        lastSyncMode = "sync"
+        lastSyncPassword = syncPassword
+        syncError?.let { throw it }
+        return syncResult
+    }
+
+    override fun syncUpload(syncPassword: String): SyncResult {
+        syncCalls++
+        lastSyncMode = "upload"
+        lastSyncPassword = syncPassword
+        syncError?.let { throw it }
+        return syncResult
+    }
+
+    override fun syncDownload(syncPassword: String): SyncResult {
+        syncCalls++
+        lastSyncMode = "download"
         lastSyncPassword = syncPassword
         syncError?.let { throw it }
         return syncResult

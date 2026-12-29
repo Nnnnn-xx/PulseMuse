@@ -159,37 +159,33 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun autoSyncTriggersOnStartExitAndChanges() {
+    fun changesDoNotTriggerAutomaticSync() {
         val bridge = configuredBridge()
         val state = state(bridge, InMemorySecureStorage("sync-secret"))
 
-        state.onAppStart()
-        assertEquals(1, bridge.syncCalls)
-        state.onAppExit()
-        assertEquals(2, bridge.syncCalls)
         state.saveSyncSettings(
             "https://dav.example/root",
             "alice",
             "app-secret",
             defaultItems(),
         )
-        assertEquals(3, bridge.syncCalls)
         state.saveSkill("共享", "设备")
-        assertEquals(4, bridge.syncCalls)
         state.saveSystemPrompt("提示")
-        assertEquals(5, bridge.syncCalls)
+
+        assertEquals(0, bridge.syncCalls)
     }
 
     @Test
-    fun autoSyncSkippedWhenNotConfigured() {
-        val bridge = FakeCoreBridge()
-        val state = state(bridge, InMemorySecureStorage())
+    fun uploadAndDownloadButtonsUseManualModes() {
+        val bridge = configuredBridge()
+        val state = state(bridge, InMemorySecureStorage("sync-secret"))
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        state.onAppStart()
-        state.onAppExit()
-        state.saveSyncSettings("", "", "", defaultItems())
-
-        assertEquals(0, bridge.syncCalls)
+        openSettingsGroup("同步")
+        click("sync-upload")
+        assertEquals("upload", bridge.lastSyncMode)
+        click("sync-download")
+        assertEquals("download", bridge.lastSyncMode)
     }
 
     @Test
@@ -259,15 +255,14 @@ class SyncSettingsTest {
     }
 
     @Test
-    fun autoSyncTriggersAfterAiDataChanges() {
+    fun aiDataChangesDoNotTriggerAutomaticSync() {
         val bridge = configuredBridge()
         val state = state(bridge, InMemorySecureStorage("sync-secret"))
 
         state.ai.saveProvider(null, "供应商", "https://api.example/v1", "key", listOf("model"))
-        assertEquals(1, bridge.syncCalls)
         state.ai.savePersona(null, "人设", "内容", "")
-        assertEquals(2, bridge.syncCalls)
         state.ai.createSession("会话", 1, null, 1)
-        assertEquals(3, bridge.syncCalls)
+
+        assertEquals(0, bridge.syncCalls)
     }
 }

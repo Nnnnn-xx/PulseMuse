@@ -136,6 +136,35 @@ enum RemoteEntry {
     Present(Value),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncMode {
+    Merge,
+    Upload,
+    Download,
+}
+
+fn action_for(
+    mode: SyncMode,
+    local: Option<Value>,
+    remote: RemoteEntry,
+    base: Option<Value>,
+    key: &dyn Fn(&Value) -> Value,
+) -> MergeAction {
+    match mode {
+        SyncMode::Merge => merge_action(local, remote, base, key),
+        SyncMode::Upload => match (local, remote) {
+            (Some(value), _) => MergeAction::Push(Some(value)),
+            (None, RemoteEntry::Missing) => MergeAction::None,
+            (None, _) => MergeAction::Push(None),
+        },
+        SyncMode::Download => match remote {
+            RemoteEntry::Missing => MergeAction::None,
+            RemoteEntry::Tombstone => MergeAction::Pull(None),
+            RemoteEntry::Present(value) => MergeAction::Pull(Some(value)),
+        },
+    }
+}
+
 fn merge_action(
     local: Option<Value>,
     remote: RemoteEntry,
@@ -451,6 +480,7 @@ fn sync_item(
     local: Option<Value>,
     remote_payload: Option<&SyncPayload>,
     base: Option<Value>,
+    mode: SyncMode,
     data_dir: &Path,
     config_path: &Path,
     password: &str,
@@ -465,7 +495,7 @@ fn sync_item(
             None => RemoteEntry::Tombstone,
         },
     };
-    let action = merge_action(local.clone(), remote_entry, base, &|value| value.clone());
+    let action = action_for(mode, local.clone(), remote_entry, base, &|value| value.clone());
     match action {
         MergeAction::None => Ok(local),
         MergeAction::Push(content) => {
@@ -781,6 +811,7 @@ fn sync_kind(
     local_map: &BTreeMap<String, Value>,
     remote_map: &BTreeMap<String, Option<Value>>,
     key: &dyn Fn(&Value) -> Value,
+    mode: SyncMode,
     state: &mut SyncState,
     mut apply: impl FnMut(&str, MergeAction, Option<&Value>) -> Result<Option<Value>, String>,
 ) -> Result<(), String> {
@@ -801,7 +832,7 @@ fn sync_kind(
             Some(Some(value)) => RemoteEntry::Present(value.clone()),
         };
         let base = state.items.get(&state_key).and_then(|entry| entry.base.clone());
-        let action = merge_action(local.clone(), remote_entry, base, key);
+        let action = action_for(mode, local.clone(), remote_entry, base, key);
         let new_base = apply(&sync_id, action, local.as_ref())?;
         state.items.insert(state_key, ItemState { base: new_base });
     }
@@ -813,6 +844,7 @@ fn sync_session_kind(
     password: &str,
     client: &dyn WebDav,
     remote_sessions: &BTreeMap<String, Option<Value>>,
+    mode: SyncMode,
     state: &mut SyncState,
     report: &mut SyncReport,
 ) -> Result<(), String> {
@@ -827,6 +859,7 @@ fn sync_session_kind(
         &local_map,
         remote_sessions,
         &session::session_content_key,
+        mode,
         state,
         |sync_id, action, local| {
             apply_session_action(
@@ -842,6 +875,7 @@ fn sync_card_kind(
     password: &str,
     client: &dyn WebDav,
     remote_cards: &BTreeMap<String, Option<Value>>,
+    mode: SyncMode,
     state: &mut SyncState,
     report: &mut SyncReport,
 ) -> Result<(), String> {
@@ -856,6 +890,7 @@ fn sync_card_kind(
         &local_map,
         remote_cards,
         &card_content_key,
+        mode,
         state,
         |sync_id, action, local| {
             apply_card_action(
@@ -872,6 +907,24 @@ pub fn sync_with_client(
     password: &str,
     client: &dyn WebDav,
     settings: &SyncSettings,
+) -> Result<SyncReport, String> {
+    sync_with_client_mode(
+        data_dir,
+        config_path,
+        password,
+        client,
+        settings,
+        SyncMode::Merge,
+    )
+}
+
+pub fn sync_with_client_mode(
+    data_dir: &Path,
+    config_path: &Path,
+    password: &str,
+    client: &dyn WebDav,
+    settings: &SyncSettings,
+    mode: SyncMode,
 ) -> Result<SyncReport, String> {
     if password.trim().is_empty() {
         return Err("请先设置同步密码".to_string());
@@ -965,6 +1018,7 @@ pub fn sync_with_client(
                 local,
                 remote_payload,
                 base,
+                mode,
                 data_dir,
                 config_path,
                 password,
@@ -998,6 +1052,7 @@ pub fn sync_with_client(
                 password,
                 client,
                 &remote_map,
+                mode,
                 &mut state,
                 &mut report,
             )?;
@@ -1009,6 +1064,7 @@ pub fn sync_with_client(
                 password,
                 client,
                 &remote_sessions,
+                mode,
                 &mut state,
                 &mut report,
             )?;

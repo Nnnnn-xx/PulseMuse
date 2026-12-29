@@ -601,27 +601,50 @@ fn sync_set_password(password: String) -> Result<(), String> {
     secret::save_sync_password(&default_config_path(), &password)
 }
 
-#[tauri::command]
-async fn sync_now(sync_password: Option<String>) -> Result<Value, String> {
-    let password = sync_password
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| secret::load_sync_password(&default_config_path()));
-    if password.trim().is_empty() {
-        return Err("请先设置同步密码".into());
-    }
-    let report = tauri::async_runtime::spawn_blocking(move || {
-        sync::sync_now(&data_dir(), &password)
-    })
-    .await
-    .map_err(|e| format!("同步失败：{e}"))??;
-    Ok(json!({
+fn sync_report_json(report: sync::SyncReport) -> Value {
+    json!({
         "message": report.message(),
         "pushed": report.pushed,
         "pulled": report.pulled,
         "conflicts": report.conflicts,
         "deleted_local": report.deleted_local,
         "deleted_remote": report.deleted_remote,
-    }))
+    })
+}
+
+async fn run_sync_command(
+    sync_password: Option<String>,
+    mode: sync::SyncMode,
+) -> Result<Value, String> {
+    let password = sync_password
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| secret::load_sync_password(&default_config_path()));
+    if password.trim().is_empty() {
+        return Err("请先设置同步密码".into());
+    }
+    let report = tauri::async_runtime::spawn_blocking(move || match mode {
+        sync::SyncMode::Merge => sync::sync_now(&data_dir(), &password),
+        sync::SyncMode::Upload => sync::sync_upload(&data_dir(), &password),
+        sync::SyncMode::Download => sync::sync_download(&data_dir(), &password),
+    })
+    .await
+    .map_err(|e| format!("同步失败：{e}"))??;
+    Ok(sync_report_json(report))
+}
+
+#[tauri::command]
+async fn sync_now(sync_password: Option<String>) -> Result<Value, String> {
+    run_sync_command(sync_password, sync::SyncMode::Merge).await
+}
+
+#[tauri::command]
+async fn sync_upload(sync_password: Option<String>) -> Result<Value, String> {
+    run_sync_command(sync_password, sync::SyncMode::Upload).await
+}
+
+#[tauri::command]
+async fn sync_download(sync_password: Option<String>) -> Result<Value, String> {
+    run_sync_command(sync_password, sync::SyncMode::Download).await
 }
 
 /// 仅关闭主窗口才停止控制器（BLE 工作线程、声音与接口服务）；记忆表窗口关闭不影响主窗口与服务。
@@ -729,7 +752,9 @@ fn main() {
             sync_test_connection,
             sync_get_password,
             sync_set_password,
-            sync_now
+            sync_now,
+            sync_upload,
+            sync_download
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {

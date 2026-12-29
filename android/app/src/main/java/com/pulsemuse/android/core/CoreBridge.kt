@@ -21,7 +21,9 @@ import com.pulsemuse.core.saveSkill as ffiSaveSkill
 import com.pulsemuse.core.saveSyncSettings as ffiSaveSyncSettings
 import com.pulsemuse.core.saveSystemPrompt as ffiSaveSystemPrompt
 import com.pulsemuse.core.setTheme as ffiSetTheme
+import com.pulsemuse.core.syncDownload as ffiSyncDownload
 import com.pulsemuse.core.syncNow as ffiSyncNow
+import com.pulsemuse.core.syncUpload as ffiSyncUpload
 import com.pulsemuse.core.testWebdavConnection as ffiTestWebdavConnection
 import com.pulsemuse.core.updateConfigJson as ffiUpdateConfigJson
 
@@ -92,6 +94,8 @@ interface CoreBridge {
     fun saveSyncSettings(settings: SyncSettings)
     fun testWebdavConnection(url: String, username: String, appPassword: String): String
     fun syncNow(syncPassword: String): SyncResult
+    fun syncUpload(syncPassword: String): SyncResult
+    fun syncDownload(syncPassword: String): SyncResult
     fun readPromptSettings(): PromptSettings
     fun saveSkill(sharedSkill: String, skill: String)
     fun saveSystemPrompt(systemPrompt: String)
@@ -141,6 +145,10 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
         ffiTestWebdavConnection(url, username, appPassword)
 
     override fun syncNow(syncPassword: String): SyncResult = ffiSyncNow(dataDir, syncPassword)
+
+    override fun syncUpload(syncPassword: String): SyncResult = ffiSyncUpload(dataDir, syncPassword)
+
+    override fun syncDownload(syncPassword: String): SyncResult = ffiSyncDownload(dataDir, syncPassword)
 
     override fun readPromptSettings(): PromptSettings = ffiReadPromptSettings(dataDir)
 
