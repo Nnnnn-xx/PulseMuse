@@ -147,45 +147,52 @@ fun ControlScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("connected-hint"),
                     )
-                } else {
-                    Button(
-                        modifier = Modifier.testTag("scan-button"),
-                        enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
-                        onClick = { controller.scan() },
+                }
+                Button(
+                    modifier = Modifier.testTag("scan-button"),
+                    enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
+                    onClick = { controller.scan() },
+                ) {
+                    Text(
+                        when {
+                            state.scanning -> "扫描中…"
+                            state.connected -> "重新扫描"
+                            else -> "扫描设备"
+                        }
+                    )
+                }
+                state.scanError?.let { message ->
+                    Text(
+                        message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("scan-error"),
+                    )
+                }
+                state.devices.forEach { device ->
+                    val selected = device.address == state.selectedAddress
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("device-${device.address}")
+                            .clickable { controller.select(device) }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(if (state.scanning) "扫描中…" else "扫描设备")
-                    }
-                    state.scanError?.let { message ->
-                        Text(
-                            message,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.testTag("scan-error"),
+                        RadioButton(
+                            selected = selected,
+                            onClick = { controller.select(device) },
                         )
-                    }
-                    state.devices.forEach { device ->
-                        val selected = device.address == state.selectedAddress
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("device-${device.address}")
-                                .clickable { controller.select(device) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = { controller.select(device) },
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(device.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(device.name, style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
                         }
                     }
+                }
+                if (!state.connected) {
                     Button(
                         modifier = Modifier.testTag("connect-button"),
                         enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",

@@ -708,8 +708,7 @@
 
   function renderDeviceList() {
     deviceList.innerHTML = "";
-    const connected = state && state.phase === "connected";
-    if (connected || !discoveredDevices.length) {
+    if (!discoveredDevices.length) {
       deviceList.hidden = true;
       deviceConnectBtn.disabled = true;
       return;
@@ -4305,15 +4304,11 @@
 
     const connected = s.phase === "connected";
     const connecting = s.phase === "connecting";
-    deviceScanBtn.disabled = connected || connecting || deviceScanning;
-    deviceScanBtn.textContent = connected ? "已连接" : "扫描设备";
+    deviceScanBtn.disabled = connecting || deviceScanning;
+    deviceScanBtn.textContent = connected ? "重新扫描" : "扫描设备";
     deviceConnectBtn.hidden = connected;
     if (connecting) {
       deviceConnectBtn.disabled = true;
-    }
-    if (connected) {
-      discoveredDevices = [];
-      selectedDiscoveredAddress = null;
     }
     renderDeviceList();
     const soundOn = Boolean(s.sound_on);

@@ -109,7 +109,7 @@ class ControlScreenTest {
 
         composeRule.onNodeWithText("状态：已连接 · 电量 80%").assertIsDisplayed()
         composeRule.onNodeWithTag("connected-hint").assertIsDisplayed()
-        composeRule.onNodeWithTag("scan-button").assertDoesNotExist()
+        composeRule.onNodeWithTag("device-AA:BB").assertDoesNotExist()
         composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsEnabled().performClick()
         assertEquals(1, bridge.stopCalls)
