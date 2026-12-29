@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,12 +51,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AiState
 import com.pulsemuse.android.AppState
 import com.pulsemuse.android.ChatMessage
 import com.pulsemuse.android.SessionSummary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,9 +74,21 @@ fun AiScreen(state: AppState) {
     var showLibrary by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
+    var hudExpanded by rememberSaveable { mutableStateOf(false) }
+    var bottomBarHeight by remember { mutableStateOf(0.dp) }
+    val density = LocalDensity.current
 
     LaunchedEffect(Unit) {
         ai.ensureSession()
+    }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            state.device.refresh()
+            delay(300)
+        }
+    }
+    LaunchedEffect(ai.activeSessionId, ai.memoryRevision, ai.messages.size, ai.isStreaming) {
+        if (ai.activeSessionId != null) ai.loadDeviceHudMemory()
     }
 
     if (showMemory) {
@@ -81,7 +99,7 @@ fun AiScreen(state: AppState) {
     val activeSession = ai.snapshot.sessions.firstOrNull { it.id == ai.activeSessionId }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize().testTag("screen-ai")) {
+        Column(modifier = Modifier.fillMaxSize().imePadding().testTag("screen-ai")) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -148,75 +166,106 @@ fun AiScreen(state: AppState) {
                     }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
-                        .testTag("ai-messages"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp),
-                ) {
-                    items(ai.messages, key = { it.id }) { message ->
-                        MessageBubble(message)
-                    }
-                    if (ai.isStreaming) {
-                        item(key = "streaming") {
-                            MessageBubble(
-                                message = ChatMessage(
-                                    id = -1,
-                                    role = "assistant",
-                                    content = ai.streamingText ?: "",
-                                    isOpening = false,
-                                    hasControl = false,
-                                ),
-                                streaming = true,
+                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    val fullPanelMaxHeight = (maxHeight - bottomBarHeight).coerceAtLeast(120.dp)
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                                .testTag("ai-messages"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(vertical = 8.dp),
+                        ) {
+                            items(ai.messages, key = { it.id }) { message ->
+                                MessageBubble(message)
+                            }
+                            if (ai.isStreaming) {
+                                item(key = "streaming") {
+                                    MessageBubble(
+                                        message = ChatMessage(
+                                            id = -1,
+                                            role = "assistant",
+                                            content = ai.streamingText ?: "",
+                                            isOpening = false,
+                                            hasControl = false,
+                                        ),
+                                        streaming = true,
+                                    )
+                                }
+                            }
+                        }
+
+                        ai.chatError?.let { error ->
+                            Text(
+                                error,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .testTag("ai-chat-error"),
                             )
                         }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onSizeChanged {
+                                    bottomBarHeight = with(density) { it.height.toDp() }
+                                },
+                        ) {
+                            MiniDeviceStatusBar(
+                                controller = state.device,
+                                tables = ai.deviceHudTables,
+                                onClick = { hudExpanded = !hudExpanded },
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                OutlinedTextField(
+                                    value = input,
+                                    onValueChange = { input = it },
+                                    modifier = Modifier.weight(1f).testTag("ai-input"),
+                                    placeholder = { Text("输入消息…") },
+                                    maxLines = 4,
+                                )
+                                if (ai.isStreaming) {
+                                    TextButton(
+                                        onClick = { scope.launch { ai.stopGeneration() } },
+                                        modifier = Modifier.padding(start = 8.dp).testTag("ai-stop"),
+                                    ) {
+                                        Text("停止")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = {
+                                            val text = input
+                                            input = ""
+                                            scope.launch { ai.sendMessage(text) }
+                                        },
+                                        enabled = input.isNotBlank(),
+                                        modifier = Modifier.padding(start = 8.dp).testTag("ai-send"),
+                                    ) {
+                                        Text("发送")
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
 
-                ai.chatError?.let { error ->
-                    Text(
-                        error,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                            .testTag("ai-chat-error"),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = input,
-                        onValueChange = { input = it },
-                        modifier = Modifier.weight(1f).testTag("ai-input"),
-                        placeholder = { Text("输入消息…") },
-                        maxLines = 4,
-                    )
-                    if (ai.isStreaming) {
-                        TextButton(
-                            onClick = { scope.launch { ai.stopGeneration() } },
-                            modifier = Modifier.padding(start = 8.dp).testTag("ai-stop"),
-                        ) {
-                            Text("停止")
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                val text = input
-                                input = ""
-                                scope.launch { ai.sendMessage(text) }
-                            },
-                            enabled = input.isNotBlank(),
-                            modifier = Modifier.padding(start = 8.dp).testTag("ai-send"),
-                        ) {
-                            Text("发送")
-                        }
+                    if (hudExpanded) {
+                        FullDeviceStatusBar(
+                            controller = state.device,
+                            tables = ai.deviceHudTables,
+                            onCollapse = { hudExpanded = false },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = bottomBarHeight)
+                                .heightIn(max = fullPanelMaxHeight),
+                        )
                     }
                 }
             }
