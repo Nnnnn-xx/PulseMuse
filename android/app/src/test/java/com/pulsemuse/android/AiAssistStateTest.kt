@@ -53,4 +53,21 @@ class AiAssistStateTest {
         assertEquals("AI 辅助写卡失败", state.assistError)
         assertFalse(state.assistGenerating)
     }
+
+    @Test
+    fun failedRegenerationClearsPreviousPreview() {
+        val bridge = FakeCoreBridge()
+        val state = AiState(bridge)
+        bridge.ai.assistReplyName = "星野"
+        bridge.ai.assistReplyContent = "你是星野。"
+        runBlocking { state.assistWrite("persona", "", "", "写一个温柔的女仆") }
+        assertNotNull(state.assistResult)
+
+        bridge.ai.failAssist = true
+        val result = runBlocking { state.assistWrite("persona", "", "", "再写一个") }
+
+        assertNull(result)
+        assertNull(state.assistResult)
+        assertEquals("AI 辅助写卡失败", state.assistError)
+    }
 }

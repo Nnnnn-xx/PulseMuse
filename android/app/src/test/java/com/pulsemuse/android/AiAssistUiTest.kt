@@ -102,4 +102,25 @@ class AiAssistUiTest {
             },
         )
     }
+
+    @Test
+    fun saveFailureShowsErrorInAssistPanel() {
+        val bridge = FakeCoreBridge()
+        bridge.ai.assistReplyName = "星野"
+        bridge.ai.assistReplyContent = "你是星野。"
+        val state = openLibrary(bridge)
+
+        composeRule.onNodeWithTag("role-assist-open").performScrollTo().performClick()
+        composeRule.onNodeWithTag("assist-request").performScrollTo().performTextInput("写一个温柔的女仆")
+        composeRule.onNodeWithTag("assist-generate").performScrollTo().performClick()
+        composeRule.waitUntil(5_000) { state.ai.assistResult != null }
+
+        composeRule.onNodeWithTag("assist-result-name").performScrollTo().performTextClearance()
+        composeRule.onNodeWithTag("assist-save").performScrollTo().performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("assist-save-error").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("assist-save-error").assertIsDisplayed()
+        assertTrue(state.ai.snapshot.personas.none { it.name == "星野" })
+    }
 }

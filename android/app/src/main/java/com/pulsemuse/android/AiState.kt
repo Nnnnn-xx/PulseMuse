@@ -488,6 +488,7 @@ class AiState(private val bridge: CoreBridge) {
         if (assistGenerating) return null
         assistGenerating = true
         assistError = null
+        assistResult = null
         return try {
             val raw = withContext(Dispatchers.IO) {
                 ai.assistWrite(kind, name, content, request)

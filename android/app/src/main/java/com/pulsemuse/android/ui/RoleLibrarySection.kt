@@ -354,6 +354,14 @@ private fun AssistPanel(
                     modifier = Modifier.testTag("assist-error"),
                 )
             }
+            ai.libraryError?.let { error ->
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("assist-save-error"),
+                )
+            }
             Button(
                 onClick = {
                     scope.launch {
