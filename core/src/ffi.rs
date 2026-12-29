@@ -217,9 +217,86 @@ impl AiCore {
             .map_err(ai_error)
     }
 
+    pub fn create_persona(
+        &self,
+        name: String,
+        content: String,
+        opening: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .create_persona_with_opening(&name, &content, &opening)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn update_persona(
+        &self,
+        id: i64,
+        name: String,
+        content: String,
+        opening: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .update_persona_with_opening(id, &name, &content, &opening)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn delete_persona(&self, id: i64) -> Result<String, CoreError> {
+        self.service
+            .delete_persona(id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn create_worldbook(&self, name: String, content: String) -> Result<String, CoreError> {
+        self.service
+            .create_worldbook(&name, &content)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn update_worldbook(
+        &self,
+        id: i64,
+        name: String,
+        content: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .update_worldbook(id, &name, &content)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn delete_worldbook(&self, id: i64) -> Result<String, CoreError> {
+        self.service
+            .delete_worldbook(id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
     pub fn create_user_card(&self, name: String, content: String) -> Result<String, CoreError> {
         self.service
             .create_user_card(&name, &content)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn update_user_card(
+        &self,
+        id: i64,
+        name: String,
+        content: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .update_user_card(id, &name, &content)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn delete_user_card(&self, id: i64) -> Result<String, CoreError> {
+        self.service
+            .delete_user_card(id)
             .map(|value| value.to_string())
             .map_err(ai_error)
     }
@@ -233,6 +310,20 @@ impl AiCore {
     ) -> Result<String, CoreError> {
         self.service
             .create_session(name.as_deref(), persona_id, worldbook_id, user_card_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn rename_session(&self, id: i64, name: String) -> Result<String, CoreError> {
+        self.service
+            .rename_session(id, &name)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn delete_session(&self, id: i64) -> Result<String, CoreError> {
+        self.service
+            .delete_session(id)
             .map(|value| value.to_string())
             .map_err(ai_error)
     }

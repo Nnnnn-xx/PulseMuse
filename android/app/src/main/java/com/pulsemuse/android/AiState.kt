@@ -55,9 +55,21 @@ data class UserCardSummary(
     val content: String,
 )
 
+data class WorldbookSummary(
+    val id: Long,
+    val name: String,
+    val content: String,
+)
+
 data class SessionSummary(
     val id: Long,
     val name: String,
+    val personaId: Long,
+    val worldbookId: Long?,
+    val userCardId: Long?,
+    val personaName: String,
+    val worldbookName: String?,
+    val userCardName: String?,
 )
 
 data class AiSnapshot(
@@ -69,6 +81,7 @@ data class AiSnapshot(
         assist = RoleConfig(null, "low"),
     ),
     val personas: List<PersonaSummary> = emptyList(),
+    val worldbooks: List<WorldbookSummary> = emptyList(),
     val userCards: List<UserCardSummary> = emptyList(),
     val sessions: List<SessionSummary> = emptyList(),
 )
@@ -132,6 +145,13 @@ internal fun parseAiSnapshot(json: String): AiSnapshot {
             opening = obj.optStringOrEmpty("opening"),
         )
     }
+    val worldbooks = root.optJSONArray("worldbooks").objects().map { obj ->
+        WorldbookSummary(
+            id = obj.getLong("id"),
+            name = obj.optStringOrEmpty("name"),
+            content = obj.optStringOrEmpty("content"),
+        )
+    }
     val userCards = root.optJSONArray("user_cards").objects().map { obj ->
         UserCardSummary(
             id = obj.getLong("id"),
@@ -143,6 +163,12 @@ internal fun parseAiSnapshot(json: String): AiSnapshot {
         SessionSummary(
             id = obj.getLong("id"),
             name = obj.optStringOrEmpty("name"),
+            personaId = obj.optLong("persona_id"),
+            worldbookId = obj.optLongOrNull("worldbook_id"),
+            userCardId = obj.optLongOrNull("user_card_id"),
+            personaName = obj.optStringOrEmpty("persona_name"),
+            worldbookName = if (obj.isNull("worldbook_name")) null else obj.optString("worldbook_name"),
+            userCardName = if (obj.isNull("user_card_name")) null else obj.optString("user_card_name"),
         )
     }
     return AiSnapshot(
@@ -150,6 +176,7 @@ internal fun parseAiSnapshot(json: String): AiSnapshot {
         models = models,
         roles = roles,
         personas = personas,
+        worldbooks = worldbooks,
         userCards = userCards,
         sessions = sessions,
     )
@@ -193,6 +220,10 @@ class AiState(private val bridge: CoreBridge) {
     var isStreaming by mutableStateOf(false)
         private set
     var chatError by mutableStateOf<String?>(null)
+        private set
+    var sessionError by mutableStateOf<String?>(null)
+        private set
+    var libraryError by mutableStateOf<String?>(null)
         private set
 
     init {
@@ -286,8 +317,13 @@ class AiState(private val bridge: CoreBridge) {
 
     fun ensureSession() {
         refresh()
-        if (snapshot.sessions.isNotEmpty() && activeSessionId == null) {
-            selectSession(snapshot.sessions.last().id)
+        val sessions = snapshot.sessions
+        if (activeSessionId != null && sessions.none { it.id == activeSessionId }) {
+            activeSessionId = null
+            messages = emptyList()
+        }
+        if (sessions.isNotEmpty() && activeSessionId == null) {
+            selectSession(sessions.last().id)
         }
     }
 
@@ -315,13 +351,118 @@ class AiState(private val bridge: CoreBridge) {
         }
     }
 
+    fun createSession(
+        name: String?,
+        personaId: Long,
+        worldbookId: Long?,
+        userCardId: Long,
+    ): Boolean {
+        return try {
+            val updated = parseAiSnapshot(
+                ai.createSession(name?.trim()?.ifEmpty { null }, personaId, worldbookId, userCardId),
+            )
+            snapshot = updated
+            val sessionId = updated.sessions.maxByOrNull { it.id }?.id
+            if (sessionId != null) {
+                activeSessionId = sessionId
+                messages = parseMessages(ai.messagesJson(sessionId))
+            }
+            sessionError = null
+            chatError = null
+            true
+        } catch (error: CoreException) {
+            sessionError = coreErrorMessage(error, "创建会话失败")
+            false
+        }
+    }
+
+    fun renameSession(sessionId: Long, name: String): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(ai.renameSession(sessionId, name))
+            sessionError = null
+            true
+        } catch (error: CoreException) {
+            sessionError = coreErrorMessage(error, "重命名会话失败")
+            false
+        }
+    }
+
+    fun deleteSession(sessionId: Long): Boolean {
+        return try {
+            val updated = parseAiSnapshot(ai.deleteSession(sessionId))
+            snapshot = updated
+            if (activeSessionId == sessionId) {
+                activeSessionId = null
+                messages = emptyList()
+                val next = updated.sessions.lastOrNull()
+                if (next != null) selectSession(next.id)
+            }
+            sessionError = null
+            true
+        } catch (error: CoreException) {
+            sessionError = coreErrorMessage(error, "删除会话失败")
+            false
+        }
+    }
+
     fun selectSession(sessionId: Long) {
         activeSessionId = sessionId
         try {
             messages = parseMessages(ai.messagesJson(sessionId))
             chatError = null
+            sessionError = null
         } catch (error: CoreException) {
             chatError = coreErrorMessage(error, "读取消息失败")
+        }
+    }
+
+    fun savePersona(id: Long?, name: String, content: String, opening: String): Boolean =
+        libraryAction("保存人设卡失败") {
+            if (id == null) {
+                ai.createPersona(name, content, opening)
+            } else {
+                ai.updatePersona(id, name, content, opening)
+            }
+        }
+
+    fun deletePersona(id: Long): Boolean = libraryAction("删除人设卡失败") {
+        ai.deletePersona(id)
+    }
+
+    fun saveWorldbook(id: Long?, name: String, content: String): Boolean =
+        libraryAction("保存世界书失败") {
+            if (id == null) {
+                ai.createWorldbook(name, content)
+            } else {
+                ai.updateWorldbook(id, name, content)
+            }
+        }
+
+    fun deleteWorldbook(id: Long): Boolean = libraryAction("删除世界书失败") {
+        ai.deleteWorldbook(id)
+    }
+
+    fun saveUserCard(id: Long?, name: String, content: String): Boolean =
+        libraryAction("保存主角卡失败") {
+            if (id == null) {
+                ai.createUserCard(name, content)
+            } else {
+                ai.updateUserCard(id, name, content)
+            }
+        }
+
+    fun deleteUserCard(id: Long): Boolean = libraryAction("删除主角卡失败") {
+        ai.deleteUserCard(id)
+    }
+
+    private fun libraryAction(fallback: String, action: () -> String): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(action())
+            libraryError = null
+            true
+        } catch (error: CoreException) {
+            libraryError = coreErrorMessage(error, fallback)
+            false
         }
     }
 

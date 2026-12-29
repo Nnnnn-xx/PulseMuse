@@ -74,8 +74,11 @@ class FakeAiBridge : AiBridge {
 
     var nextProviderId = 1L
     var nextModelId = 1L
-    var nextUserCardId = 1L
+    var nextPersonaId = 2L
+    var nextWorldbookId = 2L
+    var nextUserCardId = 2L
     var nextSessionId = 1L
+    private val sessionMessages = mutableMapOf<Long, String>()
 
     val savedProviders = mutableListOf<ProviderSaveCall>()
     val deletedProviders = mutableListOf<Long>()
@@ -93,7 +96,7 @@ class FakeAiBridge : AiBridge {
     }
 
     private fun defaultState(): String =
-        """{"providers":[],"models":[],"roles":{"chat":{"model_id":null,"reasoning_effort":"low"},"memory":{"model_id":null,"reasoning_effort":"none"},"assist":{"model_id":null,"reasoning_effort":"low"}},"personas":[{"id":1,"name":"夏澄","content":"你是夏澄。","opening":"开场白"}],"user_cards":[],"sessions":[]}"""
+        """{"providers":[],"models":[],"roles":{"chat":{"model_id":null,"reasoning_effort":"low"},"memory":{"model_id":null,"reasoning_effort":"none"},"assist":{"model_id":null,"reasoning_effort":"low"}},"personas":[{"id":1,"name":"夏澄","content":"你是夏澄。","opening":"开场白"}],"worldbooks":[{"id":1,"name":"幻想世界","content":"魔法与冒险。"}],"user_cards":[{"id":1,"name":"我","content":"普通用户"}],"sessions":[]}"""
 
     private fun mutate(block: (JSONObject) -> Unit): String {
         val root = JSONObject(stateText)
@@ -239,16 +242,127 @@ class FakeAiBridge : AiBridge {
         root.put("roles", roles)
     }
 
-    override fun createUserCard(name: String, content: String): String = mutate { root ->
-        val cards = root.optJSONArray("user_cards") ?: JSONArray()
-        cards.put(
-            JSONObject()
-                .put("id", nextUserCardId++)
-                .put("name", name)
-                .put("content", content),
-        )
-        root.put("user_cards", cards)
+    override fun createPersona(name: String, content: String, opening: String): String {
+        requireCardFields(name, content, "人设卡")
+        return mutate { root ->
+            val cards = root.optJSONArray("personas") ?: JSONArray()
+            cards.put(
+                JSONObject()
+                    .put("id", nextPersonaId++)
+                    .put("name", name.trim())
+                    .put("content", content.trim())
+                    .put("opening", opening.trim()),
+            )
+            root.put("personas", cards)
+        }
     }
+
+    override fun updatePersona(id: Long, name: String, content: String, opening: String): String {
+        requireCardFields(name, content, "人设卡")
+        return updateCard("personas", id, "人设卡") { card ->
+            card.put("name", name.trim())
+            card.put("content", content.trim())
+            card.put("opening", opening.trim())
+        }
+    }
+
+    override fun deletePersona(id: Long): String = deleteCard("personas", "persona_id", id, "人设卡")
+
+    override fun createWorldbook(name: String, content: String): String {
+        requireCardFields(name, content, "世界书")
+        return mutate { root ->
+            val cards = root.optJSONArray("worldbooks") ?: JSONArray()
+            cards.put(
+                JSONObject()
+                    .put("id", nextWorldbookId++)
+                    .put("name", name.trim())
+                    .put("content", content.trim()),
+            )
+            root.put("worldbooks", cards)
+        }
+    }
+
+    override fun updateWorldbook(id: Long, name: String, content: String): String {
+        requireCardFields(name, content, "世界书")
+        return updateCard("worldbooks", id, "世界书") { card ->
+            card.put("name", name.trim())
+            card.put("content", content.trim())
+        }
+    }
+
+    override fun deleteWorldbook(id: Long): String = deleteCard("worldbooks", "worldbook_id", id, "世界书")
+
+    override fun createUserCard(name: String, content: String): String {
+        requireCardFields(name, content, "主角卡")
+        return mutate { root ->
+            val cards = root.optJSONArray("user_cards") ?: JSONArray()
+            cards.put(
+                JSONObject()
+                    .put("id", nextUserCardId++)
+                    .put("name", name.trim())
+                    .put("content", content.trim()),
+            )
+            root.put("user_cards", cards)
+        }
+    }
+
+    override fun updateUserCard(id: Long, name: String, content: String): String {
+        requireCardFields(name, content, "主角卡")
+        return updateCard("user_cards", id, "主角卡") { card ->
+            card.put("name", name.trim())
+            card.put("content", content.trim())
+        }
+    }
+
+    override fun deleteUserCard(id: Long): String = deleteCard("user_cards", "user_card_id", id, "主角卡")
+
+    private fun requireCardFields(name: String, content: String, label: String) {
+        if (name.isBlank()) throw CoreException.Ai("${label}名称不能为空")
+        if (content.isBlank()) throw CoreException.Ai("${label}内容不能为空")
+    }
+
+    private fun updateCard(
+        arrayKey: String,
+        id: Long,
+        label: String,
+        update: (JSONObject) -> Unit,
+    ): String = mutate { root ->
+        val cards = root.optJSONArray(arrayKey) ?: JSONArray()
+        var found = false
+        for (i in 0 until cards.length()) {
+            val card = cards.getJSONObject(i)
+            if (card.getLong("id") == id) {
+                update(card)
+                found = true
+            }
+        }
+        if (!found) throw CoreException.Ai("${label}不存在")
+        root.put(arrayKey, cards)
+    }
+
+    private fun deleteCard(arrayKey: String, refKey: String, id: Long, label: String): String =
+        mutate { root ->
+            val sessions = root.optJSONArray("sessions") ?: JSONArray()
+            var refs = 0
+            for (i in 0 until sessions.length()) {
+                val session = sessions.getJSONObject(i)
+                if (!session.isNull(refKey) && session.optLong(refKey) == id) refs++
+            }
+            if (refs > 0) throw CoreException.Ai("该${label}正被 ${refs} 个会话引用，无法删除")
+            val cards = root.optJSONArray(arrayKey) ?: JSONArray()
+            val kept = JSONArray()
+            var found = false
+            for (i in 0 until cards.length()) {
+                val card = cards.getJSONObject(i)
+                if (card.getLong("id") == id) {
+                    found = true
+                } else {
+                    kept.put(card)
+                }
+            }
+            if (!found) throw CoreException.Ai("${label}不存在")
+            root.put(arrayKey, kept)
+        }
 
     override fun createSession(
         name: String?,
@@ -256,47 +370,112 @@ class FakeAiBridge : AiBridge {
         worldbookId: Long?,
         userCardId: Long?,
     ): String {
+        if (userCardId == null) throw CoreException.Ai("请选择有效的主角卡")
         val sessionId = nextSessionId++
         val updated = mutate { root ->
+            val personas = root.optJSONArray("personas") ?: JSONArray()
+            var personaName: String? = null
+            var opening = ""
+            for (i in 0 until personas.length()) {
+                val persona = personas.getJSONObject(i)
+                if (persona.getLong("id") == personaId) {
+                    personaName = persona.optString("name")
+                    opening = persona.optString("opening")
+                }
+            }
+            if (personaName == null) throw CoreException.Ai("请选择有效的人设")
+            val worldbooks = root.optJSONArray("worldbooks") ?: JSONArray()
+            var worldbookName: String? = null
+            if (worldbookId != null) {
+                for (i in 0 until worldbooks.length()) {
+                    val worldbook = worldbooks.getJSONObject(i)
+                    if (worldbook.getLong("id") == worldbookId) {
+                        worldbookName = worldbook.optString("name")
+                    }
+                }
+                if (worldbookName == null) throw CoreException.Ai("所选世界书不存在")
+            }
+            val userCards = root.optJSONArray("user_cards") ?: JSONArray()
+            var userCardName: String? = null
+            for (i in 0 until userCards.length()) {
+                val card = userCards.getJSONObject(i)
+                if (card.getLong("id") == userCardId) {
+                    userCardName = card.optString("name")
+                }
+            }
+            if (userCardName == null) throw CoreException.Ai("所选主角卡不存在")
             val sessions = root.optJSONArray("sessions") ?: JSONArray()
             sessions.put(
                 JSONObject()
                     .put("id", sessionId)
-                    .put("name", name ?: "新会话")
+                    .put("name", name?.trim()?.ifEmpty { null } ?: "新会话")
                     .put("persona_id", personaId)
                     .put("worldbook_id", worldbookId ?: JSONObject.NULL)
-                    .put("user_card_id", userCardId ?: JSONObject.NULL),
+                    .put("user_card_id", userCardId)
+                    .put("persona_name", personaName)
+                    .put("worldbook_name", worldbookName ?: JSONObject.NULL)
+                    .put("user_card_name", userCardName),
             )
             root.put("sessions", sessions)
-        }
-        val root = JSONObject(updated)
-        val personas = root.optJSONArray("personas") ?: JSONArray()
-        var opening = ""
-        for (i in 0 until personas.length()) {
-            val persona = personas.getJSONObject(i)
-            if (persona.getLong("id") == personaId) {
-                opening = persona.optString("opening")
+            val messages = JSONArray()
+            if (opening.isNotBlank()) {
+                messages.put(
+                    JSONObject()
+                        .put("id", 1)
+                        .put("role", "assistant")
+                        .put("content", opening)
+                        .put("is_opening", true)
+                        .put("has_control", false),
+                )
             }
+            val json = JSONObject()
+                .put("session_id", sessionId)
+                .put("messages", messages)
+                .toString()
+            messagesJson = json
+            sessionMessages[sessionId] = json
         }
-        val messages = JSONArray()
-        if (opening.isNotBlank()) {
-            messages.put(
-                JSONObject()
-                    .put("id", 1)
-                    .put("role", "assistant")
-                    .put("content", opening)
-                    .put("is_opening", true)
-                    .put("has_control", false),
-            )
-        }
-        messagesJson = JSONObject()
-            .put("session_id", sessionId)
-            .put("messages", messages)
-            .toString()
         return updated
     }
 
-    override fun messagesJson(sessionId: Long): String = messagesJson
+    override fun renameSession(id: Long, name: String): String {
+        if (name.isBlank()) throw CoreException.Ai("会话名称不能为空")
+        return mutate { root ->
+            val sessions = root.optJSONArray("sessions") ?: JSONArray()
+            var found = false
+            for (i in 0 until sessions.length()) {
+                val session = sessions.getJSONObject(i)
+                if (session.getLong("id") == id) {
+                    session.put("name", name.trim())
+                    found = true
+                }
+            }
+            if (!found) throw CoreException.Ai("会话不存在")
+            root.put("sessions", sessions)
+        }
+    }
+
+    override fun deleteSession(id: Long): String {
+        sessionMessages.remove(id)
+        return mutate { root ->
+            val sessions = root.optJSONArray("sessions") ?: JSONArray()
+            val kept = JSONArray()
+            var found = false
+            for (i in 0 until sessions.length()) {
+                val session = sessions.getJSONObject(i)
+                if (session.getLong("id") == id) {
+                    found = true
+                } else {
+                    kept.put(session)
+                }
+            }
+            if (!found) throw CoreException.Ai("会话不存在")
+            root.put("sessions", kept)
+        }
+    }
+
+    override fun messagesJson(sessionId: Long): String =
+        sessionMessages[sessionId] ?: messagesJson
 
     override fun sendMessage(sessionId: Long, text: String, requestId: String): String {
         sentMessages += SentMessage(sessionId, text, requestId)
@@ -349,6 +528,7 @@ class FakeAiBridge : AiBridge {
         )
         root.put("messages", messages)
         messagesJson = root.toString()
+        sessionMessages[sessionId] = messagesJson
         return messagesJson
     }
 
