@@ -29,6 +29,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -187,14 +188,15 @@ fun MiniDeviceStatusBar(
                     strength = view.strength / 100.0,
                     active = view.active,
                     showGrid = false,
+                    showFrame = true,
                     dynamic = true,
                     history = history,
                     modifier = Modifier
-                        .weight(0.48f)
+                        .weight(0.34f)
                         .height(26.dp)
                         .testTag("device-status-waveform"),
                 )
-                Column(modifier = Modifier.weight(0.52f)) {
+                Column(modifier = Modifier.weight(0.66f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -206,19 +208,19 @@ fun MiniDeviceStatusBar(
                         ) {
                             Text(
                                 "强度",
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
                                 "${view.strength}",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.testTag("device-status-intensity"),
                             )
                         }
                         Text(
                             view.countdown,
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.testTag("device-status-countdown"),
                         )
@@ -426,6 +428,7 @@ private fun DeviceWaveform(
     strength: Double,
     active: Boolean,
     showGrid: Boolean = true,
+    showFrame: Boolean = false,
     dynamic: Boolean = false,
     history: WaveHistory? = null,
     modifier: Modifier = Modifier,
@@ -441,6 +444,18 @@ private fun DeviceWaveform(
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
+        if (showFrame) {
+            val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            drawRoundRect(
+                color = lineColor.copy(alpha = 0.04f),
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                color = lineColor.copy(alpha = 0.16f),
+                cornerRadius = corner,
+                style = Stroke(width = 1f),
+            )
+        }
         if (showGrid) {
             for (i in 1..4) {
                 val y = height * i / 5f
@@ -461,7 +476,7 @@ private fun DeviceWaveform(
             history?.samples ?: emptyList(),
             dynamic,
         )
-        if (points.isEmpty()) return@Canvas
+        if (points.isEmpty() || !active) return@Canvas
         val line = Path()
         val fill = Path()
         line.moveTo(points.first().x, points.first().y)
