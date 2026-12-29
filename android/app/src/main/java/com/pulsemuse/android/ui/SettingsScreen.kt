@@ -136,6 +136,11 @@ private fun WebDavSettings(state: AppState) {
         modifier = Modifier.padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Text(
+            "会在 WebDAV 地址下创建 PulseMuse 文件夹，所有同步文件都放在里面。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(
             value = url,
             onValueChange = { url = it },

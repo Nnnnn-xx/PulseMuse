@@ -620,7 +620,7 @@ fn http_webdav_client_tests_connection_and_round_trips_bytes() {
     assert_eq!(requests[3].0, "GET");
     assert_eq!(requests[0].2, "Basic dXNlcjpwYXNz");
     assert_eq!(
-        server.files.lock().unwrap().get("skill.enc"),
+        server.files.lock().unwrap().get("PulseMuse/skill.enc"),
         Some(&b"ciphertext".to_vec())
     );
 }

@@ -75,6 +75,17 @@ fn status_error(status: reqwest::StatusCode) -> String {
     }
 }
 
+pub const REMOTE_FOLDER: &str = "PulseMuse";
+
+fn scoped_base_url(url: &str) -> String {
+    let base = url.trim().trim_end_matches('/');
+    if base.ends_with(&format!("/{REMOTE_FOLDER}")) {
+        base.to_string()
+    } else {
+        format!("{base}/{REMOTE_FOLDER}")
+    }
+}
+
 /// 基于 HTTP 的 WebDAV 客户端。
 pub struct HttpWebDavClient {
     base_url: String,
@@ -98,7 +109,7 @@ impl HttpWebDavClient {
             .build()
             .map_err(|e| format!("初始化 WebDAV 客户端失败：{e}"))?;
         Ok(Self {
-            base_url: base.to_string(),
+            base_url: scoped_base_url(base).to_string(),
             username: username.trim().to_string(),
             app_password: app_password.to_string(),
             client,
@@ -244,5 +255,22 @@ impl WebDav for HttpWebDavClient {
             }
             Ok(names)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scopes_base_url_under_pulsemuse_folder() {
+        assert_eq!(
+            scoped_base_url("https://dav.example.com/remote/"),
+            "https://dav.example.com/remote/PulseMuse"
+        );
+        assert_eq!(
+            scoped_base_url("https://dav.example.com/remote/PulseMuse/"),
+            "https://dav.example.com/remote/PulseMuse"
+        );
     }
 }
