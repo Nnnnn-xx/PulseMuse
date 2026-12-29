@@ -33,6 +33,8 @@ class AppState(
     var theme: AppTheme by mutableStateOf(bridge.readTheme())
         private set
 
+    var aiDraftInput: String by mutableStateOf("")
+
     var themeError: String? by mutableStateOf(null)
         private set
 

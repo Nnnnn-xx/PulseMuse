@@ -69,7 +69,7 @@ import kotlinx.coroutines.launch
 fun AiScreen(state: AppState) {
     val ai = state.ai
     val scope = rememberCoroutineScope()
-    var input by rememberSaveable { mutableStateOf("") }
+    val input = state.aiDraftInput
     var showMemory by rememberSaveable { mutableStateOf(false) }
     var drawerOpen by remember { mutableStateOf(false) }
     var showNewSession by remember { mutableStateOf(false) }
@@ -254,7 +254,7 @@ fun AiScreen(state: AppState) {
                             ) {
                                 OutlinedTextField(
                                     value = input,
-                                    onValueChange = { input = it },
+                                    onValueChange = { state.aiDraftInput = it },
                                     modifier = Modifier.weight(1f).testTag("ai-input"),
                                     placeholder = { Text("输入消息…") },
                                     maxLines = 3,
@@ -270,7 +270,7 @@ fun AiScreen(state: AppState) {
                                     Button(
                                         onClick = {
                                             val text = input
-                                            input = ""
+                                            state.aiDraftInput = ""
                                             scope.launch { ai.sendMessage(text) }
                                         },
                                         enabled = input.isNotBlank() && !ai.memoryBusy,
