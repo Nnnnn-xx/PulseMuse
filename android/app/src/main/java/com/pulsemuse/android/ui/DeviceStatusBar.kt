@@ -569,10 +569,13 @@ internal fun waveformPoints(
         dynamic -> {
             val window = 300
             val offset = window - history.size
+            val phase = (System.nanoTime() / 1_000_000_000.0) * 6.0
             (0..count).map { i ->
                 val windowIndex = (i / count.toDouble() * (window - 1)).roundToInt()
                 val historyIndex = windowIndex - offset
-                if (historyIndex in history.indices) history[historyIndex].toDouble() else 0.0
+                val base = if (historyIndex in history.indices) history[historyIndex].toDouble() else 0.0
+                val oscillation = sin(phase + windowIndex * 0.05) * (0.02 + 0.04 * base)
+                (base + oscillation).coerceIn(0.0, 1.0)
             }
         }
         steps.isNotEmpty() -> {
