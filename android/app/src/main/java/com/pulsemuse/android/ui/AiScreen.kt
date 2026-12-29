@@ -161,7 +161,7 @@ fun AiScreen(state: AppState) {
                 }
             } else {
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    val fullPanelMaxHeight = (maxHeight - bottomBarHeight).coerceAtLeast(120.dp)
+                    val fullPanelMaxHeight = maxHeight.coerceAtLeast(120.dp)
                     Column(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             modifier = Modifier
