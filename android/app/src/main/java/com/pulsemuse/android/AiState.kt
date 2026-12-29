@@ -71,6 +71,9 @@ data class AiSnapshot(
     val personas: List<PersonaSummary> = emptyList(),
     val userCards: List<UserCardSummary> = emptyList(),
     val sessions: List<SessionSummary> = emptyList(),
+    val autoIntervalLayers: Int = 2,
+    val autoRefLayers: Int = 3,
+    val contextBudget: Long = 500000,
 )
 
 data class ChatMessage(
@@ -79,6 +82,56 @@ data class ChatMessage(
     val content: String,
     val isOpening: Boolean,
     val hasControl: Boolean,
+)
+
+data class MemoryColumn(
+    val name: String,
+    val type: String,
+    val required: Boolean,
+    val maxLen: Int?,
+    val defaultValue: String,
+    val format: String?,
+    val enumValues: List<String>,
+    val min: Long?,
+    val max: Long?,
+)
+
+data class MemoryTableSummary(
+    val id: String,
+    val name: String,
+    val rowCount: Int,
+    val singleRow: Boolean,
+    val injectionMode: String,
+    val injectionModeLabel: String,
+    val columns: List<MemoryColumn>,
+)
+
+data class MemoryTableDetail(
+    val id: String,
+    val name: String,
+    val singleRow: Boolean,
+    val uniqueKey: String,
+    val injectionMode: String,
+    val injectionModeLabel: String,
+    val rowCount: Int,
+    val columns: List<MemoryColumn>,
+    val rules: String,
+)
+
+data class MemoryRow(
+    val rowId: Long,
+    val fields: Map<String, String>,
+)
+
+data class MemoryScheduleState(
+    val state: String,
+    val pending: Boolean,
+    val processedLayers: Int,
+    val totalLayers: Int,
+    val unprocessedLayers: Int,
+    val autoIntervalLayers: Int,
+    val autoRefLayers: Int,
+    val lastError: String?,
 )
 
 private fun JSONArray?.objects(): List<JSONObject> {
@@ -152,6 +205,9 @@ internal fun parseAiSnapshot(json: String): AiSnapshot {
         personas = personas,
         userCards = userCards,
         sessions = sessions,
+        autoIntervalLayers = root.optInt("auto_interval_layers", 2),
+        autoRefLayers = root.optInt("auto_ref_layers", 3),
+        contextBudget = root.optLong("context_budget", 500000L),
     )
 }
 
@@ -166,6 +222,92 @@ internal fun parseMessages(json: String): List<ChatMessage> {
             hasControl = obj.optBoolean("has_control", false),
         )
     }
+}
+
+private fun JSONObject.optLongOrNullValue(key: String): Long? =
+    if (isNull(key)) null else optLong(key)
+
+private fun JSONObject.optIntOrNull(key: String): Int? =
+    if (isNull(key)) null else optInt(key)
+
+private fun cellText(value: Any?): String = when (value) {
+    null, JSONObject.NULL -> ""
+    is JSONObject, is JSONArray -> value.toString()
+    else -> value.toString()
+}
+
+private fun parseColumns(array: JSONArray?): List<MemoryColumn> =
+    array.objects().map { col ->
+        MemoryColumn(
+            name = col.optStringOrEmpty("name"),
+            type = col.optString("type", "text"),
+            required = col.optBoolean("required", false),
+            maxLen = col.optIntOrNull("max_len"),
+            defaultValue = cellText(col.opt("default")),
+            format = if (col.isNull("format")) null else col.optString("format"),
+            enumValues = col.optJSONArray("enum")?.let { enumArray ->
+                (0 until enumArray.length()).map { enumArray.optString(it) }
+            } ?: emptyList(),
+            min = col.optLongOrNullValue("min"),
+            max = col.optLongOrNullValue("max"),
+        )
+    }
+
+internal fun parseMemoryTables(json: String): List<MemoryTableSummary> {
+    val root = JSONObject(json)
+    return root.optJSONArray("tables").objects().map { table ->
+        MemoryTableSummary(
+            id = table.optStringOrEmpty("id"),
+            name = table.optStringOrEmpty("name"),
+            rowCount = table.optInt("row_count", 0),
+            singleRow = table.optBoolean("single_row", false),
+            injectionMode = table.optStringOrEmpty("injection_mode"),
+            injectionModeLabel = table.optStringOrEmpty("injection_mode_label"),
+            columns = parseColumns(table.optJSONArray("columns")),
+        )
+    }
+}
+
+internal fun parseMemoryTableDetail(json: String): MemoryTableDetail {
+    val root = JSONObject(json)
+    return MemoryTableDetail(
+        id = root.optStringOrEmpty("id"),
+        name = root.optStringOrEmpty("name"),
+        singleRow = root.optBoolean("single_row", false),
+        uniqueKey = root.optStringOrEmpty("unique_key"),
+        injectionMode = root.optStringOrEmpty("injection_mode"),
+        injectionModeLabel = root.optStringOrEmpty("injection_mode_label"),
+        rowCount = root.optInt("row_count", 0),
+        columns = parseColumns(root.optJSONArray("columns")),
+        rules = root.optStringOrEmpty("rules"),
+    )
+}
+
+internal fun parseMemoryRows(json: String): List<MemoryRow> {
+    val root = JSONObject(json)
+    return root.optJSONArray("rows").objects().map { row ->
+        val fields = linkedMapOf<String, String>()
+        row.keys().forEach { key ->
+            if (key != "row_id" && key != "updated_at" && key != "action") {
+                fields[key] = cellText(row.opt(key))
+            }
+        }
+        MemoryRow(rowId = row.getLong("row_id"), fields = fields)
+    }
+}
+
+internal fun parseMemoryScheduleState(json: String): MemoryScheduleState {
+    val root = JSONObject(json)
+    return MemoryScheduleState(
+        state = root.optString("state", "idle"),
+        pending = root.optBoolean("pending", false),
+        processedLayers = root.optInt("processed_layers", 0),
+        totalLayers = root.optInt("total_layers", 0),
+        unprocessedLayers = root.optInt("unprocessed_layers", 0),
+        autoIntervalLayers = root.optInt("auto_interval_layers", 2),
+        autoRefLayers = root.optInt("auto_ref_layers", 3),
+        lastError = if (root.isNull("last_error")) null else root.optString("last_error"),
+    )
 }
 
 internal fun coreErrorMessage(error: CoreException, fallback: String): String = when (error) {
@@ -193,6 +335,24 @@ class AiState(private val bridge: CoreBridge) {
     var isStreaming by mutableStateOf(false)
         private set
     var chatError by mutableStateOf<String?>(null)
+        private set
+    var memoryTables by mutableStateOf<List<MemoryTableSummary>>(emptyList())
+        private set
+    var selectedMemoryTableId by mutableStateOf<String?>(null)
+        private set
+    var memoryTableDetail by mutableStateOf<MemoryTableDetail?>(null)
+        private set
+    var memoryRows by mutableStateOf<List<MemoryRow>>(emptyList())
+        private set
+    var memoryError by mutableStateOf<String?>(null)
+        private set
+    var memoryStatus by mutableStateOf<String?>(null)
+        private set
+    var memorySchedule by mutableStateOf<MemoryScheduleState?>(null)
+        private set
+    var memoryRevision by mutableStateOf(0)
+        private set
+    var memoryUpdating by mutableStateOf(false)
         private set
 
     init {
@@ -284,6 +444,209 @@ class AiState(private val bridge: CoreBridge) {
         }
     }
 
+    fun saveMemorySettings(intervalLayers: Int, refLayers: Int, contextBudget: Long): Boolean {
+        if (intervalLayers < 1) {
+            configError = "自动整理间隔层数必须为不小于 1 的整数"
+            return false
+        }
+        if (refLayers < 1) {
+            configError = "整理参考层数必须为不小于 1 的整数"
+            return false
+        }
+        if (contextBudget <= 0) {
+            configError = "上下文预算必须为正整数（tokens）"
+            return false
+        }
+        return try {
+            ai.setMemorySchedule(intervalLayers.toLong(), refLayers.toLong())
+            snapshot = parseAiSnapshot(ai.setContextBudget(contextBudget))
+            configError = null
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "保存记忆设置失败")
+            refresh()
+            false
+        }
+    }
+
+    fun loadMemoryTables() {
+        val sessionId = activeSessionId ?: run {
+            memoryTables = emptyList()
+            selectedMemoryTableId = null
+            memoryTableDetail = null
+            memoryRows = emptyList()
+            memorySchedule = null
+            return
+        }
+        try {
+            val tables = parseMemoryTables(ai.memoryListTables(sessionId))
+            memoryTables = tables
+            val selected = selectedMemoryTableId?.takeIf { id -> tables.any { it.id == id } }
+                ?: tables.firstOrNull()?.id
+            selectedMemoryTableId = selected
+            memorySchedule = parseMemoryScheduleState(ai.memoryScheduleState(sessionId))
+            if (selected != null) {
+                loadMemoryTable(selected)
+            } else {
+                memoryTableDetail = null
+                memoryRows = emptyList()
+            }
+            memoryError = null
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "读取记忆表失败")
+        }
+    }
+
+    fun selectMemoryTable(tableId: String) {
+        selectedMemoryTableId = tableId
+        loadMemoryTable(tableId)
+    }
+
+    private fun loadMemoryTable(tableId: String) {
+        val sessionId = activeSessionId ?: return
+        try {
+            val detail = parseMemoryTableDetail(ai.memoryDescribeTable(sessionId, tableId))
+            val rows = parseMemoryRows(ai.memoryTableRows(sessionId, tableId))
+            memoryTableDetail = detail
+            memoryRows = rows
+            memoryTables = memoryTables.map { table ->
+                if (table.id == tableId) {
+                    table.copy(
+                        rowCount = detail.rowCount,
+                        injectionMode = detail.injectionMode,
+                        injectionModeLabel = detail.injectionModeLabel,
+                    )
+                } else {
+                    table
+                }
+            }
+            memoryError = null
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "读取记忆表失败")
+        }
+    }
+
+    fun refreshMemory() {
+        loadMemoryTables()
+    }
+
+    fun saveMemoryRow(rowId: Long, values: Map<String, String>): Boolean {
+        val sessionId = activeSessionId ?: return false
+        val tableId = selectedMemoryTableId ?: return false
+        val detail = memoryTableDetail ?: return false
+        return try {
+            val row = JSONObject().put("row_id", rowId)
+            detail.columns.forEach { column ->
+                row.put(column.name, typedMemoryValue(values[column.name].orEmpty(), column))
+            }
+            val rowsJson = JSONArray().put(row).toString()
+            ai.memoryUpsertRows(sessionId, tableId, rowsJson)
+            loadMemoryTable(tableId)
+            memoryStatus = "已保存：${detail.name}"
+            memoryError = null
+            true
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "保存记忆表失败")
+            false
+        }
+    }
+
+    fun addMemoryRow(values: Map<String, String>): Boolean {
+        val sessionId = activeSessionId ?: return false
+        val tableId = selectedMemoryTableId ?: return false
+        val detail = memoryTableDetail ?: return false
+        return try {
+            val row = JSONObject()
+            detail.columns.forEach { column ->
+                row.put(column.name, typedMemoryValue(values[column.name].orEmpty(), column))
+            }
+            val rowsJson = JSONArray().put(row).toString()
+            ai.memoryInsertRows(sessionId, tableId, rowsJson)
+            loadMemoryTable(tableId)
+            memoryStatus = "已新增行：${detail.name}"
+            memoryError = null
+            true
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "新增记忆表行失败")
+            false
+        }
+    }
+
+    fun deleteMemoryRow(rowId: Long): Boolean {
+        val sessionId = activeSessionId ?: return false
+        val tableId = selectedMemoryTableId ?: return false
+        val detail = memoryTableDetail ?: return false
+        return try {
+            ai.memoryDeleteRows(sessionId, tableId, listOf(rowId))
+            loadMemoryTable(tableId)
+            memoryStatus = "已删除第 $rowId 行"
+            memoryError = null
+            true
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "删除记忆表行失败")
+            false
+        }
+    }
+
+    fun setMemoryInjectionMode(mode: String): Boolean {
+        val sessionId = activeSessionId ?: return false
+        val tableId = selectedMemoryTableId ?: return false
+        return try {
+            ai.memorySetInjectionMode(sessionId, tableId, mode)
+            loadMemoryTable(tableId)
+            memoryStatus = "注入方式已保存"
+            memoryError = null
+            true
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "保存注入方式失败")
+            false
+        }
+    }
+
+    suspend fun updateMemoryNow() {
+        val sessionId = activeSessionId ?: return
+        if (memoryUpdating) return
+        memoryUpdating = true
+        memoryStatus = "正在整理记忆…"
+        memoryError = null
+        val requestId = "android-memory-${System.currentTimeMillis()}-${requestCounter++}"
+        try {
+            withContext(Dispatchers.IO) {
+                ai.updateMemoryNow(sessionId, requestId)
+            }
+            memoryStatus = "记忆整理完成"
+            memoryRevision += 1
+            loadMemoryTables()
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "记忆整理失败")
+            memoryStatus = null
+        } finally {
+            memoryUpdating = false
+        }
+    }
+
+    suspend fun skipPendingMemoryUpdate() {
+        val sessionId = activeSessionId ?: return
+        try {
+            withContext(Dispatchers.IO) { ai.skipPendingMemoryUpdate(sessionId) }
+            memoryStatus = "已跳过待整理记忆"
+            memoryError = null
+            loadMemoryTables()
+        } catch (error: CoreException) {
+            memoryError = coreErrorMessage(error, "跳过记忆整理失败")
+        }
+    }
+
+    private fun typedMemoryValue(raw: String, column: MemoryColumn): Any {
+        if (column.type == "int") {
+            val trimmed = raw.trim()
+            if (trimmed.matches(Regex("-?\\d+"))) {
+                trimmed.toLongOrNull()?.let { return it }
+            }
+        }
+        return raw
+    }
+
     fun ensureSession() {
         refresh()
         if (snapshot.sessions.isNotEmpty() && activeSessionId == null) {
@@ -317,6 +680,12 @@ class AiState(private val bridge: CoreBridge) {
 
     fun selectSession(sessionId: Long) {
         activeSessionId = sessionId
+        memoryTables = emptyList()
+        selectedMemoryTableId = null
+        memoryTableDetail = null
+        memoryRows = emptyList()
+        memorySchedule = null
+        memoryError = null
         try {
             messages = parseMessages(ai.messagesJson(sessionId))
             chatError = null
@@ -396,6 +765,31 @@ class AiState(private val bridge: CoreBridge) {
                     chatError = event.optString("message").ifBlank { "生成失败" }
                     streamingText = null
                     isStreaming = false
+                }
+                "memory_update_started" -> {
+                    memoryStatus = "正在整理记忆…"
+                }
+                "memory_update_succeeded" -> {
+                    memoryStatus = "记忆整理完成"
+                    memoryError = null
+                    if (event.optLong("session_id") == activeSessionId) memoryRevision += 1
+                }
+                "memory_update_failed" -> {
+                    memoryError = event.optString("message").ifBlank { "记忆整理失败" }
+                    memoryStatus = null
+                }
+                "compression_started" -> {
+                    val attempt = event.optInt("attempt", 1)
+                    memoryStatus = "正在压缩记忆表…（第 $attempt/2 次）"
+                }
+                "compression_succeeded" -> {
+                    memoryStatus = "记忆表压缩完成"
+                    memoryError = null
+                    if (event.optLong("session_id") == activeSessionId) memoryRevision += 1
+                }
+                "compression_failed" -> {
+                    memoryError = event.optString("message").ifBlank { "压缩记忆表失败" }
+                    memoryStatus = null
                 }
             }
         } catch (_: Exception) {

@@ -50,6 +50,19 @@ interface AiBridge {
     fun sendMessage(sessionId: Long, text: String, requestId: String): String
     fun regenerateLast(sessionId: Long, requestId: String): String
     fun stopGeneration(sessionId: Long): String
+    fun setMemorySchedule(autoIntervalLayers: Long, autoRefLayers: Long): String
+    fun setContextBudget(budget: Long): String
+    fun memoryListTables(sessionId: Long): String
+    fun memoryDescribeTable(sessionId: Long, tableId: String): String
+    fun memoryTableRows(sessionId: Long, tableId: String): String
+    fun memoryUpsertRows(sessionId: Long, tableId: String, rowsJson: String): String
+    fun memoryInsertRows(sessionId: Long, tableId: String, rowsJson: String): String
+    fun memoryDeleteRows(sessionId: Long, tableId: String, rowIds: List<Long>): String
+    fun memorySetInjectionMode(sessionId: Long, tableId: String, mode: String): String
+    fun memoryScheduleState(sessionId: Long): String
+    fun updateMemoryNow(sessionId: Long, requestId: String): String
+    fun skipPendingMemoryUpdate(sessionId: Long): String
+    fun retryMemoryUpdate(sessionId: Long, requestId: String): String
 }
 
 /** Kotlin seam over the Rust core; tests substitute a fake implementation. */
@@ -159,4 +172,41 @@ private class UniffiAiBridge(private val core: AiCore) : AiBridge {
         core.regenerateLast(sessionId, requestId)
 
     override fun stopGeneration(sessionId: Long): String = core.stopGeneration(sessionId)
+
+    override fun setMemorySchedule(autoIntervalLayers: Long, autoRefLayers: Long): String =
+        core.setMemorySchedule(autoIntervalLayers, autoRefLayers)
+
+    override fun setContextBudget(budget: Long): String = core.setContextBudget(budget)
+
+    override fun memoryListTables(sessionId: Long): String = core.memoryListTables(sessionId)
+
+    override fun memoryDescribeTable(sessionId: Long, tableId: String): String =
+        core.memoryDescribeTable(sessionId, tableId)
+
+    override fun memoryTableRows(sessionId: Long, tableId: String): String =
+        core.memoryTableRows(sessionId, tableId)
+
+    override fun memoryUpsertRows(sessionId: Long, tableId: String, rowsJson: String): String =
+        core.memoryUpsertRows(sessionId, tableId, rowsJson)
+
+    override fun memoryInsertRows(sessionId: Long, tableId: String, rowsJson: String): String =
+        core.memoryInsertRows(sessionId, tableId, rowsJson)
+
+    override fun memoryDeleteRows(sessionId: Long, tableId: String, rowIds: List<Long>): String =
+        core.memoryDeleteRows(sessionId, tableId, rowIds)
+
+    override fun memorySetInjectionMode(sessionId: Long, tableId: String, mode: String): String =
+        core.memorySetInjectionMode(sessionId, tableId, mode)
+
+    override fun memoryScheduleState(sessionId: Long): String =
+        core.memoryScheduleState(sessionId)
+
+    override fun updateMemoryNow(sessionId: Long, requestId: String): String =
+        core.updateMemoryNow(sessionId, requestId)
+
+    override fun skipPendingMemoryUpdate(sessionId: Long): String =
+        core.skipPendingMemoryUpdate(sessionId)
+
+    override fun retryMemoryUpdate(sessionId: Long, requestId: String): String =
+        core.retryMemoryUpdate(sessionId, requestId)
 }

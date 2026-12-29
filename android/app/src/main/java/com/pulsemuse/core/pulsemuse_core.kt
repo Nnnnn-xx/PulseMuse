@@ -865,21 +865,47 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_get_state_json(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_delete_rows(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_describe_table(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_insert_rows(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_list_tables(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_schedule_state(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_set_injection_mode(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_table_rows(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_memory_upsert_rows(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_messages_json(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_regenerate_last(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_remove_model(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_retry_memory_update(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_save_provider(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_send_message(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_set_context_budget(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_set_memory_schedule(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_set_reasoning_effort(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_set_roles_json(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_skip_pending_memory_update(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_stop_generation(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_update_memory_now(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aieventlistener_on_event(
     ): Int
@@ -975,21 +1001,47 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_get_state_json(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_delete_rows(`ptr`: Long,`sessionId`: Long,`tableId`: RustBuffer.ByValue,`rowIds`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_describe_table(`ptr`: Long,`sessionId`: Long,`tableId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_insert_rows(`ptr`: Long,`sessionId`: Long,`tableId`: RustBuffer.ByValue,`rowsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_list_tables(`ptr`: Long,`sessionId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_schedule_state(`ptr`: Long,`sessionId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_set_injection_mode(`ptr`: Long,`sessionId`: Long,`tableId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_table_rows(`ptr`: Long,`sessionId`: Long,`tableId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_memory_upsert_rows(`ptr`: Long,`sessionId`: Long,`tableId`: RustBuffer.ByValue,`rowsJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_messages_json(`ptr`: Long,`sessionId`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_regenerate_last(`ptr`: Long,`sessionId`: Long,`requestId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_remove_model(`ptr`: Long,`id`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_retry_memory_update(`ptr`: Long,`sessionId`: Long,`requestId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_save_provider(`ptr`: Long,`id`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`baseUrl`: RustBuffer.ByValue,`apiKey`: RustBuffer.ByValue,`models`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_send_message(`ptr`: Long,`sessionId`: Long,`text`: RustBuffer.ByValue,`requestId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_set_context_budget(`ptr`: Long,`budget`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_set_memory_schedule(`ptr`: Long,`autoIntervalLayers`: Long,`autoRefLayers`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_set_reasoning_effort(`ptr`: Long,`effort`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_set_roles_json(`ptr`: Long,`rolesJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_skip_pending_memory_update(`ptr`: Long,`sessionId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_stop_generation(`ptr`: Long,`sessionId`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_aicore_update_memory_now(`ptr`: Long,`sessionId`: Long,`requestId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_clone_aieventlistener(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
@@ -1289,6 +1341,30 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_get_state_json() and 0xFFFF) != 59570) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_delete_rows() and 0xFFFF) != 50062) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_describe_table() and 0xFFFF) != 48341) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_insert_rows() and 0xFFFF) != 18091) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_list_tables() and 0xFFFF) != 28097) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_schedule_state() and 0xFFFF) != 5710) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_set_injection_mode() and 0xFFFF) != 12745) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_table_rows() and 0xFFFF) != 10375) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_memory_upsert_rows() and 0xFFFF) != 3106) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_messages_json() and 0xFFFF) != 7857) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1298,10 +1374,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_remove_model() and 0xFFFF) != 31532) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_retry_memory_update() and 0xFFFF) != 53228) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_save_provider() and 0xFFFF) != 26688) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_send_message() and 0xFFFF) != 42173) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_set_context_budget() and 0xFFFF) != 26846) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_set_memory_schedule() and 0xFFFF) != 25957) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_set_reasoning_effort() and 0xFFFF) != 16107) {
@@ -1310,7 +1395,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_set_roles_json() and 0xFFFF) != 36909) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_skip_pending_memory_update() and 0xFFFF) != 33746) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_stop_generation() and 0xFFFF) != 63747) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_update_memory_now() and 0xFFFF) != 61336) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aieventlistener_on_event() and 0xFFFF) != 49385) {
@@ -1940,21 +2031,47 @@ public interface AiCoreInterface {
     
     fun `getStateJson`(): kotlin.String
     
+    fun `memoryDeleteRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `rowIds`: List<kotlin.Long>): kotlin.String
+    
+    fun `memoryDescribeTable`(`sessionId`: kotlin.Long, `tableId`: kotlin.String): kotlin.String
+    
+    fun `memoryInsertRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `rowsJson`: kotlin.String): kotlin.String
+    
+    fun `memoryListTables`(`sessionId`: kotlin.Long): kotlin.String
+    
+    fun `memoryScheduleState`(`sessionId`: kotlin.Long): kotlin.String
+    
+    fun `memorySetInjectionMode`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `mode`: kotlin.String): kotlin.String
+    
+    fun `memoryTableRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String): kotlin.String
+    
+    fun `memoryUpsertRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `rowsJson`: kotlin.String): kotlin.String
+    
     fun `messagesJson`(`sessionId`: kotlin.Long): kotlin.String
     
     fun `regenerateLast`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String
     
     fun `removeModel`(`id`: kotlin.Long): kotlin.String
     
+    fun `retryMemoryUpdate`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String
+    
     fun `saveProvider`(`id`: kotlin.Long?, `name`: kotlin.String, `baseUrl`: kotlin.String, `apiKey`: kotlin.String, `models`: List<kotlin.String>): kotlin.String
     
     fun `sendMessage`(`sessionId`: kotlin.Long, `text`: kotlin.String, `requestId`: kotlin.String): kotlin.String
+    
+    fun `setContextBudget`(`budget`: kotlin.Long): kotlin.String
+    
+    fun `setMemorySchedule`(`autoIntervalLayers`: kotlin.Long, `autoRefLayers`: kotlin.Long): kotlin.String
     
     fun `setReasoningEffort`(`effort`: kotlin.String): kotlin.String
     
     fun `setRolesJson`(`rolesJson`: kotlin.String): kotlin.String
     
+    fun `skipPendingMemoryUpdate`(`sessionId`: kotlin.Long): kotlin.String
+    
     fun `stopGeneration`(`sessionId`: kotlin.Long): kotlin.String
+    
+    fun `updateMemoryNow`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String
     
     companion object
 }
@@ -2138,6 +2255,136 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
     
 
     
+    @Throws(CoreException::class)override fun `memoryDeleteRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `rowIds`: List<kotlin.Long>): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_delete_rows(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`tableId`),
+        FfiConverterSequenceLong.lower(`rowIds`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memoryDescribeTable`(`sessionId`: kotlin.Long, `tableId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_describe_table(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`tableId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memoryInsertRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `rowsJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_insert_rows(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`tableId`),
+        FfiConverterString.lower(`rowsJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memoryListTables`(`sessionId`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_list_tables(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memoryScheduleState`(`sessionId`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_schedule_state(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memorySetInjectionMode`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `mode`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_set_injection_mode(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`tableId`),
+        FfiConverterString.lower(`mode`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memoryTableRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_table_rows(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`tableId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `memoryUpsertRows`(`sessionId`: kotlin.Long, `tableId`: kotlin.String, `rowsJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_memory_upsert_rows(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`tableId`),
+        FfiConverterString.lower(`rowsJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)override fun `messagesJson`(`sessionId`: kotlin.Long): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2184,6 +2431,22 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
     
 
     
+    @Throws(CoreException::class)override fun `retryMemoryUpdate`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_retry_memory_update(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`requestId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)override fun `saveProvider`(`id`: kotlin.Long?, `name`: kotlin.String, `baseUrl`: kotlin.String, `apiKey`: kotlin.String, `models`: List<kotlin.String>): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2213,6 +2476,37 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
         FfiConverterLong.lower(`sessionId`),
         FfiConverterString.lower(`text`),
         FfiConverterString.lower(`requestId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `setContextBudget`(`budget`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_set_context_budget(
+        it,
+        
+        FfiConverterLong.lower(`budget`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `setMemorySchedule`(`autoIntervalLayers`: kotlin.Long, `autoRefLayers`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_set_memory_schedule(
+        it,
+        
+        FfiConverterLong.lower(`autoIntervalLayers`),
+        FfiConverterLong.lower(`autoRefLayers`),_status)
 }
     }
     )
@@ -2250,6 +2544,21 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
     
 
     
+    @Throws(CoreException::class)override fun `skipPendingMemoryUpdate`(`sessionId`: kotlin.Long): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_skip_pending_memory_update(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(CoreException::class)override fun `stopGeneration`(`sessionId`: kotlin.Long): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2258,6 +2567,22 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
         it,
         
         FfiConverterLong.lower(`sessionId`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(CoreException::class)override fun `updateMemoryNow`(`sessionId`: kotlin.Long, `requestId`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_update_memory_now(
+        it,
+        
+        FfiConverterLong.lower(`sessionId`),
+        FfiConverterString.lower(`requestId`),_status)
 }
     }
     )
@@ -5549,6 +5874,34 @@ public object FfiConverterOptionalTypeBleStatus: FfiConverterRustBuffer<BleStatu
         } else {
             buf.put(1)
             FfiConverterTypeBleStatus.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>> {
+    override fun read(buf: ByteBuffer): List<kotlin.Long> {
+        val len = buf.getInt()
+        return List<kotlin.Long>(len) {
+            FfiConverterLong.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.Long>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterLong.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.Long>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterLong.write(it, buf)
         }
     }
 }

@@ -123,6 +123,8 @@ fun ModelConfigSection(ai: AiState) {
         RoleRow(ai, "chat", "主对话", snapshot)
         RoleRow(ai, "memory", "记忆整理", snapshot)
         RoleRow(ai, "assist", "辅助写卡", snapshot)
+
+        MemorySettingsSection(ai, snapshot)
     }
 
     if (showAddDialog) {
@@ -130,6 +132,62 @@ fun ModelConfigSection(ai: AiState) {
     }
     editingProvider?.let { provider ->
         ProviderEditor(ai, provider = provider, onDismiss = { editingProvider = null })
+    }
+}
+
+@Composable
+private fun MemorySettingsSection(ai: AiState, snapshot: AiSnapshot) {
+    var interval by remember(snapshot.autoIntervalLayers) {
+        mutableStateOf(snapshot.autoIntervalLayers.toString())
+    }
+    var refLayers by remember(snapshot.autoRefLayers) {
+        mutableStateOf(snapshot.autoRefLayers.toString())
+    }
+    var budget by remember(snapshot.contextBudget) {
+        mutableStateOf(snapshot.contextBudget.toString())
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("memory-settings"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("记忆整理设置", style = MaterialTheme.typography.labelLarge)
+        OutlinedTextField(
+            value = interval,
+            onValueChange = { interval = it },
+            label = { Text("整理间隔（层）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("memory-interval-input"),
+        )
+        OutlinedTextField(
+            value = refLayers,
+            onValueChange = { refLayers = it },
+            label = { Text("参考层数（层）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("memory-ref-input"),
+        )
+        OutlinedTextField(
+            value = budget,
+            onValueChange = { budget = it },
+            label = { Text("上下文预算（tokens）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("context-budget-input"),
+        )
+        Button(
+            onClick = {
+                val intervalValue = interval.trim().toIntOrNull()
+                val refValue = refLayers.trim().toIntOrNull()
+                val budgetValue = budget.trim().toLongOrNull()
+                if (intervalValue == null || refValue == null || budgetValue == null) {
+                    ai.saveMemorySettings(0, 0, 0)
+                } else {
+                    ai.saveMemorySettings(intervalValue, refValue, budgetValue)
+                }
+            },
+            modifier = Modifier.testTag("save-memory-settings"),
+        ) {
+            Text("保存记忆设置")
+        }
     }
 }
 

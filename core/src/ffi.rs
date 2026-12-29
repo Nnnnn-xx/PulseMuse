@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::ai::AiService;
 use crate::config;
 use crate::events::{AiEvent, EventSink};
+use crate::memory::MemoryWriteMode;
 use crate::model_client::{self, HttpModelClient};
 use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL, SHARED_CONTROL_SKILL};
 use crate::settings::{self, Theme};
@@ -153,6 +154,10 @@ fn ai_error(err: String) -> CoreError {
     CoreError::Ai(err)
 }
 
+fn parse_rows_json(rows_json: &str) -> Result<Vec<Value>, CoreError> {
+    serde_json::from_str::<Vec<Value>>(rows_json).map_err(|_| CoreError::InvalidJson)
+}
+
 #[uniffi::export]
 impl AiCore {
     #[uniffi::constructor]
@@ -279,6 +284,139 @@ impl AiCore {
     pub fn stop_generation(&self, session_id: i64) -> Result<String, CoreError> {
         self.service
             .stop_generation(session_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn set_memory_schedule(
+        &self,
+        auto_interval_layers: i64,
+        auto_ref_layers: i64,
+    ) -> Result<String, CoreError> {
+        self.service
+            .set_memory_schedule(auto_interval_layers, auto_ref_layers)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn set_context_budget(&self, budget: i64) -> Result<String, CoreError> {
+        self.service
+            .set_context_budget(budget)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_list_tables(&self, session_id: i64) -> Result<String, CoreError> {
+        self.service
+            .memory_list_tables(session_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_describe_table(
+        &self,
+        session_id: i64,
+        table_id: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .memory_describe_table(session_id, &table_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_table_rows(
+        &self,
+        session_id: i64,
+        table_id: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .memory_table_rows(session_id, &table_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_upsert_rows(
+        &self,
+        session_id: i64,
+        table_id: String,
+        rows_json: String,
+    ) -> Result<String, CoreError> {
+        let rows = parse_rows_json(&rows_json)?;
+        self.service
+            .memory_upsert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_insert_rows(
+        &self,
+        session_id: i64,
+        table_id: String,
+        rows_json: String,
+    ) -> Result<String, CoreError> {
+        let rows = parse_rows_json(&rows_json)?;
+        self.service
+            .memory_insert_rows(session_id, &table_id, &rows, MemoryWriteMode::User)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_delete_rows(
+        &self,
+        session_id: i64,
+        table_id: String,
+        row_ids: Vec<i64>,
+    ) -> Result<String, CoreError> {
+        self.service
+            .memory_delete_rows(session_id, &table_id, &row_ids, MemoryWriteMode::User)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_set_injection_mode(
+        &self,
+        session_id: i64,
+        table_id: String,
+        mode: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .memory_set_injection_mode(session_id, &table_id, &mode)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn memory_schedule_state(&self, session_id: i64) -> Result<String, CoreError> {
+        self.service
+            .memory_schedule_state(session_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn update_memory_now(
+        &self,
+        session_id: i64,
+        request_id: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .update_memory_now(session_id, &request_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn skip_pending_memory_update(&self, session_id: i64) -> Result<String, CoreError> {
+        self.service
+            .skip_pending_memory_update(session_id)
+            .map(|value| value.to_string())
+            .map_err(ai_error)
+    }
+
+    pub fn retry_memory_update(
+        &self,
+        session_id: i64,
+        request_id: String,
+    ) -> Result<String, CoreError> {
+        self.service
+            .retry_memory_update(session_id, &request_id)
             .map(|value| value.to_string())
             .map_err(ai_error)
     }

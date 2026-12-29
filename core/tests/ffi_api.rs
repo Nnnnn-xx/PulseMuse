@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pulsemuse_core::ffi::{
     config_path, core_version, load_config_json, read_prompt_settings, read_sync_settings,
     read_theme, save_skill, save_sync_settings, save_system_prompt, set_theme, sync_now,
-    test_webdav_connection, update_config_json, AppTheme, CoreError,
+    test_webdav_connection, update_config_json, AiCore, AiEventListener, AppTheme, CoreError,
 };
 use pulsemuse_core::sync::{SyncItems, SyncSettings};
 
@@ -129,6 +129,108 @@ fn ffi_sync_settings_and_prompt_settings_round_trip() {
     assert_eq!(prompts.shared_skill, prompts.default_shared_skill);
     assert_eq!(prompts.skill, prompts.default_skill);
     assert_eq!(prompts.system_prompt, prompts.default_system_prompt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+struct NoopListener;
+
+impl AiEventListener for NoopListener {
+    fn on_event(&self, _event_json: String) {}
+}
+
+#[test]
+fn ffi_ai_core_memory_tables_and_settings_round_trip() {
+    let dir = temp_dir("memory");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let core = AiCore::new(data_dir.clone(), std::sync::Arc::new(NoopListener)).unwrap();
+
+    let state: serde_json::Value = serde_json::from_str(&core.get_state_json().unwrap()).unwrap();
+    let persona_id = state["personas"][0]["id"].as_i64().unwrap();
+    let user_card_state: serde_json::Value =
+        serde_json::from_str(&core.create_user_card("我".into(), "普通用户".into()).unwrap())
+            .unwrap();
+    let user_card_id = user_card_state["user_cards"][0]["id"].as_i64().unwrap();
+    let session_state: serde_json::Value = serde_json::from_str(
+        &core
+            .create_session(Some("记忆测试".into()), persona_id, None, Some(user_card_id))
+            .unwrap(),
+    )
+    .unwrap();
+    let session_id = session_state["sessions"][0]["id"].as_i64().unwrap();
+
+    let tables: serde_json::Value =
+        serde_json::from_str(&core.memory_list_tables(session_id).unwrap()).unwrap();
+    let table_list = tables["tables"].as_array().unwrap();
+    assert_eq!(table_list.len(), 10);
+    assert_eq!(table_list[0]["name"], "全局数据表");
+    let column_names: Vec<&str> = table_list[0]["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| column["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        column_names,
+        vec!["当前详细地点", "上轮场景时间", "经过的时间", "当前时间"]
+    );
+
+    let inserted: serde_json::Value = serde_json::from_str(
+        &core
+            .memory_insert_rows(
+                session_id,
+                "global_data".into(),
+                r#"[{"当前详细地点":"陶艺店","经过的时间":"3小时20分","当前时间":"2026-02-03 12:20 周二"}]"#
+                    .to_string(),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    let row_id = inserted["rows"][0]["row_id"].as_i64().unwrap();
+    let updated: serde_json::Value = serde_json::from_str(
+        &core
+            .memory_upsert_rows(
+                session_id,
+                "global_data".into(),
+                format!(r#"[{{"row_id":{row_id},"当前详细地点":"图书馆"}}]"#),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(updated["rows"][0]["action"], "updated");
+    let rows: serde_json::Value =
+        serde_json::from_str(&core.memory_table_rows(session_id, "global_data".into()).unwrap())
+            .unwrap();
+    assert_eq!(rows["total_rows"], 1);
+    assert_eq!(rows["rows"][0]["当前详细地点"], "图书馆");
+
+    let schedule: serde_json::Value = serde_json::from_str(
+        &core.set_memory_schedule(4, 5).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(schedule["auto_interval_layers"], 4);
+    assert_eq!(schedule["auto_ref_layers"], 5);
+    let budget: serde_json::Value =
+        serde_json::from_str(&core.set_context_budget(123_456).unwrap()).unwrap();
+    assert_eq!(budget["context_budget"], 123_456);
+
+    let schedule_state: serde_json::Value =
+        serde_json::from_str(&core.memory_schedule_state(session_id).unwrap()).unwrap();
+    assert_eq!(schedule_state["state"], "idle");
+    assert_eq!(schedule_state["auto_interval_layers"], 4);
+    assert_eq!(schedule_state["auto_ref_layers"], 5);
+
+    let deleted: serde_json::Value = serde_json::from_str(
+        &core
+            .memory_delete_rows(session_id, "global_data".into(), vec![row_id])
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(deleted["deleted"], serde_json::json!([row_id]));
+
+    let invalid = core
+        .memory_insert_rows(session_id, "global_data".into(), "not json".into())
+        .unwrap_err();
+    assert!(matches!(invalid, CoreError::InvalidJson));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

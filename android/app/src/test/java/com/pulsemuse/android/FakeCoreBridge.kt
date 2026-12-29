@@ -148,6 +148,12 @@ class FakeAiBridge : AiBridge {
     var failSend: Boolean = false
     var onSend: ((Long, String, String) -> Unit)? = null
     var sendGate: CountDownLatch? = null
+    var memoryUpdateCalls = mutableListOf<Pair<Long, String>>()
+    var memoryUpdateSummary: String = """{"ok":true,"rounds":1,"inserted":0,"updated":0,"deleted":0}"""
+    var onMemoryUpdate: ((Long) -> Unit)? = null
+    private val memoryRows = mutableMapOf<String, JSONArray>()
+    private val memoryInjectionModes = mutableMapOf<String, String>()
+    private val memoryTableDefs: JSONArray by lazy { defaultMemoryTableDefs() }
 
     var nextProviderId = 1L
     var nextModelId = 1L
@@ -170,7 +176,7 @@ class FakeAiBridge : AiBridge {
     }
 
     private fun defaultState(): String =
-        """{"providers":[],"models":[],"roles":{"chat":{"model_id":null,"reasoning_effort":"low"},"memory":{"model_id":null,"reasoning_effort":"none"},"assist":{"model_id":null,"reasoning_effort":"low"}},"personas":[{"id":1,"name":"夏澄","content":"你是夏澄。","opening":"开场白"}],"user_cards":[],"sessions":[]}"""
+        """{"providers":[],"models":[],"roles":{"chat":{"model_id":null,"reasoning_effort":"low"},"memory":{"model_id":null,"reasoning_effort":"none"},"assist":{"model_id":null,"reasoning_effort":"low"}},"personas":[{"id":1,"name":"夏澄","content":"你是夏澄。","opening":"开场白"}],"user_cards":[],"sessions":[],"auto_interval_layers":2,"auto_ref_layers":3,"context_budget":500000}"""
 
     private fun mutate(block: (JSONObject) -> Unit): String {
         val root = JSONObject(stateText)
@@ -444,4 +450,439 @@ class FakeAiBridge : AiBridge {
     }
 
     override fun stopGeneration(sessionId: Long): String = """{"ok":true}"""
+
+    override fun setMemorySchedule(autoIntervalLayers: Long, autoRefLayers: Long): String {
+        if (autoIntervalLayers < 1) throw CoreException.Ai("自动整理间隔层数必须为不小于 1 的整数")
+        if (autoRefLayers < 1) throw CoreException.Ai("整理参考层数必须为不小于 1 的整数")
+        return mutate { root ->
+            root.put("auto_interval_layers", autoIntervalLayers)
+            root.put("auto_ref_layers", autoRefLayers)
+        }
+    }
+
+    override fun setContextBudget(budget: Long): String {
+        if (budget <= 0) throw CoreException.Ai("上下文预算必须为正整数（tokens）")
+        return mutate { root -> root.put("context_budget", budget) }
+    }
+
+    override fun memoryListTables(sessionId: Long): String {
+        val tables = JSONArray()
+        for (i in 0 until memoryTableDefs.length()) {
+            tables.put(tableSummary(memoryTableDefs.getJSONObject(i), sessionId))
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("tables", tables)
+            .toString()
+    }
+
+    override fun memoryDescribeTable(sessionId: Long, tableId: String): String {
+        val def = tableDef(tableId)
+        val mode = injectionMode(sessionId, def)
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("id", def.getString("id"))
+            .put("name", def.getString("name"))
+            .put("single_row", def.optBoolean("single_row", false))
+            .put("unique_key", "单行（row_id=1）")
+            .put("injection_mode", mode)
+            .put("injection_mode_label", injectionModeLabel(mode))
+            .put("row_count", rowsFor(sessionId, tableId).length())
+            .put("columns", def.getJSONArray("columns"))
+            .put("rules", def.optString("rules", ""))
+            .toString()
+    }
+
+    override fun memoryTableRows(sessionId: Long, tableId: String): String {
+        val def = tableDef(tableId)
+        val rows = rowsFor(sessionId, tableId)
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("table", tableId)
+            .put("table_name", def.getString("name"))
+            .put("total_rows", rows.length())
+            .put("rows", rows)
+            .toString()
+    }
+
+    override fun memoryUpsertRows(sessionId: Long, tableId: String, rowsJson: String): String {
+        val def = tableDef(tableId)
+        val input = JSONArray(rowsJson)
+        val rows = rowsFor(sessionId, tableId)
+        val results = JSONArray()
+        for (i in 0 until input.length()) {
+            val patch = input.getJSONObject(i)
+            var targetIndex = -1
+            if (!patch.isNull("row_id")) {
+                val rowId = patch.getLong("row_id")
+                for (j in 0 until rows.length()) {
+                    if (rows.getJSONObject(j).getLong("row_id") == rowId) {
+                        targetIndex = j
+                        break
+                    }
+                }
+            }
+            if (targetIndex >= 0) {
+                val target = rows.getJSONObject(targetIndex)
+                patch.keys().forEach { key ->
+                    if (key != "row_id") target.put(key, patch.get(key))
+                }
+                target.put("updated_at", 0)
+                results.put(JSONObject(target.toString()).put("action", "updated"))
+            } else {
+                if (def.optBoolean("single_row", false) && rows.length() > 0) {
+                    throw CoreException.Ai("${def.getString("name")} 只允许单行，已存在 row_id=1")
+                }
+                val rowId = if (def.optBoolean("single_row", false)) 1L else nextRowId(rows)
+                val created = JSONObject().put("row_id", rowId).put("updated_at", 0)
+                patch.keys().forEach { key ->
+                    if (key != "row_id") created.put(key, patch.get(key))
+                }
+                rows.put(created)
+                results.put(JSONObject(created.toString()).put("action", "inserted"))
+            }
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("table", tableId)
+            .put("table_name", def.getString("name"))
+            .put("upserted", results.length())
+            .put("rows", results)
+            .toString()
+    }
+
+    override fun memoryInsertRows(sessionId: Long, tableId: String, rowsJson: String): String {
+        val def = tableDef(tableId)
+        val input = JSONArray(rowsJson)
+        val rows = rowsFor(sessionId, tableId)
+        val results = JSONArray()
+        for (i in 0 until input.length()) {
+            if (def.optBoolean("single_row", false) && rows.length() > 0) {
+                throw CoreException.Ai("${def.getString("name")} 只允许单行，已存在 row_id=1")
+            }
+            val patch = input.getJSONObject(i)
+            val rowId = if (def.optBoolean("single_row", false)) 1L else nextRowId(rows)
+            val created = JSONObject().put("row_id", rowId).put("updated_at", 0)
+            patch.keys().forEach { key ->
+                if (key != "row_id") created.put(key, patch.get(key))
+            }
+            rows.put(created)
+            results.put(JSONObject(created.toString()).put("action", "inserted"))
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("table", tableId)
+            .put("table_name", def.getString("name"))
+            .put("upserted", results.length())
+            .put("rows", results)
+            .toString()
+    }
+
+    override fun memoryDeleteRows(sessionId: Long, tableId: String, rowIds: List<Long>): String {
+        val def = tableDef(tableId)
+        val rows = rowsFor(sessionId, tableId)
+        val deleted = JSONArray()
+        val notFound = JSONArray()
+        rowIds.forEach { rowId ->
+            var removed = false
+            for (i in rows.length() - 1 downTo 0) {
+                if (rows.getJSONObject(i).getLong("row_id") == rowId) {
+                    rows.remove(i)
+                    removed = true
+                    break
+                }
+            }
+            if (removed) deleted.put(rowId) else notFound.put(rowId)
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("table", tableId)
+            .put("table_name", def.getString("name"))
+            .put("deleted", deleted)
+            .put("not_found", notFound)
+            .toString()
+    }
+
+    override fun memorySetInjectionMode(sessionId: Long, tableId: String, mode: String): String {
+        val def = tableDef(tableId)
+        if (mode !in listOf("full", "index_keyword", "tool_only")) {
+            throw CoreException.Ai("未知注入方式")
+        }
+        memoryInjectionModes["$sessionId:$tableId"] = mode
+        return JSONObject()
+            .put("ok", true)
+            .put("session_id", sessionId)
+            .put("table", tableId)
+            .put("table_name", def.getString("name"))
+            .put("injection_mode", mode)
+            .put("injection_mode_label", injectionModeLabel(mode))
+            .toString()
+    }
+
+    override fun memoryScheduleState(sessionId: Long): String {
+        val root = JSONObject(stateText)
+        val messages = JSONObject(messagesJson).optJSONArray("messages") ?: JSONArray()
+        var total = 0
+        for (i in 0 until messages.length()) {
+            if (!messages.getJSONObject(i).optBoolean("is_opening", false)) total++
+        }
+        return JSONObject()
+            .put("session_id", sessionId)
+            .put("state", "idle")
+            .put("pending", false)
+            .put("processed_layers", total)
+            .put("total_layers", total)
+            .put("unprocessed_layers", 0)
+            .put("auto_interval_layers", root.optInt("auto_interval_layers", 2))
+            .put("auto_ref_layers", root.optInt("auto_ref_layers", 3))
+            .put("last_error", JSONObject.NULL)
+            .toString()
+    }
+
+    override fun updateMemoryNow(sessionId: Long, requestId: String): String {
+        memoryUpdateCalls += sessionId to requestId
+        onMemoryUpdate?.invoke(sessionId)
+        return memoryUpdateSummary
+    }
+
+    override fun skipPendingMemoryUpdate(sessionId: Long): String = memoryScheduleState(sessionId)
+
+    override fun retryMemoryUpdate(sessionId: Long, requestId: String): String {
+        memoryUpdateCalls += sessionId to requestId
+        onMemoryUpdate?.invoke(sessionId)
+        return memoryUpdateSummary
+    }
+
+    private fun tableDef(tableId: String): JSONObject {
+        for (i in 0 until memoryTableDefs.length()) {
+            val def = memoryTableDefs.getJSONObject(i)
+            if (def.getString("id") == tableId) return def
+        }
+        throw CoreException.Ai("未知记忆表：$tableId")
+    }
+
+    private fun rowsFor(sessionId: Long, tableId: String): JSONArray =
+        memoryRows.getOrPut("$sessionId:$tableId") { JSONArray() }
+
+    private fun nextRowId(rows: JSONArray): Long {
+        var max = 0L
+        for (i in 0 until rows.length()) {
+            max = maxOf(max, rows.getJSONObject(i).getLong("row_id"))
+        }
+        return max + 1
+    }
+
+    private fun injectionMode(sessionId: Long, def: JSONObject): String =
+        memoryInjectionModes["$sessionId:${def.getString("id")}"]
+            ?: def.optString("default_injection", "full")
+
+    private fun injectionModeLabel(mode: String): String = when (mode) {
+        "index_keyword" -> "索引关键词"
+        "tool_only" -> "仅工具"
+        else -> "完整注入"
+    }
+
+    private fun tableSummary(def: JSONObject, sessionId: Long): JSONObject {
+        val mode = injectionMode(sessionId, def)
+        return JSONObject()
+            .put("id", def.getString("id"))
+            .put("name", def.getString("name"))
+            .put("single_row", def.optBoolean("single_row", false))
+            .put("injection_mode", mode)
+            .put("injection_mode_label", injectionModeLabel(mode))
+            .put("row_count", rowsFor(sessionId, def.getString("id")).length())
+            .put("columns", def.getJSONArray("columns"))
+    }
 }
+
+private fun memCol(
+    name: String,
+    type: String = "text",
+    required: Boolean = false,
+    maxLen: Int? = null,
+    default: String = "",
+    format: String? = null,
+    enum: List<String> = emptyList(),
+    min: Long? = null,
+    max: Long? = null,
+): JSONObject = JSONObject()
+    .put("name", name)
+    .put("type", type)
+    .put("required", required)
+    .put("max_len", maxLen ?: JSONObject.NULL)
+    .put("default", default)
+    .put("format", format ?: JSONObject.NULL)
+    .put("enum", JSONArray(enum))
+    .put("min", min ?: JSONObject.NULL)
+    .put("max", max ?: JSONObject.NULL)
+
+private fun memTable(
+    id: String,
+    name: String,
+    singleRow: Boolean,
+    columns: List<JSONObject>,
+    rules: String = "",
+): JSONObject = JSONObject()
+    .put("id", id)
+    .put("name", name)
+    .put("single_row", singleRow)
+    .put("default_injection", if (singleRow) "full" else "index_keyword")
+    .put("columns", JSONArray(columns))
+    .put("rules", rules)
+
+private fun defaultMemoryTableDefs(): JSONArray = JSONArray()
+    .put(
+        memTable(
+            "global_data", "全局数据表", true,
+            listOf(
+                memCol("当前详细地点", "str", true, 100),
+                memCol("上轮场景时间", "str", false, 30, format = "YYYY-MM-DD HH:MM 周几"),
+                memCol("经过的时间", "str", true, 40),
+                memCol("当前时间", "str", true, 30, format = "YYYY-MM-DD HH:MM 周几"),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "protagonist_info", "主角信息表", true,
+            listOf(
+                memCol("姓名", "str", true, 50),
+                memCol("性别", "str", true, 20),
+                memCol("生日", "str", false, 10),
+                memCol("外貌特征", "text", true, 60),
+                memCol("身份背景", "text", true, 100),
+                memCol("近况", "text", false, 200, default = "一切如常"),
+                memCol("瑟瑟能量", "int", false, min = 0),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "romance_targets", "恋爱对象表", false,
+            listOf(
+                memCol("姓名", "str", true, 50),
+                memCol("性别", "str", false, 20),
+                memCol("生日", "str", false, 10),
+                memCol("一句话介绍", "text", false, 30),
+                memCol("外貌特征", "text", false, 200),
+                memCol("身份", "text", false, 40),
+                memCol("语言风格和口癖", "text", false, 300),
+                memCol("对主角态度", "text", false, 80),
+                memCol("过往经历", "text", false, 1000),
+                memCol("最近亲密互动", "text", false, 50),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "important_characters", "重要角色表", false,
+            listOf(
+                memCol("姓名", "str", true, 50),
+                memCol("性别", "str", true, 20),
+                memCol("生日", "str", false, 10),
+                memCol("一句话介绍", "text", true, 30),
+                memCol("外貌特征", "text", true, 200),
+                memCol("身份", "text", true, 40),
+                memCol("语言风格和口癖", "text", false, 300),
+                memCol("对主角态度", "text", false, 80),
+                memCol("过往经历", "text", true, 1000),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "character_relations", "人物关系表", false,
+            listOf(
+                memCol("人物A", "str", true, 50),
+                memCol("人物B", "str", true, 50),
+                memCol("关系类型", "text", true, 20),
+                memCol("相互看法", "text", false, 60),
+                memCol("起因备注", "text", false, 60),
+                memCol("关系状态", "text", false, 60),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "present_characters", "在场角色表", false,
+            listOf(
+                memCol("姓名", "str", true, 50),
+                memCol("当前状态", "text", true, 300),
+                memCol("内心想法", "text", true, 100),
+                memCol("下一步打算", "text", true, 100),
+                memCol("当前穿搭", "text", true, 100),
+                memCol("上装", "text", true, 300),
+                memCol("下装", "text", true, 300),
+                memCol("内衣/内裤", "text", true, 300),
+                memCol("袜子", "text", true, 300),
+                memCol("鞋子", "text", true, 300),
+                memCol("饰品", "text", true, 300),
+                memCol("情绪", "str", true, 10),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "instant_physiology", "即时生理反应表", false,
+            listOf(
+                memCol("姓名", "str", true, 50),
+                memCol("胸部", "text", true, 30),
+                memCol("下体", "text", true, 30),
+                memCol("口穴", "text", true, 20, default = "未变化"),
+                memCol("菊穴", "text", true, 20, default = "未变化"),
+                memCol("其他部位", "text", true, 30, default = "正常"),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "nsfw_info", "NSFW信息表", false,
+            listOf(
+                memCol("姓名", "str", true, 50),
+                memCol("身高/体重", "text", true, 40),
+                memCol("三围/罩杯", "text", true, 40),
+                memCol("身材与特异性征", "text", true, 100),
+                memCol("性爱接受度和XP倾向", "text", true, 90),
+                memCol("性经验程度", "text", true, 100),
+                memCol("下体状态", "text", true, 90),
+                memCol("后庭状态", "text", true, 70),
+                memCol("泌乳/体液状态", "text", true, 70),
+                memCol("床上淫语风格", "text", true, 80),
+                memCol("羞耻点/心理防线", "text", true, 100),
+                memCol("调教值", "int", false, min = 0, max = 1000),
+                memCol("性爱次数", "int", false, min = 0),
+                memCol("最近性行为", "text", false, 100),
+                memCol("对主角的称呼", "text", false, 30),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "romance_diary", "恋爱日记表", false,
+            listOf(
+                memCol("写作角色", "str", true, 50),
+                memCol("关联角色", "text", true, 100),
+                memCol("日记内容", "text", true, 1000),
+                memCol("发生时间", "str", true, 20),
+                memCol("事件类型", "str", true, 10, enum = listOf("初次相遇", "日常互动", "感情升温", "冲突矛盾", "和解修复", "亲密接触", "里程碑", "特殊事件")),
+            ),
+        ),
+    )
+    .put(
+        memTable(
+            "chronicle", "纪要表", false,
+            listOf(
+                memCol("编码索引", "str", true, 10),
+                memCol("时间跨度", "str", false, 40),
+                memCol("概览", "text", false, 40),
+                memCol("纪要", "text", false, 600),
+                memCol("重要对话", "text", false, 500),
+            ),
+        ),
+    )

@@ -40,9 +40,15 @@ fun AiScreen(state: AppState) {
     val ai = state.ai
     val scope = rememberCoroutineScope()
     var input by rememberSaveable { mutableStateOf("") }
+    var showMemory by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         ai.ensureSession()
+    }
+
+    if (showMemory) {
+        MemoryScreen(state, onBack = { showMemory = false })
+        return
     }
 
     Column(modifier = Modifier.fillMaxSize().testTag("screen-ai")) {
@@ -55,6 +61,12 @@ fun AiScreen(state: AppState) {
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
+            TextButton(
+                onClick = { showMemory = true },
+                modifier = Modifier.testTag("ai-open-memory"),
+            ) {
+                Text("记忆表")
+            }
             TextButton(
                 onClick = { ai.createDefaultSession() },
                 modifier = Modifier.testTag("ai-new-session"),
