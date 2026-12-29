@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Chat
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -29,9 +29,9 @@ enum class AppTab(val label: String, val testTag: String) {
 }
 
 private fun AppTab.icon(): ImageVector = when (this) {
-    AppTab.CONTROL -> Icons.Default.Tune
-    AppTab.AI -> Icons.AutoMirrored.Filled.Chat
-    AppTab.SETTINGS -> Icons.Default.Settings
+    AppTab.CONTROL -> Icons.Outlined.Tune
+    AppTab.AI -> Icons.AutoMirrored.Outlined.Chat
+    AppTab.SETTINGS -> Icons.Outlined.Settings
 }
 
 @Composable

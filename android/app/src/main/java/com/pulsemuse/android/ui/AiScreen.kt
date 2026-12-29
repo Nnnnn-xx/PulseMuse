@@ -25,11 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Vibration
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -108,7 +108,7 @@ fun AiScreen(state: AppState) {
                     onClick = { drawerOpen = true },
                     modifier = Modifier.testTag("ai-open-drawer"),
                 ) {
-                    Icon(Icons.Default.Menu, contentDescription = "会话列表")
+                    Icon(Icons.Outlined.Menu, contentDescription = "会话列表")
                 }
                 Text(
                     activeSession?.name ?: "AI 对话",
@@ -377,7 +377,7 @@ private fun SessionDrawerContent(
                 onClick = onNew,
                 modifier = Modifier.testTag("drawer-new-session"),
             ) {
-                Icon(Icons.Default.Add, contentDescription = null)
+                Icon(Icons.Outlined.Add, contentDescription = null)
                 Text("新建")
             }
         }
@@ -432,13 +432,13 @@ private fun SessionDrawerContent(
                             onClick = { onRename(session) },
                             modifier = Modifier.testTag("drawer-rename-${session.id}"),
                         ) {
-                            Icon(Icons.Default.Edit, contentDescription = "重命名")
+                            Icon(Icons.Outlined.Edit, contentDescription = "重命名")
                         }
                         IconButton(
                             onClick = { onDelete(session) },
                             modifier = Modifier.testTag("drawer-delete-${session.id}"),
                         ) {
-                            Icon(Icons.Default.Delete, contentDescription = "删除")
+                            Icon(Icons.Outlined.Delete, contentDescription = "删除")
                         }
                     }
                 }
@@ -726,7 +726,7 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                                 .testTag("bubble-control-marker"),
                         ) {
                             Icon(
-                                Icons.Default.Vibration,
+                                Icons.Outlined.Vibration,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.tertiary,
                                 modifier = Modifier.size(14.dp),

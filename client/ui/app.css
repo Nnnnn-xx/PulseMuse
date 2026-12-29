@@ -7,6 +7,10 @@
   --muted: #5b6779;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
+  --accent-gradient: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%);
+  --card-gradient: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  --tab-active-gradient: linear-gradient(180deg, #ffffff 0%, #eff6ff 100%);
   --ok: #15803d;
   --warn: #b45309;
   --err: #b91c1c;
@@ -86,6 +90,10 @@
   --muted: #9aa4b5;
   --accent: #6ea8ff;
   --accent-hover: #8bb9ff;
+  --accent-gradient: linear-gradient(135deg, #6ea8ff 0%, #3b82f6 100%);
+  --accent-gradient-hover: linear-gradient(135deg, #8bb9ff 0%, #60a5fa 100%);
+  --card-gradient: linear-gradient(180deg, #171a22 0%, #1c2029 100%);
+  --tab-active-gradient: linear-gradient(180deg, #1c2029 0%, #172033 100%);
   --ok: #4ade80;
   --warn: #fbbf24;
   --err: #f87171;
@@ -244,7 +252,7 @@ body {
 }
 
 .tab[aria-selected="true"] {
-  background: var(--card);
+  background: var(--tab-active-gradient);
   color: var(--fg);
   box-shadow: var(--shadow-sm);
 }
@@ -469,7 +477,7 @@ h1 {
 /* ---------- Cards ---------- */
 
 .card {
-  background: var(--card);
+  background: var(--card-gradient);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 20px;
@@ -645,14 +653,14 @@ h2,
 }
 
 .btn-primary {
-  background: var(--accent);
+  background: var(--accent-gradient);
   border-color: var(--accent);
   color: var(--on-accent);
   box-shadow: 0 1px 2px var(--accent-shadow);
 }
 
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--accent-gradient-hover);
   border-color: var(--accent-hover);
 }
 
