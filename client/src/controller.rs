@@ -9,14 +9,14 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
-use crate::device::{
+use pulsemuse_core::device::{
     Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceSelection, DiscoveredDevice,
 };
 use crate::devices::tfrock::{Status, Toy};
 use crate::service::{self, ServiceBackend, ServiceRuntime};
-use crate::settings::{default_config_path, load_config, update_config};
+use pulsemuse_core::settings::{default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
-use crate::wave::{self, WaveSequencer, WaveStep};
+use pulsemuse_core::wave::{self, WaveSequencer, WaveStep};
 
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const SCAN_TIMEOUT_SECS: u64 = 20;

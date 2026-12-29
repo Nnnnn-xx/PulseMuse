@@ -1,36 +1,24 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod ai;
-mod assist;
-mod cards;
-mod config;
-mod context;
 mod controller;
-mod device;
 mod devices;
 mod events;
-mod memory;
 mod mcp;
-mod model_client;
-mod prompts;
-mod settings;
 mod service;
-mod sessions;
 mod sound;
-mod tools;
-mod util;
-mod wave;
 
 use std::sync::{Arc, Mutex};
 
+use pulsemuse_core::ai::AiService;
+use pulsemuse_core::device::{Device, DiscoveredDevice};
+use pulsemuse_core::memory::MemoryWriteMode;
+use pulsemuse_core::model_client::{fetch_models, HttpModelClient};
+use pulsemuse_core::settings::{default_ai_db_path, default_config_path};
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
-use ai::{AiService, TauriEventSink};
+use events::TauriEventSink;
 use controller::Controller;
-use memory::MemoryWriteMode;
-use model_client::HttpModelClient;
-use settings::{default_ai_db_path, default_config_path};
 
 #[derive(Default)]
 struct MemoryWindowState {
@@ -71,7 +59,7 @@ fn reconnect(controller: State<'_, Controller>) -> Value {
 async fn scan_devices(
     kind: Option<String>,
     timeout_secs: Option<u64>,
-) -> Result<Vec<device::DiscoveredDevice>, String> {
+) -> Result<Vec<DiscoveredDevice>, String> {
     let kind = kind.unwrap_or_else(|| "tfrock".into());
     let timeout = timeout_secs.unwrap_or(5).clamp(1, 15);
     controller::scan_devices(&kind, timeout).await
@@ -145,7 +133,7 @@ fn ai_provider_delete(ai: State<'_, AiService>, id: i64) -> Result<Value, String
 
 #[tauri::command]
 async fn ai_fetch_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
-    tauri::async_runtime::spawn_blocking(move || model_client::fetch_models(&base_url, &api_key))
+    tauri::async_runtime::spawn_blocking(move || fetch_models(&base_url, &api_key))
         .await
         .map_err(|e| format!("获取模型列表失败：{e}"))?
 }
@@ -599,7 +587,7 @@ fn main() {
     let (address, name) = parse_args();
     let controller = Controller::new(address, name);
     let managed = controller.clone();
-    let device: Arc<dyn device::Device> = Arc::new(controller.clone());
+    let device: Arc<dyn Device> = Arc::new(controller.clone());
     let db_path = default_ai_db_path();
     let config_path = default_config_path();
     tauri::Builder::default()

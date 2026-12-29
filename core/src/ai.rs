@@ -68,7 +68,6 @@ pub const DEFAULT_MEMORY_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const AUTO_REQUEST_PREFIX: &str = "auto-";
 
 use crate::events::{AiEvent, EventSink, NoopEventSink};
-pub use crate::events::TauriEventSink;
 
 struct ActiveGeneration {
     cancel: Arc<AtomicBool>,

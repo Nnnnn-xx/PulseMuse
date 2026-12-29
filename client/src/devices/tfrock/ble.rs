@@ -11,7 +11,7 @@ use futures::{FutureExt, StreamExt};
 use uuid::Uuid;
 
 use super::protocol::{self, Status};
-use crate::device::DiscoveredDevice;
+use pulsemuse_core::device::DiscoveredDevice;
 
 pub struct Toy {
     peripheral: Peripheral,

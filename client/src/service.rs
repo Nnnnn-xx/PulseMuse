@@ -8,9 +8,9 @@ use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
 use crate::controller::Controller;
-use crate::device::{Device, DeviceAction};
+use pulsemuse_core::device::{Device, DeviceAction};
 use crate::mcp;
-use crate::wave;
+use pulsemuse_core::wave;
 
 #[derive(Default)]
 pub struct ServiceRuntime {
@@ -163,9 +163,9 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
     };
 
     let action = match path.as_str() {
-        "/vibrate" => match crate::tools::parse_vibrate_args(&body) {
+        "/vibrate" => match pulsemuse_core::tools::parse_vibrate_args(&body) {
             Ok((level, Some(seconds))) => DeviceAction::Wave {
-                steps: vec![crate::tools::timed_vibrate_step(level, seconds)],
+                steps: vec![pulsemuse_core::tools::timed_vibrate_step(level, seconds)],
                 loop_: false,
             },
             Ok((level, None)) => DeviceAction::Vibrate {
@@ -376,8 +376,8 @@ mod tests {
     }
 
     impl Device for RecordingBackend {
-        fn capabilities(&self) -> crate::device::DeviceCapabilities {
-            crate::device::DeviceCapabilities::tfrock()
+        fn capabilities(&self) -> pulsemuse_core::device::DeviceCapabilities {
+            pulsemuse_core::device::DeviceCapabilities::tfrock()
         }
 
         fn is_connected(&self) -> bool {

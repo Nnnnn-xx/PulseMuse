@@ -2405,10 +2405,8 @@ version = "0.1.0"
 dependencies = [
  "btleplug",
  "futures",
+ "pulsemuse-core",
  "rand",
- "reqwest",
- "rusqlite",
- "rustls",
  "serde",
  "serde_json",
  "tauri",
@@ -2417,6 +2415,19 @@ dependencies = [
  "tokio",
  "uuid",
  "windows 0.58.0",
+]
+
+[[package]]
+name = "pulsemuse-core"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "reqwest",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

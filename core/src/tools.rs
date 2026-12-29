@@ -349,11 +349,9 @@ impl ToyToolRegistry {
     }
 }
 
-#[cfg(test)]
 pub use test_support::{DeviceCall, RecordingDevice};
 
-#[cfg(test)]
-mod test_support {
+pub mod test_support {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
