@@ -780,6 +780,20 @@
 
         <section class="ai-settings-section" data-ai-settings-panel="skill" hidden>
           <p class="form-hint">设备控制规则（Skill）描述当前设备的工具、强度范围和时长要求，每次主对话请求都会注入；保存后对下一次请求立即生效。</p>
+          <div class="ai-role-fields">
+            <div class="form-field">
+              <label class="field-label" for="aiMinVibrateLevel">最小震动等级</label>
+              <span class="input-wrap"><input type="number" id="aiMinVibrateLevel" min="0" max="50" step="1"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiMinVibrateSeconds">最小震动时长（秒）</label>
+              <span class="input-wrap"><input type="number" id="aiMinVibrateSeconds" min="1" step="1"></span>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiControlLimitsSaved" hidden>已保存</span>
+            <button type="button" class="btn" id="aiControlLimitsSaveBtn">保存控制限制</button>
+          </div>
           <div class="form-field">
             <label class="field-label" for="aiSkill">控制规则（Skill）</label>
             <textarea id="aiSkill" class="textarea ai-skill-textarea" rows="14" spellcheck="false"></textarea>

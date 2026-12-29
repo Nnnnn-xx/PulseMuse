@@ -177,6 +177,16 @@ class AppState(
         requestSync(action)
     }
 
+    fun saveControlLimits(minLevel: Long, minSeconds: Double) {
+        try {
+            bridge.saveControlLimits(minLevel, minSeconds)
+            promptSettings = bridge.readPromptSettings()
+            syncError = null
+        } catch (error: CoreException) {
+            syncError = syncErrorMessage(error)
+        }
+    }
+
     fun saveSkill(sharedSkill: String, skill: String) {
         try {
             bridge.saveSkill(sharedSkill, skill)

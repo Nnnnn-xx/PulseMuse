@@ -62,7 +62,10 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         defaultSharedSkill = "默认共享控制规则",
         defaultSkill = "默认设备控制规则",
         defaultSystemPrompt = "默认系统提示词",
+        minVibrateLevel = 15,
+        minVibrateSeconds = 30.0,
     )
+    var savedControlLimits: Pair<Long, Double>? = null
     var syncResult: SyncResult = SyncResult(
         pushed = emptyList(),
         pulled = emptyList(),
@@ -145,6 +148,14 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     }
 
     override fun readPromptSettings(): PromptSettings = promptSettings
+
+    override fun saveControlLimits(minLevel: Long, minSeconds: Double) {
+        savedControlLimits = minLevel to minSeconds
+        promptSettings = promptSettings.copy(
+            minVibrateLevel = minLevel,
+            minVibrateSeconds = minSeconds,
+        )
+    }
 
     override fun saveSkill(sharedSkill: String, skill: String) {
         savedSkill = sharedSkill to skill

@@ -204,6 +204,10 @@
   const aiSkill = $("aiSkill");
   const aiSkillSaveBtn = $("aiSkillSaveBtn");
   const aiSkillSaved = $("aiSkillSaved");
+  const aiMinVibrateLevel = $("aiMinVibrateLevel");
+  const aiMinVibrateSeconds = $("aiMinVibrateSeconds");
+  const aiControlLimitsSaveBtn = $("aiControlLimitsSaveBtn");
+  const aiControlLimitsSaved = $("aiControlLimitsSaved");
   const aiSyncUrl = $("aiSyncUrl");
   const aiSyncUsername = $("aiSyncUsername");
   const aiSyncAppPassword = $("aiSyncAppPassword");
@@ -310,6 +314,8 @@
     auto_interval_layers: 2,
     auto_ref_layers: 3,
     context_budget: 500000,
+    min_vibrate_level: 15,
+    min_vibrate_seconds: 30,
     personas: [],
     worldbooks: [],
     user_cards: [],
@@ -887,6 +893,12 @@
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
       context_budget: positiveInt(raw && raw.context_budget, 500000),
+      min_vibrate_level: Number.isFinite(Number(raw && raw.min_vibrate_level))
+        ? Number(raw.min_vibrate_level)
+        : 15,
+      min_vibrate_seconds: Number.isFinite(Number(raw && raw.min_vibrate_seconds))
+        ? Number(raw.min_vibrate_seconds)
+        : 30,
       personas: list(raw && raw.personas),
       worldbooks: list(raw && raw.worldbooks),
       user_cards: list(raw && raw.user_cards),
@@ -3204,6 +3216,9 @@
     aiSharedSkillSaved.hidden = true;
     aiSkill.value = aiState.skill || "";
     aiSkillSaved.hidden = true;
+    aiMinVibrateLevel.value = String(aiState.min_vibrate_level ?? 15);
+    aiMinVibrateSeconds.value = String(aiState.min_vibrate_seconds ?? 30);
+    aiControlLimitsSaved.hidden = true;
   }
 
   function syncItemsFromForm() {
@@ -3811,6 +3826,24 @@
     hideAiSettingsError();
   });
 
+  aiControlLimitsSaveBtn.addEventListener("click", async () => {
+    if (!api) return;
+    aiControlLimitsSaveBtn.disabled = true;
+    try {
+      const next = await api.ai_set_control_limits(
+        Number(aiMinVibrateLevel.value),
+        Number(aiMinVibrateSeconds.value)
+      );
+      if (next) applyAiState(next);
+      aiControlLimitsSaved.hidden = false;
+      hideAiSettingsError();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiControlLimitsSaveBtn.disabled = false;
+    }
+  });
+
   aiSkillSaveBtn.addEventListener("click", async () => {
     if (!api || aiBusy) return;
     const skill = aiSkill.value.trim();
@@ -4301,9 +4334,10 @@
   function applyState(s) {
     state = s;
     const selectedDevice = s.selected_device || { name: "未选择设备", kind: "tfrock", address: null };
-    deviceSelectedSummary.textContent = selectedDevice.address
-      ? `上次选择：${selectedDevice.name} · ${selectedDevice.address}`
-      : selectedDevice.name;
+    deviceSelectedSummary.textContent =
+      s.phase === "connected" && selectedDevice.address
+        ? `当前设备：${selectedDevice.name} · ${selectedDevice.address}`
+        : "未连接设备";
     if (document.activeElement !== deviceKind) {
       deviceKind.value = selectedDevice.kind || "tfrock";
     }
@@ -4505,6 +4539,8 @@
       ai_set_roles: (roles) => invoke("ai_set_roles", { roles }),
       ai_set_shared_skill: (skill) => invoke("ai_set_shared_skill", { skill }),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
+      ai_set_control_limits: (minLevel, minSeconds) =>
+        invoke("ai_set_control_limits", { minLevel, minSeconds }),
       ai_set_system_prompt: (systemPrompt) =>
         invoke("ai_set_system_prompt", { systemPrompt }),
       ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),

@@ -162,10 +162,10 @@ fun ControlScreen(
                     modifier = Modifier.testTag("connection-status"),
                 )
                 Text(
-                    when {
-                        state.selectedAddress.isNullOrBlank() -> "尚未选择设备"
-                        state.connected -> "当前设备：${state.selectedName}（${state.selectedAddress}）"
-                        else -> "上次选择：${state.selectedName}（${state.selectedAddress}）"
+                    if (state.connected && !state.selectedAddress.isNullOrBlank()) {
+                        "当前设备：${state.selectedName}（${state.selectedAddress}）"
+                    } else {
+                        "未连接设备"
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )

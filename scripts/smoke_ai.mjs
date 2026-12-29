@@ -1134,7 +1134,7 @@ async function runPhase1(ctx) {
     eq(visiblePanels.join(","), panel, `only ${tab} settings panel visible`);
   }
   await switchAiSettingsTab(main, "sharedSkill");
-  includes(await getValue(main, "aiSharedSkill"), "何时控制", "shared skill editor shows default rules");
+  includes(await getValue(main, "aiSharedSkill"), "核心原则", "shared skill editor shows default rules");
   await switchAiSettingsTab(main, "appearance");
   eq(await getValue(main, "aiThemeSelect"), "system", "theme defaults to system");
   await setSelect(main, "aiThemeSelect", "dark");
@@ -1599,7 +1599,7 @@ async function runPhase1(ctx) {
   }
   const badVibrate = await httpCall(servicePort, "POST", "/vibrate", { key: serviceKey, body: { level: 99 } });
   eq(badVibrate.status, 400, "ordinary vibrate validation 400");
-  includes(badVibrate.json?.error, "0..50", "ordinary vibrate validation text");
+  includes(badVibrate.json?.error, "15..50", "ordinary vibrate validation text");
   eq((await httpCall(servicePort, "POST", "/mode", { key: serviceKey, body: { mode: 0 } })).status, 400, "ordinary mode validation 400");
   eq((await httpCall(servicePort, "POST", "/heat", { key: serviceKey, body: { on: "yes" } })).status, 400, "ordinary heat validation 400");
   eq((await httpCall(servicePort, "POST", "/wave", { key: serviceKey, body: { steps: [] } })).status, 400, "ordinary wave validation 400");

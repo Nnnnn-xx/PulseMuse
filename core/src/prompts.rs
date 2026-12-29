@@ -16,7 +16,8 @@ AI 的正文叙述统一使用第三人称，用角色名指代自己，不要�
 【设备控制】
 - 每轮回复都必须根据剧情判断是否控制设备；这是角色扮演的一部分，不是可选步骤。
 - 只要本轮剧情中角色的动作、能力、道具或对话推进，已经让{{Username}}的生殖器受到实际刺激、产生快感或性唤起，就必须在写到该段落后立即调用控制工具，再继续写后续剧情；不要等到回复末尾，也不要只在用户明确要求时才调用。
-- 判断看实际效果，不只看关键词：即使没有“发动能力”“震动”等字眼，只要剧情正在影响用户生殖器，就调用；反过来，只有口头调情、挑衅、脸红、吃醋或日常打闹，没有实际影响，不调用。
+- 判断看实际效果，不只看关键词：即使没有出现特定词语，只要剧情正在影响用户生殖器或敏感部位，就调用；反过来，只有口头调情、挑衅、脸红、吃醋或日常打闹，没有实际影响，不调用。
+- 震动强度、时长和波形要跟随剧情的剧烈程度变化；每次震动至少持续 30 秒。
 - 工具调用由界面单独显示，不要在正文中提及工具名称、参数或“正在调用工具”。
 
 【成人向写作规则】
@@ -255,16 +256,17 @@ mod tests {
         let device = std::fs::read_to_string(root.join("tfrock-control/SKILL.md")).unwrap();
         assert_eq!(SHARED_CONTROL_SKILL, shared);
         assert_eq!(DEFAULT_SKILL, device);
-        assert!(SHARED_CONTROL_SKILL.contains("何时控制"));
+        assert!(SHARED_CONTROL_SKILL.contains("核心原则"));
         assert!(SHARED_CONTROL_SKILL.contains("核心判断"));
         assert!(SHARED_CONTROL_SKILL.contains("生殖器"));
-        assert!(SHARED_CONTROL_SKILL.contains("只要人设/世界书赋予的能力"));
-        assert!(SHARED_CONTROL_SKILL.contains("桌下"));
-        assert!(SHARED_CONTROL_SKILL.contains("人设与世界书"));
-        assert!(SHARED_CONTROL_SKILL.contains("输出前自检"));
-        assert!(SHARED_CONTROL_SKILL.contains("偷偷摸摸"));
+        assert!(SHARED_CONTROL_SKILL.contains("敏感部位"));
+        assert!(SHARED_CONTROL_SKILL.contains("实际效果"));
+        assert!(SHARED_CONTROL_SKILL.contains("人设、世界书和能力设定"));
         assert!(BASE_ROLEPLAY_PROMPT.contains("设备控制"));
-        assert!(SHARED_CONTROL_SKILL.contains("性高潮"));
+        assert!(!SHARED_CONTROL_SKILL.contains("发动能力"));
+        assert!(!DEFAULT_SKILL.contains("发动能力"));
+        assert!(SHARED_CONTROL_SKILL.contains("30 秒"));
+        assert!(DEFAULT_SKILL.contains("至少 30 秒"));
         assert!(DEFAULT_SKILL.contains("10–20"));
         assert!(DEFAULT_SKILL.contains("25–35"));
         assert!(DEFAULT_SKILL.contains("40–50"));

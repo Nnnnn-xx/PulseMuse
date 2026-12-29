@@ -559,7 +559,7 @@ pub fn fetch_models(base_url: String, api_key: String) -> Result<Vec<String>, Co
 }
 
 /// 设置页展示的 Skill 与系统提示词内容及内置默认值。
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct PromptSettings {
     pub shared_skill: String,
     pub skill: String,
@@ -567,6 +567,8 @@ pub struct PromptSettings {
     pub default_shared_skill: String,
     pub default_skill: String,
     pub default_system_prompt: String,
+    pub min_vibrate_level: i64,
+    pub min_vibrate_seconds: f64,
 }
 
 /// 读取 WebDAV 同步设置（不含同步密码）。
@@ -626,7 +628,20 @@ pub fn read_prompt_settings(data_dir: String) -> PromptSettings {
         default_shared_skill: SHARED_CONTROL_SKILL.to_string(),
         default_skill: DEFAULT_SKILL.to_string(),
         default_system_prompt: BASE_ROLEPLAY_PROMPT.to_string(),
+        min_vibrate_level: config::read_min_vibrate_level(&path),
+        min_vibrate_seconds: config::read_min_vibrate_seconds(&path),
     }
+}
+
+/// 保存最小震动等级与最小时长。
+#[uniffi::export]
+pub fn save_control_limits(
+    data_dir: String,
+    min_level: i64,
+    min_seconds: f64,
+) -> Result<(), CoreError> {
+    config::write_control_limits(&config_file(&data_dir), min_level, min_seconds)
+        .map_err(CoreError::InvalidInput)
 }
 
 /// 保存共享控制规则与设备控制规则；两者都为空表示恢复默认（同步删除标记）。

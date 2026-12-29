@@ -361,15 +361,47 @@ private fun SkillSettings(state: AppState) {
     var skill by remember(state.promptSettings) {
         mutableStateOf(state.promptSettings.skill)
     }
+    var minLevel by remember(state.promptSettings) {
+        mutableStateOf(state.promptSettings.minVibrateLevel.toString())
+    }
+    var minSeconds by remember(state.promptSettings) {
+        mutableStateOf(state.promptSettings.minVibrateSeconds.toString())
+    }
     Column(
         modifier = Modifier.padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "修改后需点击“保存控制规则”才会生效。",
+            "修改后需点击对应保存按钮才会生效。",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(
+                value = minLevel,
+                onValueChange = { minLevel = it },
+                label = { Text("最小震动等级") },
+                singleLine = true,
+                modifier = Modifier.weight(1f).testTag("min-vibrate-level"),
+            )
+            OutlinedTextField(
+                value = minSeconds,
+                onValueChange = { minSeconds = it },
+                label = { Text("最小时长（秒）") },
+                singleLine = true,
+                modifier = Modifier.weight(1f).testTag("min-vibrate-seconds"),
+            )
+        }
+        Button(
+            onClick = {
+                val level = minLevel.trim().toLongOrNull()
+                val seconds = minSeconds.trim().toDoubleOrNull()
+                if (level != null && seconds != null) {
+                    state.saveControlLimits(level, seconds)
+                }
+            },
+            modifier = Modifier.testTag("save-control-limits"),
+        ) { Text("保存控制限制") }
         OutlinedTextField(
             value = sharedSkill,
             onValueChange = { sharedSkill = it },

@@ -92,7 +92,7 @@ impl AiService {
             ensure_session_exists(&conn, session_id)?;
             memory::injection_text_for_session(&conn, session_id, &keyword_context, &order)?
         };
-        let tools = main_tool_definitions();
+        let tools = main_tool_definitions(self.control_limits());
         let tools_text = serde_json::to_string(&tools).unwrap_or_default();
 
         let mut segments = Vec::new();
@@ -255,7 +255,7 @@ impl AiService {
             model: cfg.model.clone(),
             api_key: cfg.api_key.clone(),
             messages,
-            tools: main_tool_definitions(),
+            tools: main_tool_definitions(self.control_limits()),
             reasoning_effort: role.reasoning_effort.clone(),
         }
     }
@@ -294,7 +294,12 @@ impl AiService {
                 let conn = self.inner.conn.lock().unwrap();
                 memory::execute_memory_read_tool(&conn, session_id, &call.function.name, &args)
             } else if is_control_tool(&call.function.name) {
-                let value = execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)?;
+                let value = execute_toy_tool_with_limits(
+                    self.inner.device.as_ref(),
+                    &call.function.name,
+                    &args,
+                    self.control_limits(),
+                )?;
                 *control_triggered = true;
                 self.inner.events.emit(AiEvent::ControlApplied {
                     session_id,
@@ -304,7 +309,12 @@ impl AiService {
                 });
                 Ok(value)
             } else {
-                execute_toy_tool(self.inner.device.as_ref(), &call.function.name, &args)
+                execute_toy_tool_with_limits(
+                    self.inner.device.as_ref(),
+                    &call.function.name,
+                    &args,
+                    self.control_limits(),
+                )
             }
         });
         match result {
@@ -718,7 +728,12 @@ impl AiService {
         };
         let mut results = Vec::new();
         for action in pending.actions {
-            let result = execute_toy_tool(self.inner.device.as_ref(), &action.name, &action.args);
+            let result = execute_toy_tool_with_limits(
+                self.inner.device.as_ref(),
+                &action.name,
+                &action.args,
+                self.control_limits(),
+            );
             let value = match result {
                 Ok(value) => value,
                 Err(err) => json!({"ok": false, "error": err}),
@@ -755,8 +770,17 @@ impl AiService {
     }
 }
 
-pub(super) fn main_tool_definitions() -> Vec<Value> {
-    let mut definitions = toy_tool_definitions();
+impl AiService {
+    fn control_limits(&self) -> crate::tools::ControlLimits {
+        crate::tools::ControlLimits {
+            min_level: crate::config::read_min_vibrate_level(&self.inner.config_path),
+            min_seconds: crate::config::read_min_vibrate_seconds(&self.inner.config_path),
+        }
+    }
+}
+
+pub(super) fn main_tool_definitions(limits: crate::tools::ControlLimits) -> Vec<Value> {
+    let mut definitions = toy_tool_definitions_with_limits(limits);
     definitions.extend(memory::memory_tool_definitions());
     definitions
 }

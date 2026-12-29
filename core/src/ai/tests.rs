@@ -1677,7 +1677,7 @@
         let mut scripts: Vec<Script> = (0..20)
             .map(|i| Script::ToolCalls {
                 content: vec![],
-                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":1}")],
+                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":20}")],
             })
             .collect();
         scripts.push(Script::Chunks(vec!["最终答复".into()]));
@@ -1699,7 +1699,7 @@
         let scripts: Vec<Script> = (0..21)
             .map(|i| Script::ToolCalls {
                 content: vec![],
-                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":1}")],
+                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":20}")],
             })
             .collect();
         let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());
@@ -1717,14 +1717,14 @@
     }
 
     #[test]
-    fn vibrate_seconds_uses_timed_wave_and_rejects_under_ten_seconds() {
+    fn vibrate_seconds_uses_timed_wave_and_rejects_under_thirty_seconds() {
         let env = TempEnv::new("tools-vibrate-seconds");
         let device = Arc::new(RecordingDevice::new());
         let scripts = vec![
             Script::ToolCalls {
                 content: vec![],
                 calls: vec![
-                    tool_call("c1", "vibrate", "{\"level\":30,\"seconds\":15}"),
+                    tool_call("c1", "vibrate", "{\"level\":30,\"seconds\":30}"),
                     tool_call("c2", "vibrate", "{\"level\":30,\"seconds\":5}"),
                 ],
             },
@@ -1736,7 +1736,7 @@
         svc.send_message(sid, "开始", "req-vib-sec").unwrap();
         assert_eq!(
             device.calls(),
-            vec![DeviceCall::Wave(vec![(60.0, 15.0)], false)]
+            vec![DeviceCall::Wave(vec![(60.0, 30.0)], false)]
         );
         let second = &model.requests()[1];
         let tool_messages: Vec<&ChatMessage> = second
@@ -1747,7 +1747,7 @@
         assert_eq!(tool_messages.len(), 2);
         assert!(tool_messages[0].content.contains("\"ok\":true"));
         assert!(tool_messages[1].content.contains("seconds"));
-        assert!(tool_messages[1].content.contains("10"));
+        assert!(tool_messages[1].content.contains("30"));
     }
 
     #[test]

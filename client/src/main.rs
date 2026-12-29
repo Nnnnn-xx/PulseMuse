@@ -175,6 +175,15 @@ fn ai_reset_system_prompt(ai: State<'_, AiService>) -> Result<Value, String> {
 }
 
 #[tauri::command]
+fn ai_set_control_limits(
+    ai: State<'_, AiService>,
+    min_level: i64,
+    min_seconds: f64,
+) -> Result<Value, String> {
+    ai.set_control_limits(min_level, min_seconds)
+}
+
+#[tauri::command]
 fn ai_set_theme(
     app: tauri::AppHandle,
     ai: State<'_, AiService>,
@@ -708,6 +717,7 @@ fn main() {
             ai_set_skill,
             ai_set_system_prompt,
             ai_reset_system_prompt,
+            ai_set_control_limits,
             ai_set_theme,
             ai_get_theme,
             ai_set_reasoning_effort,
