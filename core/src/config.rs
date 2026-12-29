@@ -781,9 +781,9 @@ pub fn read_context_budget(config_path: &Path) -> u64 {
     read_positive_u64(config_path, "context_budget", DEFAULT_CONTEXT_BUDGET)
 }
 
-pub const DEFAULT_MIN_VIBRATE_LEVEL: i64 = 15;
+pub const DEFAULT_MIN_VIBRATE_LEVEL: i64 = 25;
 pub const DEFAULT_MIN_VIBRATE_SECONDS: f64 = 30.0;
-pub const DEFAULT_HEARTBEAT_LEVEL: i64 = 10;
+pub const DEFAULT_HEARTBEAT_LEVEL: i64 = 25;
 
 pub fn read_min_vibrate_level(config_path: &Path) -> i64 {
     load_config(config_path)

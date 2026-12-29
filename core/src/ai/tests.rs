@@ -1580,7 +1580,7 @@
             Script::ToolCalls {
                 content: vec![],
                 calls: vec![
-                    tool_call("c1", "vibrate", "{\"level\":20}"),
+                    tool_call("c1", "vibrate", "{\"level\":30}"),
                     tool_call(
                         "c2",
                         "wave",
@@ -1630,7 +1630,7 @@
             Script::ToolCalls {
                 content: vec![],
                 calls: vec![
-                    tool_call("c1", "vibrate", "{\"level\":20}"),
+                    tool_call("c1", "vibrate", "{\"level\":30}"),
                     tool_call("c2", "get_status", "{}"),
                 ],
             },
@@ -1666,7 +1666,7 @@
         );
         assert_eq!(
             device.calls(),
-            vec![DeviceCall::Vibrate(20), DeviceCall::Status]
+            vec![                DeviceCall::Vibrate(30), DeviceCall::Status]
         );
     }
 
@@ -1677,7 +1677,7 @@
         let mut scripts: Vec<Script> = (0..20)
             .map(|i| Script::ToolCalls {
                 content: vec![],
-                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":20}")],
+                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":30}")],
             })
             .collect();
         scripts.push(Script::Chunks(vec!["最终答复".into()]));
@@ -1699,7 +1699,7 @@
         let scripts: Vec<Script> = (0..21)
             .map(|i| Script::ToolCalls {
                 content: vec![],
-                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":20}")],
+                calls: vec![tool_call(&format!("call-{i}"), "vibrate", "{\"level\":30}")],
             })
             .collect();
         let (svc, model, sink) = chat_service_with_device(&env, scripts, device.clone());

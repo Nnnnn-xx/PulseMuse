@@ -62,9 +62,9 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         defaultSharedSkill = "默认共享控制规则",
         defaultSkill = "默认设备控制规则",
         defaultSystemPrompt = "默认系统提示词",
-        minVibrateLevel = 15,
+        minVibrateLevel = 25,
         minVibrateSeconds = 30.0,
-        heartbeatLevel = 10,
+        heartbeatLevel = 25,
     )
     var savedControlLimits: Triple<Long, Double, Long>? = null
     var syncResult: SyncResult = SyncResult(

@@ -55,7 +55,7 @@ pub struct ControlLimits {
 impl Default for ControlLimits {
     fn default() -> Self {
         Self {
-            min_level: 15,
+            min_level: 25,
             min_seconds: 30.0,
         }
     }
@@ -558,12 +558,12 @@ mod tests {
 
         let device = RecordingDevice::new();
         registry
-            .execute(&device, "vibrate", &json!({"level": 20}))
+            .execute(&device, "vibrate", &json!({"level": 30}))
             .unwrap();
         registry.execute(&device, "stop", &json!({})).unwrap();
         assert_eq!(
             device.calls(),
-            vec![DeviceCall::Vibrate(20), DeviceCall::Stop]
+            vec![            DeviceCall::Vibrate(30), DeviceCall::Stop]
         );
         let err = registry
             .execute(&device, "table_read", &json!({}))
@@ -587,7 +587,7 @@ mod tests {
         assert!(defs.iter().all(|def| def["type"] == "function"));
         let vibrate = &defs[0]["function"]["parameters"]["properties"]["level"];
         assert_eq!(vibrate["type"], "integer");
-        assert_eq!(vibrate["minimum"], 15);
+        assert_eq!(vibrate["minimum"], 25);
         assert_eq!(vibrate["maximum"], 50);
         let vibrate_seconds = &defs[0]["function"]["parameters"]["properties"]["seconds"];
         assert_eq!(vibrate_seconds["type"], "number");
@@ -627,13 +627,13 @@ mod tests {
             json!({"level": true}),
         ] {
             let err = execute_toy_tool(&device, "vibrate", &invalid).unwrap_err();
-            assert!(err.contains("level") && err.contains("15..50"), "{err}");
+            assert!(err.contains("level") && err.contains("25..50"), "{err}");
         }
         assert!(device.calls().is_empty());
 
         let device = connected_device();
         device.set_connected(false);
-        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 15})).unwrap_err();
+        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 30})).unwrap_err();
         assert!(err.contains("设备未连接"), "{err}");
         assert!(device.calls().is_empty());
     }
@@ -757,7 +757,7 @@ mod tests {
     fn device_failures_unknown_tools_and_bad_arguments_return_readable_errors() {
         let device = connected_device();
         device.set_failure(Some("BLE 写入失败：GATT 写入超时"));
-        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 20})).unwrap_err();
+        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 30})).unwrap_err();
         assert!(err.contains("BLE 写入失败"), "{err}");
         let err = execute_toy_tool(&device, "get_status", &json!({})).unwrap_err();
         assert!(err.contains("BLE 写入失败"), "{err}");

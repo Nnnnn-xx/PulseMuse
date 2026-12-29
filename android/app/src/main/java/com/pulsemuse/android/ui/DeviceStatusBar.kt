@@ -2,16 +2,20 @@ package com.pulsemuse.android.ui
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -158,6 +162,10 @@ fun MiniDeviceStatusBar(
     tables: List<DeviceHudTable>,
     history: WaveHistory,
     onClick: () -> Unit,
+    heartbeatOn: Boolean = false,
+    heartbeatLevel: Int = 25,
+    heartbeatError: String? = null,
+    onToggleHeartbeat: () -> Unit = {},
 ) {
     val device = controller.state
     val view = deriveDeviceHudView(device)
@@ -237,23 +245,61 @@ fun MiniDeviceStatusBar(
                     )
                 }
             }
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    "地点 $location",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().testTag("device-status-location"),
-                )
-                Text(
-                    "时间 $time",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth().testTag("device-status-time"),
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "地点 $location",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().testTag("device-status-location"),
+                    )
+                    Text(
+                        "时间 $time",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth().testTag("device-status-time"),
+                    )
+                }
+                val pillColor = if (heartbeatError != null) {
+                    MaterialTheme.colorScheme.error
+                } else if (heartbeatOn) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    modifier = Modifier
+                        .clickable(onClick = onToggleHeartbeat)
+                        .testTag("heartbeat-btn"),
+                    shape = RoundedCornerShape(8.dp),
+                    color = pillColor.copy(alpha = if (heartbeatOn) 0.14f else 0.06f),
+                    border = BorderStroke(1.dp, pillColor.copy(alpha = if (heartbeatOn) 0.45f else 0.22f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(pillColor, CircleShape),
+                        )
+                        Text(
+                            heartbeatError?.let { "未连接" } ?: if (heartbeatOn) "心跳 $heartbeatLevel" else "心跳",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = pillColor,
+                        )
+                    }
+                }
             }
         }
     }

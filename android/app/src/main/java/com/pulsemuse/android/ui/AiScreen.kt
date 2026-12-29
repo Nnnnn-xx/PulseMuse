@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -266,6 +265,10 @@ fun AiScreen(state: AppState) {
                                 tables = ai.deviceHudTables,
                                 history = waveHistory,
                                 onClick = { hudExpanded = !hudExpanded },
+                                heartbeatOn = state.heartbeatOn,
+                                heartbeatLevel = state.promptSettings.heartbeatLevel.toInt(),
+                                heartbeatError = state.heartbeatError,
+                                onToggleHeartbeat = { state.toggleHeartbeat() },
                             )
 
                             Row(
@@ -300,34 +303,6 @@ fun AiScreen(state: AppState) {
                                     ) {
                                         Text("发送")
                                     }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                TextButton(
-                                    onClick = { state.toggleHeartbeat() },
-                                    modifier = Modifier.height(32.dp).testTag("heartbeat-btn"),
-                                ) {
-                                    Text(if (state.heartbeatOn) "停止心跳" else "启动心跳")
-                                }
-                                val heartbeatText = state.heartbeatError
-                                    ?: if (state.heartbeatOn) "心跳中 · 强度 ${state.promptSettings.heartbeatLevel}" else null
-                                if (heartbeatText != null) {
-                                    Text(
-                                        heartbeatText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (state.heartbeatError != null) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                        modifier = Modifier.testTag("heartbeat-status"),
-                                    )
                                 }
                             }
                         }
