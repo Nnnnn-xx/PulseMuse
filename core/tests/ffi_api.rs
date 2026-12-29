@@ -1,9 +1,11 @@
 use std::path::PathBuf;
 
 use pulsemuse_core::ffi::{
-    config_path, core_version, load_config_json, read_theme, set_theme, update_config_json,
-    AppTheme, CoreError,
+    config_path, core_version, load_config_json, read_prompt_settings, read_sync_settings,
+    read_theme, save_skill, save_sync_settings, save_system_prompt, set_theme, sync_now,
+    test_webdav_connection, update_config_json, AppTheme, CoreError,
 };
+use pulsemuse_core::sync::{SyncItems, SyncSettings};
 
 fn temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -81,4 +83,78 @@ fn ffi_theme_parse_accepts_only_known_values() {
     assert_eq!(AppTheme::parse("dark"), Some(AppTheme::Dark));
     assert_eq!(AppTheme::parse("system"), Some(AppTheme::System));
     assert_eq!(AppTheme::parse("neon"), None);
+}
+
+#[test]
+fn ffi_sync_settings_and_prompt_settings_round_trip() {
+    let dir = temp_dir("sync-settings");
+    let data_dir = dir.to_string_lossy().into_owned();
+
+    let defaults = read_sync_settings(data_dir.clone());
+    assert!(defaults.items.skill);
+    assert!(defaults.items.system_prompt);
+    assert!(!defaults.items.sessions);
+
+    let saved = SyncSettings {
+        url: "https://dav.example/root".to_string(),
+        username: "alice".to_string(),
+        app_password: "app-secret".to_string(),
+        items: SyncItems {
+            skill: false,
+            system_prompt: true,
+            ..SyncItems::default()
+        },
+    };
+    save_sync_settings(data_dir.clone(), saved.clone()).unwrap();
+    assert_eq!(read_sync_settings(data_dir.clone()), saved);
+
+    let prompts = read_prompt_settings(data_dir.clone());
+    assert_eq!(prompts.skill, prompts.default_skill);
+    assert_eq!(prompts.system_prompt, prompts.default_system_prompt);
+
+    save_skill(data_dir.clone(), "共享规则".to_string(), "设备规则".to_string()).unwrap();
+    let prompts = read_prompt_settings(data_dir.clone());
+    assert_eq!(prompts.shared_skill, "共享规则");
+    assert_eq!(prompts.skill, "设备规则");
+
+    save_system_prompt(data_dir.clone(), "自定义系统提示".to_string()).unwrap();
+    assert_eq!(
+        read_prompt_settings(data_dir.clone()).system_prompt,
+        "自定义系统提示"
+    );
+
+    save_skill(data_dir.clone(), String::new(), String::new()).unwrap();
+    save_system_prompt(data_dir.clone(), String::new()).unwrap();
+    let prompts = read_prompt_settings(data_dir.clone());
+    assert_eq!(prompts.shared_skill, prompts.default_shared_skill);
+    assert_eq!(prompts.skill, prompts.default_skill);
+    assert_eq!(prompts.system_prompt, prompts.default_system_prompt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_sync_requires_webdav_url_and_sync_password() {
+    let dir = temp_dir("sync-errors");
+    let data_dir = dir.to_string_lossy().into_owned();
+
+    let err = sync_now(data_dir.clone(), "pw".to_string()).unwrap_err();
+    assert!(matches!(err, CoreError::Sync { .. }));
+    assert!(err.to_string().contains("WebDAV"));
+
+    save_sync_settings(
+        data_dir.clone(),
+        SyncSettings {
+            url: "https://dav.example/root".to_string(),
+            username: "alice".to_string(),
+            app_password: "app-secret".to_string(),
+            items: SyncItems::default(),
+        },
+    )
+    .unwrap();
+    let err = sync_now(data_dir.clone(), String::new()).unwrap_err();
+    assert!(err.to_string().contains("同步密码"));
+
+    let err = test_webdav_connection(String::new(), String::new(), String::new()).unwrap_err();
+    assert!(err.to_string().contains("WebDAV"));
+    let _ = std::fs::remove_dir_all(&dir);
 }

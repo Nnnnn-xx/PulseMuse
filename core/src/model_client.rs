@@ -90,7 +90,7 @@ pub trait ModelClient: Send + Sync {
 static TLS_PROVIDER: std::sync::Once = std::sync::Once::new();
 
 #[allow(deprecated)] // ring provider 避免 aws-lc-rs 在 Windows 上的额外原生构建依赖
-fn ensure_tls_provider() {
+pub(crate) fn ensure_tls_provider() {
     TLS_PROVIDER.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
