@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import com.pulsemuse.android.ui.PulseMuseApp
 import org.junit.Rule
@@ -78,7 +79,10 @@ class AiChatTest {
         composeRule.onNodeWithTag("ai-send").performClick()
 
         composeRule.waitUntil(5_000) { state.ai.messages.size >= 3 && !state.ai.isStreaming }
-        composeRule.onNodeWithTag("bubble-control-marker").assertIsDisplayed()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("bubble-control-marker").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bubble-control-marker").performScrollTo().assertIsDisplayed()
     }
 
     @Test
