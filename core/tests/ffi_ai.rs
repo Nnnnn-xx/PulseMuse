@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pulsemuse_core::ffi::{fetch_models, AiCore, AiEventListener, CoreError};
+use pulsemuse_core::ffi::{
+    fetch_models, read_prompt_settings, save_skill, AiCore, AiEventListener, CoreError,
+};
 use pulsemuse_core::ffi_control::{
     AndroidControl, BleError, BleStatus, BleTransport, ForegroundServiceHost, SoundCapture,
 };
@@ -731,5 +733,65 @@ fn ffi_ai_control_tools_execute_immediately_on_android_device_and_mark_bubble() 
 
     server.join();
     control.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_ai_injects_edited_shared_and_device_control_rules_into_system_prompt() {
+    let dir = temp_dir("control-rules");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let server = FakeServer::start(1, |_request| {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"好的\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        ("text/event-stream".into(), sse.into())
+    });
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir.clone(), listener).unwrap();
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "本地假模型".into(),
+                server.base_url.clone(),
+                "sk-rules".into(),
+                vec!["test-model".into()],
+            )
+            .unwrap(),
+    );
+    let model_id = state["models"][0]["id"].as_i64().unwrap();
+    core.set_roles_json(
+        json!({"chat": {"model_id": model_id, "reasoning_effort": "low"}}).to_string(),
+    )
+    .unwrap();
+    let state = parse(&core.create_user_card("我".into(), "普通用户".into()).unwrap());
+    let user_card_id = state["user_cards"][0]["id"].as_i64().unwrap();
+    let persona_id = state["personas"][0]["id"].as_i64().unwrap();
+    let state = parse(
+        &core
+            .create_session(None, persona_id, None, Some(user_card_id))
+            .unwrap(),
+    );
+    let session_id = state["sessions"][0]["id"].as_i64().unwrap();
+
+    save_skill(
+        data_dir.clone(),
+        "共享规则：只在雨夜控制".into(),
+        "设备规则：强度不超过 20".into(),
+    )
+    .unwrap();
+    let prompts = read_prompt_settings(data_dir.clone());
+    assert_eq!(prompts.shared_skill, "共享规则：只在雨夜控制");
+    assert_eq!(prompts.skill, "设备规则：强度不超过 20");
+
+    core.send_message(session_id, "你好".into(), "req-rules".into())
+        .unwrap();
+    let request = &server.requests()[0];
+    assert!(request.contains("共享规则：只在雨夜控制"), "{request}");
+    assert!(request.contains("设备规则：强度不超过 20"), "{request}");
+    assert!(!request.contains("TF-ROCK 控制规则"), "{request}");
+
+    server.join();
     let _ = std::fs::remove_dir_all(&dir);
 }
