@@ -363,8 +363,8 @@ mod tests {
         assert_eq!(names, vec!["vibrate", "wave", "stop", "get_status"]);
         let vibrate = &tools[0]["inputSchema"]["properties"]["level"];
         assert_eq!(vibrate["type"], "integer");
-        assert_eq!(vibrate["minimum"], 0);
-        assert_eq!(vibrate["maximum"], 50);
+        assert_eq!(vibrate["minimum"], 25);
+        assert_eq!(vibrate["maximum"], 100);
         let wave = &tools[1]["inputSchema"]["properties"];
         assert_eq!(wave["steps"]["items"]["properties"]["strength"]["maximum"], 100);
         assert_eq!(wave["steps"]["items"]["properties"]["seconds"]["exclusiveMinimum"], 0);
@@ -420,7 +420,7 @@ mod tests {
         assert_eq!(text["ok"], true);
         assert_eq!(text["action"], "vibrate");
         assert_eq!(text["level"], 30);
-        assert_eq!(device.calls(), vec![DeviceCall::Vibrate(30)]);
+        assert_eq!(device.calls(), vec![DeviceCall::Vibrate(15)]);
 
         let reply = handle_mcp_request(
             &device,
@@ -456,7 +456,7 @@ mod tests {
         // 参数校验失败与设备错误返回 isError=true 的 MCP 工具结果，而不是 JSON-RPC 错误。
         let bad = handle_mcp_request(
             &device,
-            &request("tools/call", json!({"name": "vibrate", "arguments": {"level": 99}})),
+            &request("tools/call", json!({"name": "vibrate", "arguments": {"level": 101}})),
         );
         let body = text_of(&bad);
         assert!(body.get("result").is_some());
@@ -464,13 +464,13 @@ mod tests {
         assert!(body["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("0..50"));
+            .contains("25..100"));
 
         device.set_connected(false);
         let before = device.calls().len();
         let disconnected = handle_mcp_request(
             &device,
-            &request("tools/call", json!({"name": "vibrate", "arguments": {"level": 10}})),
+            &request("tools/call", json!({"name": "vibrate", "arguments": {"level": 30}})),
         );
         let body = text_of(&disconnected);
         assert_eq!(body["result"]["isError"], true);

@@ -1597,9 +1597,9 @@ async function runPhase1(ctx) {
     eq(res.status, 503, `ordinary ${p} without BLE 503`);
     includes(res.json?.error, "设备未连接", `ordinary ${p} 503 readable`);
   }
-  const badVibrate = await httpCall(servicePort, "POST", "/vibrate", { key: serviceKey, body: { level: 99 } });
+  const badVibrate = await httpCall(servicePort, "POST", "/vibrate", { key: serviceKey, body: { level: 101 } });
   eq(badVibrate.status, 400, "ordinary vibrate validation 400");
-  includes(badVibrate.json?.error, "25..50", "ordinary vibrate validation text");
+  includes(badVibrate.json?.error, "25..100", "ordinary vibrate validation text");
   eq((await httpCall(servicePort, "POST", "/mode", { key: serviceKey, body: { mode: 0 } })).status, 400, "ordinary mode validation 400");
   eq((await httpCall(servicePort, "POST", "/heat", { key: serviceKey, body: { on: "yes" } })).status, 400, "ordinary heat validation 400");
   eq((await httpCall(servicePort, "POST", "/wave", { key: serviceKey, body: { steps: [] } })).status, 400, "ordinary wave validation 400");

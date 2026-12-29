@@ -77,8 +77,8 @@ pub fn toy_tool_specs_with_limits(limits: ControlLimits) -> Vec<ToolSpec> {
                     "level": {
                         "type": "integer",
                         "minimum": limits.min_level,
-                        "maximum": 50,
-                        "description": format!("震动强度 {}..50；约 25-32 轻度、35-43 中等、45-50 强烈。", limits.min_level)
+                        "maximum": 100,
+                        "description": format!("震动强度 {}..100；约 25-40 轻度、45-65 中等、70-100 强烈。", limits.min_level)
                     },
                     "seconds": {
                         "type": "number",
@@ -207,10 +207,10 @@ pub fn parse_vibrate_args_with_limits(
 ) -> Result<(i64, Option<f64>), String> {
     let obj = object(args, TOOL_VIBRATE)?;
     let level = match obj.get("level").and_then(Value::as_i64) {
-        Some(level) if (limits.min_level..=50).contains(&level) => level,
+        Some(level) if (limits.min_level..=100).contains(&level) => level,
         _ => {
             return Err(format!(
-                "vibrate 的 level 必须是 {}..50 的整数",
+                "vibrate 的 level 必须是 {}..100 的整数",
                 limits.min_level
             ))
         }
@@ -241,7 +241,7 @@ pub fn parse_vibrate_args_with_limits(
 
 pub fn timed_vibrate_step(level: i64, seconds: f64) -> WaveStep {
     WaveStep {
-        strength: level as f64 * 2.0,
+        strength: level as f64,
         seconds,
     }
 }
@@ -265,7 +265,7 @@ fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Res
     let (level, seconds) = parse_vibrate_args_with_limits(args, limits)?;
     require_connected(device, TOOL_VIBRATE)?;
     if let Some(seconds) = seconds {
-        // 定时震动复用波形单步：level 0..50 映射到 strength 0..100，结束后自动停止。
+        // 定时震动复用波形单步：level 0..100 直接作为 strength 百分比，结束后自动停止。
         device.execute(DeviceAction::Wave {
             steps: vec![timed_vibrate_step(level, seconds)],
             loop_: false,
@@ -278,7 +278,7 @@ fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Res
         }))
     } else {
         device.execute(DeviceAction::Vibrate {
-            level: level as u8,
+            level: ((level as f64) * 50.0 / 100.0).round().clamp(0.0, 50.0) as u8,
         })?;
         Ok(json!({"ok": true, "action": TOOL_VIBRATE, "level": level}))
     }
@@ -563,7 +563,7 @@ mod tests {
         registry.execute(&device, "stop", &json!({})).unwrap();
         assert_eq!(
             device.calls(),
-            vec![            DeviceCall::Vibrate(30), DeviceCall::Stop]
+            vec![            DeviceCall::Vibrate(15), DeviceCall::Stop]
         );
         let err = registry
             .execute(&device, "table_read", &json!({}))
@@ -588,7 +588,7 @@ mod tests {
         let vibrate = &defs[0]["function"]["parameters"]["properties"]["level"];
         assert_eq!(vibrate["type"], "integer");
         assert_eq!(vibrate["minimum"], 25);
-        assert_eq!(vibrate["maximum"], 50);
+        assert_eq!(vibrate["maximum"], 100);
         let vibrate_seconds = &defs[0]["function"]["parameters"]["properties"]["seconds"];
         assert_eq!(vibrate_seconds["type"], "number");
         assert_eq!(vibrate_seconds["minimum"].as_f64(), Some(30.0));
@@ -615,19 +615,19 @@ mod tests {
     fn vibrate_validates_level_integer_range_and_connection() {
         let device = connected_device();
         assert!(execute_toy_tool(&device, "vibrate", &json!({"level": 30})).is_ok());
-        assert_eq!(device.calls(), vec![DeviceCall::Vibrate(30)]);
+        assert_eq!(device.calls(), vec![DeviceCall::Vibrate(15)]);
 
         let device = connected_device();
         for invalid in [
             json!({}),
             json!({"level": -1}),
-            json!({"level": 51}),
+            json!({"level": 101}),
             json!({"level": 10.5}),
             json!({"level": "10"}),
             json!({"level": true}),
         ] {
             let err = execute_toy_tool(&device, "vibrate", &invalid).unwrap_err();
-            assert!(err.contains("level") && err.contains("25..50"), "{err}");
+            assert!(err.contains("level") && err.contains("25..100"), "{err}");
         }
         assert!(device.calls().is_empty());
 
@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(result["seconds"], 30.0);
         assert_eq!(
             device.calls(),
-            vec![DeviceCall::Wave(vec![(60.0, 30.0)], false)]
+            vec![DeviceCall::Wave(vec![(30.0, 30.0)], false)]
         );
 
         for invalid in [

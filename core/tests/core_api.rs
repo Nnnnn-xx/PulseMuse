@@ -261,7 +261,7 @@ fn core_public_api_chat_tool_loop_streams_and_persists() {
         ]
     );
     assert_eq!(snapshot["messages"][2]["has_control"], true);
-    assert_eq!(device.calls(), vec![DeviceCall::Vibrate(30)]);
+    assert_eq!(device.calls(), vec![DeviceCall::Vibrate(15)]);
 
     let requests = model.requests();
     assert_eq!(requests.len(), 2);

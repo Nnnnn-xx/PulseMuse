@@ -824,7 +824,7 @@
       "",
       "普通接口（与 MCP 共用同一端口）：",
       "- GET /status",
-      '- POST /vibrate  {"level":0-50,"seconds":可选>=10}',
+      '- POST /vibrate  {"level":0-100,"seconds":可选>=30}',
       '- POST /mode  {"mode":0-10}',
       '- POST /wave  {"steps":[{"strength":0-100,"seconds":>0}],"loop":false}',
       "- POST /stop",
@@ -3856,8 +3856,8 @@
         return;
       }
       if (state.sound_on || (state.wave && state.wave.active)) return;
-      const level = Number(aiState.heartbeat_level ?? 10);
-      await api.vibrate(level);
+      const level = Number(aiState.heartbeat_level ?? 25);
+      await api.vibrate(Math.round(level / 2));
       aiHeartbeatSent = true;
       aiHeartbeatStatus.textContent = `心跳中 · ${level}`;
     } catch (err) {

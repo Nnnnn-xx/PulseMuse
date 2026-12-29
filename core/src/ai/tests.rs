@@ -1441,7 +1441,7 @@
         assert_eq!(
             device.calls(),
             vec![
-                DeviceCall::Vibrate(30),
+                DeviceCall::Vibrate(15),
                 DeviceCall::Wave(vec![(40.0, 2.0)], true),
                 DeviceCall::Status,
                 DeviceCall::Stop,
@@ -1499,7 +1499,7 @@
         assert_eq!(
             device.calls(),
             vec![
-                DeviceCall::Vibrate(30),
+                DeviceCall::Vibrate(15),
                 DeviceCall::Wave(vec![(40.0, 2.0)], true),
                 DeviceCall::Status,
                 DeviceCall::Stop,
@@ -1519,7 +1519,7 @@
             Script::ToolCalls {
                 content: vec![],
                 calls: vec![
-                    tool_call("c1", "vibrate", "{\"level\":51}"),
+                    tool_call("c1", "vibrate", "{\"level\":101}"),
                     tool_call("c2", "vibrate", "{\"level\":\"30\"}"),
                     tool_call("c3", "vibrate", "{\"level\":10.5}"),
                     tool_call("c4", "wave", "{\"steps\":[],\"loop\":false}"),
@@ -1666,7 +1666,7 @@
         );
         assert_eq!(
             device.calls(),
-            vec![                DeviceCall::Vibrate(30), DeviceCall::Status]
+            vec![                DeviceCall::Vibrate(15), DeviceCall::Status]
         );
     }
 
@@ -1736,7 +1736,7 @@
         svc.send_message(sid, "开始", "req-vib-sec").unwrap();
         assert_eq!(
             device.calls(),
-            vec![DeviceCall::Wave(vec![(60.0, 30.0)], false)]
+            vec![DeviceCall::Wave(vec![(30.0, 30.0)], false)]
         );
         let second = &model.requests()[1];
         let tool_messages: Vec<&ChatMessage> = second

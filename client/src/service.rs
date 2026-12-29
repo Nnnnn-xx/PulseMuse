@@ -169,7 +169,7 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
                 loop_: false,
             },
             Ok((level, None)) => DeviceAction::Vibrate {
-                level: level as u8,
+                level: ((level as f64) * 50.0 / 100.0).round().clamp(0.0, 50.0) as u8,
             },
             Err(error) => {
                 respond(request, 400, json!({"ok": false, "error": error}));
@@ -697,22 +697,22 @@ mod tests {
         assert_eq!(json["connected"], true);
         assert_eq!(
             server.backend.calls(),
-            vec![BackendCall::Vibrate(30), BackendCall::Status]
+            vec![BackendCall::Vibrate(15), BackendCall::Status]
         );
 
-        let (status, _) = post("/vibrate", r#"{"level":30,"seconds":15}"#);
+        let (status, _) = post("/vibrate", r#"{"level":30,"seconds":30}"#);
         assert_eq!(status, 200);
         assert!(server
             .backend
             .calls()
-            .contains(&BackendCall::Wave(vec![(60.0, 15.0)], false)));
+            .contains(&BackendCall::Wave(vec![(30.0, 30.0)], false)));
 
         for bad in [
             r#"{"level":-1}"#,
             r#"{"level":30,"seconds":5}"#,
             r#"{"level":30,"seconds":"15"}"#,
             r#"{"level":30,"seconds":0}"#,
-            r#"{"level":51}"#,
+            r#"{"level":101}"#,
             r#"{"level":10.5}"#,
             r#"{"level":"10"}"#,
             r#"{}"#,
@@ -783,7 +783,7 @@ mod tests {
         server.backend.set_connected(false);
         for path in ["/vibrate", "/mode", "/wave", "/stop", "/heat"] {
             let body = match path {
-                "/vibrate" => r#"{"level":10}"#,
+                "/vibrate" => r#"{"level":30}"#,
                 "/mode" => r#"{"mode":1}"#,
                 "/wave" => r#"{"strength":10,"seconds":1}"#,
                 "/heat" => r#"{"on":true}"#,
@@ -799,7 +799,7 @@ mod tests {
         // 设备写入失败返回 400 及错误文本。
         server.backend.set_connected(true);
         server.backend.set_failure(Some("BLE 写入失败"));
-        let (status, body) = post("/vibrate", r#"{"level":10}"#);
+        let (status, body) = post("/vibrate", r#"{"level":30}"#);
         assert_eq!(status, 400);
         assert_eq!(parse_json(&body)["error"], "BLE 写入失败");
     }
@@ -900,7 +900,7 @@ mod tests {
         let text: Value =
             serde_json::from_str(json["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(text["action"], "vibrate");
-        assert_eq!(server.backend.calls(), vec![BackendCall::Vibrate(30)]);
+        assert_eq!(server.backend.calls(), vec![BackendCall::Vibrate(15)]);
 
         let (status, body) = call(json!({
             "jsonrpc": "2.0",
@@ -942,7 +942,7 @@ mod tests {
             "jsonrpc": "2.0",
             "id": 14,
             "method": "tools/call",
-            "params": {"name": "vibrate", "arguments": {"level": 99}}
+            "params": {"name": "vibrate", "arguments": {"level": 101}}
         }));
         assert_eq!(status, 200);
         let json = parse_json(&body);
@@ -951,7 +951,7 @@ mod tests {
         assert!(json["result"]["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("0..50"));
+            .contains("25..100"));
         assert_eq!(server.backend.calls().len(), before);
 
         // 未知工具（如记忆表工具）-> JSON-RPC 错误，不执行。
@@ -973,7 +973,7 @@ mod tests {
             "jsonrpc": "2.0",
             "id": 16,
             "method": "tools/call",
-            "params": {"name": "vibrate", "arguments": {"level": 10}}
+            "params": {"name": "vibrate", "arguments": {"level": 30}}
         }));
         assert_eq!(status, 200);
         let json = parse_json(&body);
