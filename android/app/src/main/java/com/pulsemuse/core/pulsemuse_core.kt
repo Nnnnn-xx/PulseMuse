@@ -845,7 +845,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_set_theme(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_sync_download(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_func_sync_now(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_sync_upload(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_test_webdav_connection(
     ): Int
@@ -1201,7 +1205,11 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_set_theme(`dataDir`: RustBuffer.ByValue,`theme`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_sync_download(`dataDir`: RustBuffer.ByValue,`syncPassword`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_sync_now(`dataDir`: RustBuffer.ByValue,`syncPassword`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_sync_upload(`dataDir`: RustBuffer.ByValue,`syncPassword`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_test_webdav_connection(`url`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`appPassword`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1371,7 +1379,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_set_theme() and 0xFFFF) != 62686) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_sync_download() and 0xFFFF) != 484) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_func_sync_now() and 0xFFFF) != 62070) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_sync_upload() and 0xFFFF) != 2054) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_test_webdav_connection() and 0xFFFF) != 38525) {
@@ -6529,12 +6543,44 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
     
 
         /**
+         * 以远端为准下载到本地。
+         */
+    @Throws(CoreException::class) fun `syncDownload`(`dataDir`: kotlin.String, `syncPassword`: kotlin.String): SyncResult {
+            return FfiConverterTypeSyncResult.lift(
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_sync_download(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`syncPassword`),_status)
+}
+    )
+    }
+    
+
+        /**
          * 使用配置中的 WebDAV 设置与传入的同步密码执行一次同步。
          */
     @Throws(CoreException::class) fun `syncNow`(`dataDir`: kotlin.String, `syncPassword`: kotlin.String): SyncResult {
             return FfiConverterTypeSyncResult.lift(
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_func_sync_now(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`syncPassword`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 以本地为准上传到 WebDAV。
+         */
+    @Throws(CoreException::class) fun `syncUpload`(`dataDir`: kotlin.String, `syncPassword`: kotlin.String): SyncResult {
+            return FfiConverterTypeSyncResult.lift(
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_sync_upload(
     
         
         FfiConverterString.lower(`dataDir`),
