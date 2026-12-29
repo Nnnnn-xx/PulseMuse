@@ -9,6 +9,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -16,16 +17,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AiState
+import kotlinx.coroutines.launch
 
-enum class RoleLibraryTab(val label: String, val key: String, val testTag: String) {
-    PERSONA("人设卡", "persona", "role-tab-persona"),
-    USER_CARD("主角卡", "user-card", "role-tab-user-card"),
-    WORLDBOOK("世界书", "worldbook", "role-tab-worldbook"),
+enum class RoleLibraryTab(
+    val label: String,
+    val key: String,
+    val testTag: String,
+    val assistKind: String,
+) {
+    PERSONA("人设卡", "persona", "role-tab-persona", "persona"),
+    USER_CARD("主角卡", "user-card", "role-tab-user-card", "user_card"),
+    WORLDBOOK("世界书", "worldbook", "role-tab-worldbook", "worldbook"),
 }
 
 private data class CardEditorTarget(
@@ -47,6 +55,7 @@ fun RoleLibrarySection(ai: AiState, modifier: Modifier = Modifier) {
     var tab by remember { mutableStateOf(RoleLibraryTab.PERSONA) }
     var editor by remember { mutableStateOf<CardEditorTarget?>(null) }
     var deleting by remember { mutableStateOf<CardDeleteTarget?>(null) }
+    var assistOpen by remember { mutableStateOf(false) }
 
     Column(modifier = modifier.testTag("role-library")) {
         Row(
@@ -61,6 +70,8 @@ fun RoleLibrarySection(ai: AiState, modifier: Modifier = Modifier) {
                         tab = entry
                         editor = null
                         deleting = null
+                        assistOpen = false
+                        ai.clearAssist()
                     },
                     label = { Text(entry.label) },
                 )
@@ -89,12 +100,39 @@ fun RoleLibrarySection(ai: AiState, modifier: Modifier = Modifier) {
                 target = activeDelete,
                 onDismiss = { deleting = null },
             )
+            assistOpen -> AssistPanel(
+                ai = ai,
+                initialTab = tab,
+                onClose = {
+                    assistOpen = false
+                    ai.clearAssist()
+                },
+                onSaved = { savedTab ->
+                    tab = savedTab
+                    assistOpen = false
+                    ai.clearAssist()
+                },
+            )
             else -> {
-                Button(
-                    onClick = { editor = CardEditorTarget(tab, null, "", "", "") },
-                    modifier = Modifier.padding(top = 8.dp).testTag("role-add"),
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("新增${tab.label}")
+                    Button(
+                        onClick = { editor = CardEditorTarget(tab, null, "", "", "") },
+                        modifier = Modifier.testTag("role-add"),
+                    ) {
+                        Text("新增${tab.label}")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            ai.clearAssist()
+                            assistOpen = true
+                        },
+                        modifier = Modifier.testTag("role-assist-open"),
+                    ) {
+                        Text("AI 辅助写卡")
+                    }
                 }
 
                 when (tab) {
@@ -173,6 +211,230 @@ fun RoleLibrarySection(ai: AiState, modifier: Modifier = Modifier) {
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private data class AssistPick(
+    val id: Long,
+    val name: String,
+    val content: String,
+    val opening: String = "",
+)
+
+private fun effortLabel(effort: String): String = when (effort) {
+    "none" -> "无"
+    "low" -> "低"
+    "medium" -> "中"
+    "high" -> "高"
+    else -> effort
+}
+
+@Composable
+private fun AssistPanel(
+    ai: AiState,
+    initialTab: RoleLibraryTab,
+    onClose: () -> Unit,
+    onSaved: (RoleLibraryTab) -> Unit,
+) {
+    var kindTab by remember { mutableStateOf(initialTab) }
+    var mode by remember { mutableStateOf("generate") }
+    var name by remember { mutableStateOf("") }
+    var content by remember { mutableStateOf("") }
+    var request by remember { mutableStateOf("") }
+    var resultOpening by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    val result = ai.assistResult?.takeIf { it.kind == kindTab.assistKind }
+    var resultName by remember(result) { mutableStateOf(result?.name ?: "") }
+    var resultContent by remember(result) { mutableStateOf(result?.content ?: "") }
+    val assistRole = ai.snapshot.roles.assist
+    val assistModel = ai.snapshot.models.firstOrNull { it.id == assistRole.modelId }?.model
+    val picks = when (kindTab) {
+        RoleLibraryTab.PERSONA -> ai.snapshot.personas.map {
+            AssistPick(it.id, it.name, it.content, it.opening)
+        }
+        RoleLibraryTab.USER_CARD -> ai.snapshot.userCards.map {
+            AssistPick(it.id, it.name, it.content)
+        }
+        RoleLibraryTab.WORLDBOOK -> ai.snapshot.worldbooks.map {
+            AssistPick(it.id, it.name, it.content)
+        }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .testTag("assist-panel"),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("AI 辅助写卡", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "使用辅助写卡角色：${assistModel ?: "未配置模型"}（思考强度：${effortLabel(assistRole.reasoningEffort)}）",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("assist-role-hint"),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RoleLibraryTab.entries.forEach { entry ->
+                    FilterChip(
+                        selected = kindTab == entry,
+                        onClick = {
+                            kindTab = entry
+                            ai.clearAssist()
+                        },
+                        label = { Text(entry.label) },
+                        modifier = Modifier.testTag("assist-kind-${entry.assistKind}"),
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FilterChip(
+                    selected = mode == "generate",
+                    onClick = { mode = "generate" },
+                    label = { Text("生成") },
+                    modifier = Modifier.testTag("assist-mode-generate"),
+                )
+                FilterChip(
+                    selected = mode == "polish",
+                    onClick = { mode = "polish" },
+                    label = { Text("润色") },
+                    modifier = Modifier.testTag("assist-mode-polish"),
+                )
+            }
+            if (mode == "polish" && picks.isNotEmpty()) {
+                Text("从角色库选择要润色的${kindTab.label}", style = MaterialTheme.typography.labelMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    picks.forEach { pick ->
+                        TextButton(
+                            onClick = {
+                                name = pick.name
+                                content = pick.content
+                                resultOpening = pick.opening
+                            },
+                            modifier = Modifier.testTag("assist-pick-${kindTab.assistKind}-${pick.id}"),
+                        ) {
+                            Text(pick.name)
+                        }
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("名称（可选）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("assist-name"),
+            )
+            OutlinedTextField(
+                value = content,
+                onValueChange = { content = it },
+                label = { Text(if (mode == "polish") "现有内容" else "参考草稿（可选）") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().testTag("assist-content"),
+            )
+            OutlinedTextField(
+                value = request,
+                onValueChange = { request = it },
+                label = { Text(if (mode == "polish") "润色要求（可选）" else "写作要求") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier.fillMaxWidth().testTag("assist-request"),
+            )
+            ai.assistError?.let { error ->
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("assist-error"),
+                )
+            }
+            Button(
+                onClick = {
+                    scope.launch {
+                        ai.assistWrite(
+                            kindTab.assistKind,
+                            name.trim(),
+                            content.trim(),
+                            request.trim(),
+                        )
+                    }
+                },
+                enabled = !ai.assistGenerating &&
+                    if (mode == "polish") content.isNotBlank() else request.isNotBlank(),
+                modifier = Modifier.testTag("assist-generate"),
+            ) {
+                Text(if (ai.assistGenerating) "生成中…" else "生成")
+            }
+            if (result != null) {
+                Text("生成结果（可编辑后保存）", style = MaterialTheme.typography.labelLarge)
+                OutlinedTextField(
+                    value = resultName,
+                    onValueChange = { resultName = it },
+                    label = { Text("名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("assist-result-name"),
+                )
+                OutlinedTextField(
+                    value = resultContent,
+                    onValueChange = { resultContent = it },
+                    label = { Text("内容") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth().testTag("assist-result-content"),
+                )
+                if (kindTab == RoleLibraryTab.PERSONA) {
+                    OutlinedTextField(
+                        value = resultOpening,
+                        onValueChange = { resultOpening = it },
+                        label = { Text("开场白（可选）") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth().testTag("assist-result-opening"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = { ai.clearAssist() },
+                        modifier = Modifier.testTag("assist-discard"),
+                    ) {
+                        Text("放弃")
+                    }
+                    Button(
+                        onClick = {
+                            val saved = when (kindTab) {
+                                RoleLibraryTab.PERSONA ->
+                                    ai.savePersona(null, resultName, resultContent, resultOpening)
+                                RoleLibraryTab.USER_CARD ->
+                                    ai.saveUserCard(null, resultName, resultContent)
+                                RoleLibraryTab.WORLDBOOK ->
+                                    ai.saveWorldbook(null, resultName, resultContent)
+                            }
+                            if (saved) onSaved(kindTab)
+                        },
+                        modifier = Modifier.testTag("assist-save"),
+                    ) {
+                        Text("保存到角色库")
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("assist-close"),
+                ) {
+                    Text("关闭")
                 }
             }
         }

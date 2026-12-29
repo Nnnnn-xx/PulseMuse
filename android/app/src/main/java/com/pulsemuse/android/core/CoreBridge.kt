@@ -39,6 +39,7 @@ interface AiBridge {
     fun fetchModels(baseUrl: String, apiKey: String): List<String>
     fun setRolesJson(rolesJson: String): String
     fun setReasoningEffort(effort: String): String
+    fun assistWrite(kind: String, name: String, content: String, request: String): String
     fun createPersona(name: String, content: String, opening: String): String
     fun updatePersona(id: Long, name: String, content: String, opening: String): String
     fun deletePersona(id: Long): String
@@ -149,7 +150,8 @@ private class UniffiAiBridge(private val core: AiCore) : AiBridge {
     override fun setRolesJson(rolesJson: String): String = core.setRolesJson(rolesJson)
 
     override fun setReasoningEffort(effort: String): String = core.setReasoningEffort(effort)
-
+    override fun assistWrite(kind: String, name: String, content: String, request: String): String =
+        core.assistWrite(kind, name, content, request)
     override fun createPersona(name: String, content: String, opening: String): String =
         core.createPersona(name, content, opening)
 

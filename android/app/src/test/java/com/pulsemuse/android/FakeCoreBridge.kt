@@ -27,6 +27,13 @@ data class SentMessage(
     val requestId: String,
 )
 
+data class AssistCall(
+    val kind: String,
+    val name: String,
+    val content: String,
+    val request: String,
+)
+
 class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     var savedTheme: AppTheme = initialTheme
     var configJson: String = "{}"
@@ -146,6 +153,9 @@ class FakeAiBridge : AiBridge {
     var failFetch: Boolean = false
     var failSaveProvider: Boolean = false
     var failSend: Boolean = false
+    var failAssist: Boolean = false
+    var assistReplyName: String = "AI 生成卡片"
+    var assistReplyContent: String = "AI 生成内容"
     var onSend: ((Long, String, String) -> Unit)? = null
     var sendGate: CountDownLatch? = null
 
@@ -163,6 +173,7 @@ class FakeAiBridge : AiBridge {
     val rolesJsonCalls = mutableListOf<String>()
     val fetchCalls = mutableListOf<Pair<String, String>>()
     val sentMessages = mutableListOf<SentMessage>()
+    val assistCalls = mutableListOf<AssistCall>()
 
     fun bindListener(callback: (String) -> Unit) {
         listener = callback
@@ -308,6 +319,15 @@ class FakeAiBridge : AiBridge {
             }
             root.put("roles", roles)
         }
+    }
+
+    override fun assistWrite(kind: String, name: String, content: String, request: String): String {
+        assistCalls += AssistCall(kind, name, content, request)
+        if (failAssist) throw CoreException.Ai("AI 辅助写卡失败")
+        return JSONObject()
+            .put("name", assistReplyName)
+            .put("content", assistReplyContent)
+            .toString()
     }
 
     override fun setReasoningEffort(effort: String): String = mutate { root ->
