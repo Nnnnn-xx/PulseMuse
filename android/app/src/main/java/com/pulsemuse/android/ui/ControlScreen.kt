@@ -1,13 +1,24 @@
 package com.pulsemuse.android.ui
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -28,6 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.DeviceController
@@ -37,6 +50,36 @@ import com.pulsemuse.android.waveProgressText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
+
+@Composable
+private fun DeviceListScrollbar(scroll: ScrollState, modifier: Modifier = Modifier) {
+    val max = scroll.maxValue
+    if (max <= 0) return
+    val viewport = scroll.viewportSize.coerceAtLeast(1)
+    val thumbFraction = (viewport.toFloat() / (viewport + max)).coerceIn(0.12f, 1f)
+    BoxWithConstraints(modifier = modifier.width(6.dp)) {
+        val maxHeightPx = with(LocalDensity.current) { maxHeight.toPx() }
+        val thumbHeight = maxHeight * thumbFraction
+        val offset = (maxHeight - thumbHeight) * (scroll.value.toFloat() / max)
+        val track = (maxHeightPx - maxHeightPx * thumbFraction).coerceAtLeast(1f)
+        Box(
+            modifier = Modifier
+                .width(6.dp)
+                .height(thumbHeight)
+                .offset(y = offset)
+                .background(
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    RoundedCornerShape(3.dp),
+                )
+                .pointerInput(max, maxHeightPx, thumbFraction) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        scroll.dispatchRawDelta((dragAmount.y / track) * max)
+                    }
+                },
+        )
+    }
+}
 
 fun phaseLabel(phase: String): String = when (phase) {
     "connected" -> "已连接"
@@ -151,18 +194,29 @@ fun ControlScreen(
                         modifier = Modifier.testTag("connected-hint"),
                     )
                 }
-                Button(
-                    modifier = Modifier.testTag("scan-button"),
-                    enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
-                    onClick = { controller.scan() },
-                ) {
-                    Text(
-                        when {
-                            state.scanning -> "扫描中…"
-                            state.connected -> "重新扫描"
-                            else -> "扫描设备"
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        modifier = Modifier.weight(1f).testTag("scan-button"),
+                        enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
+                        onClick = { controller.scan() },
+                    ) {
+                        Text(
+                            when {
+                                state.scanning -> "扫描中…"
+                                state.connected -> "重新扫描"
+                                else -> "扫描设备"
+                            }
+                        )
+                    }
+                    if (!state.connected) {
+                        Button(
+                            modifier = Modifier.weight(1f).testTag("connect-button"),
+                            enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
+                            onClick = { controller.connectSelected() },
+                        ) {
+                            Text("连接")
                         }
-                    )
+                    }
                 }
                 state.scanError?.let { message ->
                     Text(
@@ -172,36 +226,47 @@ fun ControlScreen(
                         modifier = Modifier.testTag("scan-error"),
                     )
                 }
-                state.devices.forEach { device ->
-                    val selected = device.address == state.selectedAddress
-                    Row(
+                if (state.devices.isNotEmpty()) {
+                    val listScroll = rememberScrollState()
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("device-${device.address}")
-                            .clickable { controller.select(device) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .heightIn(max = 200.dp),
                     ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { controller.select(device) },
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(device.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(listScroll)
+                                .padding(end = 12.dp),
+                        ) {
+                            state.devices.forEach { device ->
+                                val selected = device.address == state.selectedAddress
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("device-${device.address}")
+                                        .clickable { controller.select(device) }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(
+                                        selected = selected,
+                                        onClick = { controller.select(device) },
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(device.name, style = MaterialTheme.typography.bodyMedium)
+                                        Text(
+                                            device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                }
-                if (!state.connected) {
-                    Button(
-                        modifier = Modifier.testTag("connect-button"),
-                        enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
-                        onClick = { controller.connectSelected() },
-                    ) {
-                        Text("连接")
+                        DeviceListScrollbar(
+                            scroll = listScroll,
+                            modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight(),
+                        )
                     }
                 }
             }

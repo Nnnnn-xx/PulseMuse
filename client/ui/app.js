@@ -110,6 +110,9 @@
   const aiProviderSave = $("aiProviderSave");
   const aiProviderFetch = $("aiProviderFetch");
   const aiProviderFetchHint = $("aiProviderFetchHint");
+  const aiProviderModelSearchWrap = $("aiProviderModelSearchWrap");
+  const aiProviderModelSearch = $("aiProviderModelSearch");
+  const aiProviderModelEmpty = $("aiProviderModelEmpty");
   const aiProviderModels = $("aiProviderModels");
   const aiModelList = $("aiModelList");
   const aiGoRolesBtn = $("aiGoRolesBtn");
@@ -2999,6 +3002,9 @@
     aiFetchedProviderId = null;
     aiProviderModels.replaceChildren();
     aiProviderModels.hidden = true;
+    aiProviderModelSearch.value = "";
+    aiProviderModelSearchWrap.hidden = true;
+    aiProviderModelEmpty.hidden = true;
     aiProviderFetchHint.textContent = "填写 Base URL 和 API Key 后获取模型";
     updateProviderSaveLabel();
   }
@@ -3037,6 +3043,17 @@
       selected > 0 ? `保存供应商并添加 ${selected} 个模型` : "保存供应商";
   }
 
+  function applyProviderModelFilter() {
+    const query = aiProviderModelSearch.value.trim().toLowerCase();
+    let visible = 0;
+    aiProviderModels.querySelectorAll("label").forEach((label) => {
+      const match = !query || (label.dataset.model || "").toLowerCase().includes(query);
+      label.hidden = !match;
+      if (match) visible += 1;
+    });
+    aiProviderModelEmpty.hidden = visible > 0 || aiFetchedModels.length === 0;
+  }
+
   function renderFetchedProviderModels() {
     aiProviderModels.replaceChildren();
     const existing = new Set(
@@ -3047,6 +3064,7 @@
     aiFetchedModels.forEach((name) => {
       const added = existing.has(name);
       const label = document.createElement("label");
+      label.dataset.model = name;
       if (added) label.classList.add("is-added");
       const input = document.createElement("input");
       input.type = "checkbox";
@@ -3060,6 +3078,8 @@
       aiProviderModels.appendChild(label);
     });
     aiProviderModels.hidden = aiFetchedModels.length === 0;
+    aiProviderModelSearchWrap.hidden = aiFetchedModels.length === 0;
+    applyProviderModelFilter();
     updateProviderSaveLabel();
   }
 
@@ -3575,6 +3595,7 @@
   });
 
   aiProviderFetch.addEventListener("click", fetchProviderModels);
+  aiProviderModelSearch.addEventListener("input", applyProviderModelFilter);
   aiGoRolesBtn.addEventListener("click", () => switchAiSettingsTab("roles"));
 
   [aiRoleChatModel, aiRoleChatEffort, aiRoleMemoryModel, aiRoleMemoryEffort, aiRoleAssistModel, aiRoleAssistEffort].forEach(

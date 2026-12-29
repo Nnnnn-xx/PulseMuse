@@ -34,8 +34,8 @@ class MemoryTest {
 
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")
-            .performScrollToNode(hasTestTag("settings-group-模型配置"))
-        composeRule.onNodeWithTag("settings-group-toggle-模型配置").performClick()
+            .performScrollToNode(hasTestTag("settings-group-对话与记忆"))
+        composeRule.onNodeWithTag("settings-group-toggle-对话与记忆").performClick()
         composeRule.onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("memory-interval-input"))
         composeRule.onNodeWithTag("memory-interval-input").performTextReplacement("4")
@@ -66,8 +66,8 @@ class MemoryTest {
 
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")
-            .performScrollToNode(hasTestTag("settings-group-模型配置"))
-        composeRule.onNodeWithTag("settings-group-toggle-模型配置").performClick()
+            .performScrollToNode(hasTestTag("settings-group-对话与记忆"))
+        composeRule.onNodeWithTag("settings-group-toggle-对话与记忆").performClick()
         composeRule.onNodeWithTag("screen-settings")
             .performScrollToNode(hasTestTag("memory-interval-input"))
         composeRule.onNodeWithTag("memory-interval-input").performTextReplacement("0")

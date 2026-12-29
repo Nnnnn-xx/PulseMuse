@@ -219,21 +219,21 @@ fun MiniDeviceStatusBar(
                                 modifier = Modifier.testTag("device-status-intensity"),
                             )
                         }
-                        Text(
-                            view.countdown,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.testTag("device-status-countdown"),
-                        )
+                        if (view.countdown != "--" && view.countdown.isNotBlank()) {
+                            Text(
+                                view.countdown,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("device-status-countdown"),
+                            )
+                        }
                     }
-                    if (view.mode != "波形") {
-                        Text(
-                            view.mode,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag("device-status-mode"),
-                        )
-                    }
+                    Text(
+                        "${view.mode} · 循环 ${view.loop}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("device-status-mode"),
+                    )
                 }
             }
             Column(modifier = Modifier.fillMaxWidth()) {

@@ -87,7 +87,7 @@ class SyncSettingsTest {
         val state = state(bridge)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("WebDAV 同步")
+        openSettingsGroup("同步")
         type("webdav-url", "https://dav.example/root")
         type("webdav-username", "alice")
         type("webdav-app-password", "app-secret")
@@ -112,7 +112,7 @@ class SyncSettingsTest {
         val state = state(bridge, storage)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("WebDAV 同步")
+        openSettingsGroup("同步")
         type("sync-password", "sync-secret")
         click("sync-password-save")
 
@@ -136,7 +136,7 @@ class SyncSettingsTest {
         val state = state(bridge, InMemorySecureStorage("sync-secret"))
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("WebDAV 同步")
+        openSettingsGroup("同步")
         click("sync-now")
 
         assertEquals(1, bridge.syncCalls)
@@ -152,7 +152,7 @@ class SyncSettingsTest {
         val state = state(bridge, InMemorySecureStorage("wrong"))
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("WebDAV 同步")
+        openSettingsGroup("同步")
         click("sync-now")
 
         composeRule.onNodeWithTag("sync-error").performScrollTo().assertIsDisplayed()
@@ -198,7 +198,7 @@ class SyncSettingsTest {
         val state = state(bridge)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("控制规则")
+        openSettingsGroup("对话与记忆")
         replace("shared-skill-input", "新的共享规则")
         replace("skill-input", "新的设备规则")
         click("save-skill")
@@ -207,7 +207,6 @@ class SyncSettingsTest {
         click("reset-skill")
         assertEquals("" to "", bridge.savedSkill)
 
-        openSettingsGroup("系统提示词")
         replace("system-prompt-input", "新的系统提示")
         click("save-system-prompt")
         assertEquals("新的系统提示", bridge.savedSystemPrompt)
@@ -222,7 +221,7 @@ class SyncSettingsTest {
         val state = state(bridge)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("WebDAV 同步")
+        openSettingsGroup("同步")
         composeRule.onNodeWithTag("sync-item-sessions").performScrollTo().assertIsEnabled()
         click("sync-item-skill")
         click("sync-item-personas")
@@ -244,7 +243,7 @@ class SyncSettingsTest {
         val state = state(bridge, storage)
         composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
-        openSettingsGroup("WebDAV 同步")
+        openSettingsGroup("同步")
         type("webdav-url", "https://dav.example/new")
         type("webdav-username", "bob")
         type("webdav-app-password", "app-new")

@@ -16,7 +16,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -144,9 +143,6 @@ fun ModelConfigSection(ai: AiState) {
         RoleRow(ai, "chat", "主对话", snapshot)
         RoleRow(ai, "memory", "记忆整理", snapshot)
         RoleRow(ai, "assist", "辅助写卡", snapshot)
-
-        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
-        MemorySettingsSection(ai, snapshot)
     }
 
     if (showAddDialog) {
@@ -158,7 +154,7 @@ fun ModelConfigSection(ai: AiState) {
 }
 
 @Composable
-private fun MemorySettingsSection(ai: AiState, snapshot: AiSnapshot) {
+internal fun MemorySettingsSection(ai: AiState, snapshot: AiSnapshot) {
     var interval by remember(snapshot.autoIntervalLayers) {
         mutableStateOf(snapshot.autoIntervalLayers.toString())
     }
@@ -277,6 +273,7 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
     var apiKey by remember(provider) { mutableStateOf(provider?.apiKey ?: "") }
     var fetchedModels by remember(provider) { mutableStateOf<List<String>>(emptyList()) }
     var checkedModels by remember(provider) { mutableStateOf<Set<String>>(emptySet()) }
+    var modelFilter by remember(provider) { mutableStateOf("") }
     var fetching by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val existingModels = remember(provider, ai.snapshot.models) {
@@ -354,8 +351,25 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
             }
             if (fetchedModels.isNotEmpty()) {
                 Text("勾选要加入模型列表的模型", style = MaterialTheme.typography.labelMedium)
+                OutlinedTextField(
+                    value = modelFilter,
+                    onValueChange = { modelFilter = it },
+                    label = { Text("搜索模型") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("provider-model-search"),
+                )
+                val filteredModels = fetchedModels.filter {
+                    modelFilter.isBlank() || it.contains(modelFilter.trim(), ignoreCase = true)
+                }
+                if (filteredModels.isEmpty()) {
+                    Text(
+                        "没有匹配的模型",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Column {
-                    fetchedModels.forEach { model ->
+                    filteredModels.forEach { model ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(
                                 checked = model in checkedModels,

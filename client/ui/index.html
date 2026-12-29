@@ -377,7 +377,6 @@
       </section>
     </section>
 
-    <p class="footnote">退出程序时将自动停止震动；蓝牙连接中断不会使设备停止。</p>
   </main>
 
   <div class="modal-backdrop" id="aiSettingsModal" hidden>
@@ -431,7 +430,7 @@
               <option value="light">浅色</option>
               <option value="dark">深色</option>
             </select>
-            <p class="form-hint">选择后立即生效。浅色与深色会同时应用到控制、接口服务、AI 页签和震动状态栏；跟随系统会随 Windows 主题切换。</p>
+            <p class="form-hint">选择后立即生效。</p>
           </div>
         </section>
 
@@ -466,6 +465,10 @@
                 </div>
                 <button type="button" class="btn" id="aiProviderFetch">获取模型</button>
               </div>
+              <span class="input-wrap" id="aiProviderModelSearchWrap" hidden>
+                <input type="search" id="aiProviderModelSearch" placeholder="搜索模型" autocomplete="off" spellcheck="false">
+              </span>
+              <p class="form-hint" id="aiProviderModelEmpty" hidden>没有匹配的模型</p>
               <div class="ai-model-picker" id="aiProviderModels" hidden></div>
             </div>
             <div class="modal-actions">

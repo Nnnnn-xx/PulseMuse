@@ -54,7 +54,7 @@ class AppShellTest {
         assertEquals(AppTheme.DARK, state.theme)
         assertEquals("""{"appearance":{"theme":"dark"}}""", bridge.configJson)
 
-        listOf("通用", "模型配置", "WebDAV 同步", "控制规则", "系统提示词", "关于").forEach { group ->
+        listOf("通用", "模型与角色", "对话与记忆", "同步", "关于").forEach { group ->
             composeRule.onNodeWithTag("screen-settings")
                 .performScrollToNode(hasTestTag("settings-group-$group"))
             composeRule.onNodeWithTag("settings-group-$group").assertIsDisplayed()

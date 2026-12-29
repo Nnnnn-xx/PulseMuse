@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -37,9 +38,8 @@ import com.pulsemuse.core.AppTheme
 enum class SettingsGroupKey {
     GENERAL,
     MODEL,
+    DIALOG_MEMORY,
     WEBDAV,
-    CONTROL,
-    SYSTEM_PROMPT,
     ABOUT,
 }
 
@@ -51,10 +51,9 @@ data class SettingsGroup(
 
 val SETTINGS_GROUPS = listOf(
     SettingsGroup(SettingsGroupKey.GENERAL, "通用", "界面主题与应用偏好"),
-    SettingsGroup(SettingsGroupKey.MODEL, "模型配置", "供应商、模型列表与角色模型"),
-    SettingsGroup(SettingsGroupKey.WEBDAV, "WebDAV 同步", "同步地址、同步密码与同步项"),
-    SettingsGroup(SettingsGroupKey.CONTROL, "控制规则", "共享控制规则与设备控制规则"),
-    SettingsGroup(SettingsGroupKey.SYSTEM_PROMPT, "系统提示词", "调整 AI 文风与写作规则"),
+    SettingsGroup(SettingsGroupKey.MODEL, "模型与角色", "供应商、模型列表与角色分配"),
+    SettingsGroup(SettingsGroupKey.DIALOG_MEMORY, "对话与记忆", "上下文与记忆、系统提示词、控制规则"),
+    SettingsGroup(SettingsGroupKey.WEBDAV, "同步", "WebDAV 地址、同步密码与同步项"),
     SettingsGroup(SettingsGroupKey.ABOUT, "关于", "版本与应用私有目录"),
 )
 
@@ -110,9 +109,14 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
                 when (group.key) {
                     SettingsGroupKey.GENERAL -> ThemeSelector(state)
                     SettingsGroupKey.MODEL -> ModelConfigSection(state.ai)
+                    SettingsGroupKey.DIALOG_MEMORY -> {
+                        MemorySettingsSection(state.ai, state.ai.snapshot)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        SystemPromptSettings(state)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        SkillSettings(state)
+                    }
                     SettingsGroupKey.WEBDAV -> WebDavSettings(state)
-                    SettingsGroupKey.CONTROL -> SkillSettings(state)
-                    SettingsGroupKey.SYSTEM_PROMPT -> SystemPromptSettings(state)
                     SettingsGroupKey.ABOUT -> AboutDetails(state)
                 }
             }
