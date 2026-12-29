@@ -1211,7 +1211,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_reset_shared_skill(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_pulsemuse_core_fn_func_save_control_limits(`dataDir`: RustBuffer.ByValue,`minLevel`: Long,`minSeconds`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_func_save_control_limits(`dataDir`: RustBuffer.ByValue,`minLevel`: Long,`minSeconds`: Double,`heartbeatLevel`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_device_skill(`dataDir`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1393,7 +1393,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_reset_shared_skill() and 0xFFFF) != 59688) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_func_save_control_limits() and 0xFFFF) != 17713) {
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_control_limits() and 0xFFFF) != 63551) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_skill() and 0xFFFF) != 30022) {
@@ -5293,6 +5293,8 @@ data class PromptSettings (
     var `minVibrateLevel`: kotlin.Long
     , 
     var `minVibrateSeconds`: kotlin.Double
+    , 
+    var `heartbeatLevel`: kotlin.Long
     
 ){
     
@@ -5317,6 +5319,7 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterDouble.read(buf),
+            FfiConverterLong.read(buf),
         )
     }
 
@@ -5328,7 +5331,8 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.allocationSize(value.`defaultSkill`) +
             FfiConverterString.allocationSize(value.`defaultSystemPrompt`) +
             FfiConverterLong.allocationSize(value.`minVibrateLevel`) +
-            FfiConverterDouble.allocationSize(value.`minVibrateSeconds`)
+            FfiConverterDouble.allocationSize(value.`minVibrateSeconds`) +
+            FfiConverterLong.allocationSize(value.`heartbeatLevel`)
     )
 
     override fun write(value: PromptSettings, buf: ByteBuffer) {
@@ -5340,6 +5344,7 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.write(value.`defaultSystemPrompt`, buf)
             FfiConverterLong.write(value.`minVibrateLevel`, buf)
             FfiConverterDouble.write(value.`minVibrateSeconds`, buf)
+            FfiConverterLong.write(value.`heartbeatLevel`, buf)
     }
 }
 
@@ -6551,7 +6556,7 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         /**
          * 保存最小震动等级与最小时长。
          */
-    @Throws(CoreException::class) fun `saveControlLimits`(`dataDir`: kotlin.String, `minLevel`: kotlin.Long, `minSeconds`: kotlin.Double)
+    @Throws(CoreException::class) fun `saveControlLimits`(`dataDir`: kotlin.String, `minLevel`: kotlin.Long, `minSeconds`: kotlin.Double, `heartbeatLevel`: kotlin.Long)
         = 
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_func_save_control_limits(
@@ -6559,7 +6564,8 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         
         FfiConverterString.lower(`dataDir`),
         FfiConverterLong.lower(`minLevel`),
-        FfiConverterDouble.lower(`minSeconds`),_status)
+        FfiConverterDouble.lower(`minSeconds`),
+        FfiConverterLong.lower(`heartbeatLevel`),_status)
 }
     
     
