@@ -80,6 +80,13 @@ fun AiScreen(state: AppState) {
     var bottomBarHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val messageListState = rememberLazyListState()
+    val waveHistory = remember { WaveHistory() }
+    val hudView = deriveDeviceHudView(state.device.state)
+    RecordWaveHistory(
+        active = hudView.active,
+        strength = hudView.strength / 100f,
+        history = waveHistory,
+    )
 
     LaunchedEffect(Unit) {
         ai.ensureSession()
@@ -235,6 +242,7 @@ fun AiScreen(state: AppState) {
                             MiniDeviceStatusBar(
                                 controller = state.device,
                                 tables = ai.deviceHudTables,
+                                history = waveHistory,
                                 onClick = { hudExpanded = !hudExpanded },
                             )
 
@@ -279,6 +287,7 @@ fun AiScreen(state: AppState) {
                         FullDeviceStatusBar(
                             controller = state.device,
                             tables = ai.deviceHudTables,
+                            history = waveHistory,
                             onCollapse = { hudExpanded = false },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)

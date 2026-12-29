@@ -124,6 +124,11 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
 private fun ThemeSelector(state: AppState) {
     Column(modifier = Modifier.padding(top = 12.dp)) {
         Text("界面主题", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "选择后立即生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Row(
             modifier = Modifier.padding(top = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -221,6 +226,11 @@ private fun WebDavSettings(state: AppState) {
         ) { Text("保存同步密码") }
 
         Text("同步项", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "同步项和 WebDAV 连接信息需点击“保存配置”后生效；立即同步会使用当前填写内容。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         SyncItemRow(
             label = "Skill（共享控制规则 + 设备控制规则）",
             checked = items.skill,
@@ -306,6 +316,11 @@ private fun SkillSettings(state: AppState) {
         modifier = Modifier.padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Text(
+            "修改后需点击“保存控制规则”才会生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(
             value = sharedSkill,
             onValueChange = { sharedSkill = it },
@@ -344,6 +359,11 @@ private fun SystemPromptSettings(state: AppState) {
         modifier = Modifier.padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Text(
+            "修改后需点击“保存系统提示词”才会生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(
             value = systemPrompt,
             onValueChange = { systemPrompt = it },

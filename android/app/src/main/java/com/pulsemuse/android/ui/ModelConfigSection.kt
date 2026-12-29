@@ -16,6 +16,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -108,6 +109,11 @@ fun ModelConfigSection(ai: AiState) {
         }
 
         Text("模型列表", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "移除模型后立即生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         if (snapshot.models.isEmpty()) {
             Text("尚未勾选模型", style = MaterialTheme.typography.bodySmall)
         }
@@ -130,10 +136,16 @@ fun ModelConfigSection(ai: AiState) {
         }
 
         Text("角色模型", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "选择模型或思考强度后立即生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         RoleRow(ai, "chat", "主对话", snapshot)
         RoleRow(ai, "memory", "记忆整理", snapshot)
         RoleRow(ai, "assist", "辅助写卡", snapshot)
 
+        HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
         MemorySettingsSection(ai, snapshot)
     }
 
@@ -162,6 +174,11 @@ private fun MemorySettingsSection(ai: AiState, snapshot: AiSnapshot) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text("记忆整理设置", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "修改后需点击“保存记忆设置”才会生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         OutlinedTextField(
             value = interval,
             onValueChange = { interval = it },

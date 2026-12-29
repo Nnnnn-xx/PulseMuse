@@ -144,6 +144,7 @@ class DeviceStatusBarTest {
         composeRule.onNodeWithTag("device-status-full")
             .performScrollToNode(hasTestTag("device-status-table-global_data"))
         composeRule.onNodeWithTag("device-status-table-global_data").assertIsDisplayed()
+        composeRule.onNodeWithTag("device-status-table-toggle-global_data").performClick()
         composeRule.onAllNodesWithText("global_data").assertCountEquals(0)
         composeRule.onAllNodesWithText("全局数据表").assertCountEquals(1)
 

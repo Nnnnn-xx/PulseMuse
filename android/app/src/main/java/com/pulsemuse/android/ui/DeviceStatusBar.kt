@@ -23,16 +23,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -45,8 +47,33 @@ import com.pulsemuse.android.MemoryColumn
 import com.pulsemuse.android.MemoryRow
 import com.pulsemuse.android.WaveProgress
 import com.pulsemuse.android.WaveStepSpec
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+class WaveHistory {
+    val samples = mutableStateListOf<Float>()
+}
+
+@Composable
+fun RecordWaveHistory(
+    active: Boolean,
+    strength: Float,
+    history: WaveHistory,
+) {
+    val latestStrength by rememberUpdatedState(strength.coerceIn(0f, 1f))
+    LaunchedEffect(active, history) {
+        if (!active || Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
+            history.samples.clear()
+            return@LaunchedEffect
+        }
+        while (true) {
+            history.samples.add(latestStrength)
+            while (history.samples.size > 300) history.samples.removeAt(0)
+            delay(100)
+        }
+    }
+}
 
 data class DeviceHudView(
     val active: Boolean,
@@ -128,6 +155,7 @@ private fun globalDataRow(tables: List<DeviceHudTable>): MemoryRow? =
 fun MiniDeviceStatusBar(
     controller: DeviceController,
     tables: List<DeviceHudTable>,
+    history: WaveHistory,
     onClick: () -> Unit,
 ) {
     val device = controller.state
@@ -162,70 +190,68 @@ fun MiniDeviceStatusBar(
                     active = view.active,
                     showGrid = false,
                     dynamic = true,
+                    history = history,
                     modifier = Modifier
-                        .weight(0.5f)
-                        .height(24.dp)
+                        .weight(0.48f)
+                        .height(26.dp)
                         .testTag("device-status-waveform"),
                 )
-                Row(
-                    modifier = Modifier.weight(0.5f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Text(
-                        "强度",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        "${view.strength}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.testTag("device-status-intensity"),
-                    )
-                    Text(
-                        view.countdown,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("device-status-countdown"),
-                    )
+                Column(modifier = Modifier.weight(0.52f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                "强度",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                "${view.strength}",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("device-status-intensity"),
+                            )
+                        }
+                        Text(
+                            view.countdown,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("device-status-countdown"),
+                        )
+                    }
+                    if (view.mode != "波形") {
+                        Text(
+                            view.mode,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("device-status-mode"),
+                        )
+                    }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    view.mode,
+                    "地点 $location",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .background(
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            RoundedCornerShape(6.dp),
-                        )
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                        .testTag("device-status-mode"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().testTag("device-status-location"),
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "地点 $location",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().testTag("device-status-location"),
-                    )
-                    Text(
-                        "时间 $time",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().testTag("device-status-time"),
-                    )
-                }
+                Text(
+                    "时间 $time",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().testTag("device-status-time"),
+                )
             }
         }
     }
@@ -235,11 +261,13 @@ fun MiniDeviceStatusBar(
 fun FullDeviceStatusBar(
     controller: DeviceController,
     tables: List<DeviceHudTable>,
+    history: WaveHistory,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val device = controller.state
     val view = deriveDeviceHudView(device)
+    var expandedTables by remember { mutableStateOf(setOf<String>()) }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -254,7 +282,11 @@ fun FullDeviceStatusBar(
                     Brush.verticalGradient(
                         listOf(
                             MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                            lerp(
+                                MaterialTheme.colorScheme.surface,
+                                MaterialTheme.colorScheme.primary,
+                                0.08f,
+                            ),
                         )
                     )
                 )
@@ -295,6 +327,8 @@ fun FullDeviceStatusBar(
                 steps = device.waveSteps,
                 strength = view.strength / 100.0,
                 active = view.active,
+                dynamic = true,
+                history = history,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(64.dp)
@@ -320,43 +354,73 @@ fun FullDeviceStatusBar(
                 Text("当前会话暂无记忆表", style = MaterialTheme.typography.bodySmall)
             } else {
                 orderedHudTables(tables).forEach { table ->
+                    val expanded = table.summary.id in expandedTables
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("device-status-table-${table.summary.id}"),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            table.summary.name,
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        if (table.rows.isEmpty()) {
-                            Text(
-                                "这张表还没有数据",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        } else {
-                            table.rows.forEach { row ->
-                                val entries = memoryFieldEntries(table.summary.columns, row)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("device-status-row-${table.summary.id}-${row.rowId}"),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    if (entries.isEmpty()) {
-                                        Text("（空行）", style = MaterialTheme.typography.bodySmall)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    expandedTables = if (expanded) {
+                                        expandedTables - table.summary.id
                                     } else {
-                                        entries.forEach { (name, value) ->
-                                            Text(
-                                                "$name：$value",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag(
-                                                        "device-status-field-${table.summary.id}-${row.rowId}-$name",
-                                                    ),
-                                            )
+                                        expandedTables + table.summary.id
+                                    }
+                                }
+                                .padding(vertical = 4.dp)
+                                .testTag("device-status-table-toggle-${table.summary.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                if (expanded) "▾" else "▸",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                table.summary.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                "${table.rows.size} 行",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (expanded) {
+                            if (table.rows.isEmpty()) {
+                                Text(
+                                    "这张表还没有数据",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                table.rows.forEach { row ->
+                                    val entries = memoryFieldEntries(table.summary.columns, row)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("device-status-row-${table.summary.id}-${row.rowId}"),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        if (entries.isEmpty()) {
+                                            Text("（空行）", style = MaterialTheme.typography.bodySmall)
+                                        } else {
+                                            entries.forEach { (name, value) ->
+                                                Text(
+                                                    "$name：$value",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .testTag(
+                                                            "device-status-field-${table.summary.id}-${row.rowId}-$name",
+                                                        ),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -377,27 +441,14 @@ private fun DeviceWaveform(
     active: Boolean,
     showGrid: Boolean = true,
     dynamic: Boolean = false,
+    history: WaveHistory? = null,
     modifier: Modifier = Modifier,
 ) {
-    var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(active, dynamic) {
-        if (!active || !dynamic || Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
-            phase = 0f
-            return@LaunchedEffect
-        }
-        val start = withFrameNanos { it }
-        while (true) {
-            withFrameNanos { now ->
-                phase = ((now - start) / 1_000_000_000f) % 1f
-            }
-        }
-    }
     val lineColor = if (active) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.outline
     }
-    val fillColor = lineColor.copy(alpha = 0.16f)
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
 
     Canvas(modifier = modifier) {
@@ -405,12 +456,25 @@ private fun DeviceWaveform(
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
         if (showGrid) {
-            for (i in 1..3) {
-                val y = height * i / 4f
+            for (i in 1..4) {
+                val y = height * i / 5f
                 drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 1f)
             }
+            for (i in 1..5) {
+                val x = width * i / 6f
+                drawLine(gridColor, Offset(x, 0f), Offset(x, height), strokeWidth = 1f)
+            }
         }
-        val points = waveformPoints(width, height, wave, steps, strength, active, phase, dynamic)
+        val points = waveformPoints(
+            width,
+            height,
+            wave,
+            steps,
+            strength,
+            active,
+            history?.samples ?: emptyList(),
+            dynamic,
+        )
         if (points.isEmpty()) return@Canvas
         val line = Path()
         val fill = Path()
@@ -423,8 +487,16 @@ private fun DeviceWaveform(
         }
         fill.lineTo(points.last().x, height)
         fill.close()
-        drawPath(fill, fillColor)
+        drawPath(
+            fill,
+            brush = Brush.verticalGradient(
+                colors = listOf(lineColor.copy(alpha = 0.24f), Color.Transparent),
+                startY = 0f,
+                endY = height,
+            ),
+        )
         drawPath(line, lineColor, style = Stroke(width = 2.5f))
+        drawCircle(lineColor, radius = 3f, center = points.last())
     }
 }
 
@@ -435,19 +507,19 @@ internal fun waveformPoints(
     steps: List<WaveStepSpec>,
     strength: Double,
     active: Boolean,
-    phase: Float = 0f,
+    history: List<Float> = emptyList(),
     dynamic: Boolean = false,
 ): List<Offset> {
     val count = 48
     val values = when {
         !active -> List(count + 1) { 0.0 }
         dynamic -> {
-            val base = strength.coerceIn(0.0, 1.0)
-            val shift = phase * 2.0 * Math.PI
+            val window = 300
+            val offset = window - history.size
             (0..count).map { i ->
-                val x = i / count.toDouble()
-                val waveValue = 0.6 + 0.4 * sin(x * Math.PI * 4.0 + shift)
-                (base * waveValue).coerceIn(0.0, 1.0)
+                val windowIndex = (i / count.toDouble() * (window - 1)).roundToInt()
+                val historyIndex = windowIndex - offset
+                if (historyIndex in history.indices) history[historyIndex].toDouble() else 0.0
             }
         }
         steps.isNotEmpty() -> {
