@@ -34,6 +34,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -187,7 +188,7 @@ fun MiniDeviceStatusBar(
                     steps = device.waveSteps,
                     strength = view.strength / 100.0,
                     active = view.active,
-                    showGrid = false,
+                    showGrid = true,
                     showFrame = true,
                     dynamic = true,
                     history = history,
@@ -433,12 +434,17 @@ private fun DeviceWaveform(
     history: WaveHistory? = null,
     modifier: Modifier = Modifier,
 ) {
+    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val lineColor = if (active) {
-        MaterialTheme.colorScheme.primary
+        if (dark) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
     } else {
         MaterialTheme.colorScheme.outline
     }
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val gridColor = if (dark) {
+        Color(0xFF93C5FD).copy(alpha = 0.28f)
+    } else {
+        Color(0xFF93C5FD).copy(alpha = 0.55f)
+    }
 
     Canvas(modifier = modifier) {
         val width = size.width

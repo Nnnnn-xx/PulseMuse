@@ -46,7 +46,7 @@ fun PulseMuseApp(
         var selected by rememberSaveable { mutableStateOf(AppTab.CONTROL) }
         Scaffold(
             bottomBar = {
-                NavigationBar(modifier = Modifier.height(64.dp)) {
+                NavigationBar(modifier = Modifier.height(56.dp)) {
                     AppTab.entries.forEach { tab ->
                         NavigationBarItem(
                             modifier = Modifier.testTag(tab.testTag),
