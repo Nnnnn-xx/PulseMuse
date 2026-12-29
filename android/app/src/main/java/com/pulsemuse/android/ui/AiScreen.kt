@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +56,8 @@ import com.pulsemuse.android.AiState
 import com.pulsemuse.android.AppState
 import com.pulsemuse.android.ChatMessage
 import com.pulsemuse.android.SessionSummary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,9 +71,19 @@ fun AiScreen(state: AppState) {
     var showLibrary by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
+    var hudExpanded by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         ai.ensureSession()
+    }
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            state.device.refresh()
+            delay(300)
+        }
+    }
+    LaunchedEffect(ai.activeSessionId, ai.memoryRevision, ai.messages.size, ai.isStreaming) {
+        if (ai.activeSessionId != null) ai.loadDeviceHudMemory()
     }
 
     if (showMemory) {
@@ -81,7 +94,7 @@ fun AiScreen(state: AppState) {
     val activeSession = ai.snapshot.sessions.firstOrNull { it.id == ai.activeSessionId }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize().testTag("screen-ai")) {
+        Column(modifier = Modifier.fillMaxSize().imePadding().testTag("screen-ai")) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -186,6 +199,13 @@ fun AiScreen(state: AppState) {
                             .testTag("ai-chat-error"),
                     )
                 }
+
+                DeviceStatusBar(
+                    controller = state.device,
+                    tables = ai.deviceHudTables,
+                    expanded = hudExpanded,
+                    onToggleExpanded = { hudExpanded = !hudExpanded },
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),

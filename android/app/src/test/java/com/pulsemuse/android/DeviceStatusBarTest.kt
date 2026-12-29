@@ -1,0 +1,266 @@
+package com.pulsemuse.android
+
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import com.pulsemuse.android.ui.PulseMuseApp
+import com.pulsemuse.android.ui.deriveDeviceHudView
+import com.pulsemuse.android.ui.memoryFieldEntries
+import com.pulsemuse.android.ui.orderedHudTables
+import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.WaveSnapshot
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class DeviceStatusBarTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun snapshot(
+        connected: Boolean = true,
+        running: Boolean? = true,
+        intensity: Int = 60,
+        waveActive: Boolean = true,
+        strength: Double = 60.0,
+        remaining: Double = 12.5,
+        elapsed: Double = 17.5,
+        duration: Double = 30.0,
+        looping: Boolean = false,
+    ) = ControlSnapshot(
+        phase = if (connected) "connected" else "disconnected",
+        error = null,
+        battery = 80u,
+        running = running,
+        connected = connected,
+        selectedAddress = "AA:BB",
+        selectedName = "TF-ROCK",
+        mode = 1u,
+        heating = false,
+        wave = WaveSnapshot(
+            active = waveActive,
+            looping = looping,
+            index = 1u,
+            total = 2u,
+            strength = strength,
+            remaining = remaining,
+            elapsed = elapsed,
+            duration = duration,
+        ),
+        soundOn = false,
+        soundError = null,
+        soundLevel = 0,
+        soundDb = -120.0,
+        soundRunning = false,
+    )
+
+    private fun setupState(
+        bridge: FakeCoreBridge,
+        deviceBridge: FakeDeviceControlBridge,
+    ): AppState {
+        val state = AppState(
+            bridge,
+            testDeviceController(bridge = deviceBridge, coreBridge = bridge),
+        )
+        state.ai.createDefaultSession()
+        bridge.ai.memoryInsertRows(
+            1L,
+            "global_data",
+            """[{"当前详细地点":"陶艺店","上轮场景时间":"2026-02-03 11:50 周二","经过的时间":"30分","当前时间":"2026-02-03 12:20 周二"}]""",
+        )
+        return state
+    }
+
+    private fun openAiTab() {
+        composeRule.onNodeWithTag("tab-ai").performClick()
+        composeRule.waitUntil(5_000) {
+            composeRule.onAllNodesWithTag("device-status-mini").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun miniStatusBarShowsWaveformIntensityCountdownAndGlobalData() {
+        val bridge = FakeCoreBridge()
+        val deviceBridge = FakeDeviceControlBridge(snapshotValue = snapshot())
+        val state = setupState(bridge, deviceBridge)
+        composeRule.setContent {
+            PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi())
+        }
+        openAiTab()
+
+        composeRule.onNodeWithTag("device-status-mini").assertIsDisplayed()
+        composeRule.onNodeWithTag("device-status-waveform", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("device-status-intensity", useUnmergedTree = true)
+            .assertTextContains("60", substring = true)
+        composeRule.onNodeWithTag("device-status-countdown", useUnmergedTree = true)
+            .assertTextContains("00:13", substring = true)
+        composeRule.onNodeWithTag("device-status-location", useUnmergedTree = true)
+            .assertTextContains("陶艺店", substring = true)
+        composeRule.onNodeWithTag("device-status-time", useUnmergedTree = true)
+            .assertTextContains("2026-02-03 12:20 周二", substring = true)
+    }
+
+    @Test
+    fun tappingMiniBarExpandsFullStatusBarWithVibrationAndMemorySections() {
+        val bridge = FakeCoreBridge()
+        val deviceBridge = FakeDeviceControlBridge(snapshotValue = snapshot())
+        val state = setupState(bridge, deviceBridge)
+        composeRule.setContent {
+            PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi())
+        }
+        openAiTab()
+
+        composeRule.onAllNodesWithTag("device-status-full").assertCountEquals(0)
+        composeRule.onNodeWithTag("device-status-mini").performClick()
+
+        composeRule.onNodeWithTag("device-status-full").assertIsDisplayed()
+        composeRule.onNodeWithTag("device-status-section-vibration").assertIsDisplayed()
+        composeRule.onNodeWithTag("device-status-stop").assertIsEnabled()
+
+        composeRule.waitUntil(5_000) { state.ai.deviceHudTables.isNotEmpty() }
+        composeRule.onNodeWithTag("device-status-full")
+            .performScrollToNode(hasTestTag("device-status-section-memory"))
+        composeRule.onNodeWithTag("device-status-section-memory").assertIsDisplayed()
+        composeRule.onNodeWithTag("device-status-full")
+            .performScrollToNode(hasTestTag("device-status-table-global_data"))
+        composeRule.onNodeWithTag("device-status-table-global_data").assertIsDisplayed()
+        composeRule.onAllNodesWithText("global_data").assertCountEquals(0)
+        composeRule.onAllNodesWithText("全局数据表").assertCountEquals(1)
+
+        composeRule.onNodeWithTag("device-status-full")
+            .performScrollToNode(hasTestTag("device-status-field-global_data-1-当前详细地点"))
+        composeRule.onNodeWithTag("device-status-field-global_data-1-当前详细地点")
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun stopButtonDisabledWhenIdleAndEnabledWhenVibrating() {
+        val bridge = FakeCoreBridge()
+        val deviceBridge = FakeDeviceControlBridge(
+            snapshotValue = snapshot(
+                connected = false,
+                running = false,
+                intensity = 0,
+                waveActive = false,
+            ),
+        )
+        val state = setupState(bridge, deviceBridge)
+        composeRule.setContent {
+            PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi())
+        }
+        openAiTab()
+        composeRule.onNodeWithTag("device-status-mini").performClick()
+        composeRule.onNodeWithTag("device-status-stop").assertIsNotEnabled()
+
+        deviceBridge.snapshotValue = snapshot()
+        state.device.refresh()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("device-status-stop").assertIsEnabled()
+        composeRule.onNodeWithTag("device-status-stop").performClick()
+        assertEquals(1, deviceBridge.stopCalls)
+    }
+
+    @Test
+    fun miniBarSitsDirectlyAboveInput() {
+        val bridge = FakeCoreBridge()
+        val deviceBridge = FakeDeviceControlBridge(snapshotValue = snapshot())
+        val state = setupState(bridge, deviceBridge)
+        composeRule.setContent {
+            PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi())
+        }
+        openAiTab()
+
+        val mini = composeRule.onNodeWithTag("device-status-mini").getUnclippedBoundsInRoot()
+        val input = composeRule.onNodeWithTag("ai-input").getUnclippedBoundsInRoot()
+        assertTrue(mini.bottom.value <= input.top.value + 1f)
+    }
+
+    @Test
+    fun hudViewDerivesCountdownAndActiveState() {
+        val active = deriveDeviceHudView(
+            ControlUiState(
+                connected = true,
+                running = true,
+                intensity = 40,
+                wave = WaveProgress(
+                    active = true,
+                    index = 1,
+                    total = 2,
+                    strength = 60.0,
+                    remaining = 12.5,
+                    elapsed = 17.5,
+                    duration = 30.0,
+                ),
+            ),
+        )
+        assertTrue(active.active)
+        assertEquals(60, active.strength)
+        assertEquals("00:13", active.countdown)
+
+        val idle = deriveDeviceHudView(ControlUiState())
+        assertFalse(idle.active)
+        assertEquals("--", idle.countdown)
+    }
+
+    @Test
+    fun orderedHudTablesPutsGlobalDataFirstAndMemoryFieldsFollowColumnOrder() {
+        val columns = listOf(
+            MemoryColumn("当前详细地点", "str", true, 100, "", null, emptyList(), null, null),
+            MemoryColumn("上轮场景时间", "str", false, 30, "", null, emptyList(), null, null),
+            MemoryColumn("经过的时间", "str", true, 40, "", null, emptyList(), null, null),
+            MemoryColumn("当前时间", "str", true, 30, "", null, emptyList(), null, null),
+        )
+        val row = MemoryRow(
+            1,
+            linkedMapOf(
+                "当前时间" to "2026-02-03 12:20 周二",
+                "当前详细地点" to "陶艺店",
+                "经过的时间" to "30分",
+            ),
+        )
+        assertEquals(
+            listOf(
+                "当前详细地点" to "陶艺店",
+                "经过的时间" to "30分",
+                "当前时间" to "2026-02-03 12:20 周二",
+            ),
+            memoryFieldEntries(columns, row),
+        )
+        val tables = listOf(
+            DeviceHudTable(
+                MemoryTableSummary(
+                    "protagonist_info", "主角信息表", 0, true, "full", "完整注入", emptyList(),
+                ),
+                emptyList(),
+            ),
+            DeviceHudTable(
+                MemoryTableSummary(
+                    "global_data", "全局数据表", 1, true, "full", "完整注入", columns,
+                ),
+                listOf(row),
+            ),
+        )
+        assertEquals(
+            listOf("global_data", "protagonist_info"),
+            orderedHudTables(tables).map { it.summary.id },
+        )
+    }
+}

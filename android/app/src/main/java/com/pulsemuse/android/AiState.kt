@@ -136,6 +136,11 @@ data class MemoryRow(
     val fields: Map<String, String>,
 )
 
+data class DeviceHudTable(
+    val summary: MemoryTableSummary,
+    val rows: List<MemoryRow>,
+)
+
 data class MemoryScheduleState(
     val state: String,
     val pending: Boolean,
@@ -388,6 +393,10 @@ class AiState(
         private set
     var memoryRevision by mutableStateOf(0)
         private set
+    var deviceHudTables by mutableStateOf<List<DeviceHudTable>>(emptyList())
+        private set
+    var deviceHudError by mutableStateOf<String?>(null)
+        private set
     var memoryUpdating by mutableStateOf(false)
         private set
     var sessionError by mutableStateOf<String?>(null)
@@ -574,6 +583,27 @@ class AiState(
 
     fun refreshMemory() {
         loadMemoryTables()
+    }
+
+    /** 读取当前会话全部记忆表与行，供设备状态栏展示。 */
+    fun loadDeviceHudMemory() {
+        val sessionId = activeSessionId ?: run {
+            deviceHudTables = emptyList()
+            deviceHudError = null
+            return
+        }
+        try {
+            val tables = parseMemoryTables(ai.memoryListTables(sessionId))
+            deviceHudTables = tables.map { table ->
+                DeviceHudTable(
+                    summary = table,
+                    rows = parseMemoryRows(ai.memoryTableRows(sessionId, table.id)),
+                )
+            }
+            deviceHudError = null
+        } catch (error: CoreException) {
+            deviceHudError = coreErrorMessage(error, "读取记忆表失败")
+        }
     }
 
     fun saveMemoryRow(rowId: Long, values: Map<String, String>): Boolean {
@@ -791,6 +821,8 @@ class AiState(
         memoryRows = emptyList()
         memorySchedule = null
         memoryError = null
+        deviceHudTables = emptyList()
+        deviceHudError = null
         try {
             messages = parseMessages(ai.messagesJson(sessionId))
             chatError = null
