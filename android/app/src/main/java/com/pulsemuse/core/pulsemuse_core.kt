@@ -1109,9 +1109,9 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_pulsemuse_core_fn_free_androidcontrol(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(`transport`: Long,`foreground`: Long,`sound`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(`transport`: Long,`foreground`: Long,`sound`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
-    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_connect_device(`ptr`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_connect_device(`ptr`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_reconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1209,7 +1209,7 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_read_device_selection(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_pulsemuse_core_fn_func_save_device_selection(`dataDir`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_func_save_device_selection(`dataDir`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_sound_level_from_rms(`rms`: Double,`sensitivity`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
@@ -1383,7 +1383,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_read_device_selection() and 0xFFFF) != 8164) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_selection() and 0xFFFF) != 65403) {
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_selection() and 0xFFFF) != 35289) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_sound_level_from_rms() and 0xFFFF) != 20953) {
@@ -1509,7 +1509,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_aieventlistener_on_event() and 0xFFFF) != 49385) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_connect_device() and 0xFFFF) != 20472) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_connect_device() and 0xFFFF) != 58370) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect() and 0xFFFF) != 57007) {
@@ -1590,7 +1590,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_constructor_aicore_new_with_control() and 0xFFFF) != 52736) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new() and 0xFFFF) != 28390) {
+    if ((lib.uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new() and 0xFFFF) != 25256) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -3393,7 +3393,7 @@ public object FfiConverterTypeAiEventListener: FfiConverter<AiEventListener, Lon
  */
 public interface AndroidControlInterface {
     
-    fun `connectDevice`(`address`: kotlin.String?, `name`: kotlin.String)
+    fun `connectDevice`(`address`: kotlin.String?, `name`: kotlin.String, `kind`: kotlin.String)
     
     fun `reconnect`()
     
@@ -3458,7 +3458,7 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         this.handle = 0
         this.cleanable = null
     }
-    constructor(`transport`: BleTransport, `foreground`: ForegroundServiceHost, `sound`: SoundCapture, `address`: kotlin.String?, `name`: kotlin.String) :
+    constructor(`transport`: BleTransport, `foreground`: ForegroundServiceHost, `sound`: SoundCapture, `address`: kotlin.String?, `name`: kotlin.String, `kind`: kotlin.String) :
         this(UniffiWithHandle, 
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(
@@ -3468,7 +3468,8 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         FfiConverterTypeForegroundServiceHost.lower(`foreground`),
         FfiConverterTypeSoundCapture.lower(`sound`),
         FfiConverterOptionalString.lower(`address`),
-        FfiConverterString.lower(`name`),_status)
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`kind`),_status)
 }
     )
 
@@ -3549,7 +3550,7 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     }
 
     
-    @Throws(ControlException::class)override fun `connectDevice`(`address`: kotlin.String?, `name`: kotlin.String)
+    @Throws(ControlException::class)override fun `connectDevice`(`address`: kotlin.String?, `name`: kotlin.String, `kind`: kotlin.String)
         = 
     callWithHandle {
     uniffiRustCallWithError(ControlException) { _status ->
@@ -3557,7 +3558,8 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         it,
         
         FfiConverterOptionalString.lower(`address`),
-        FfiConverterString.lower(`name`),_status)
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`kind`),_status)
 }
     }
     
@@ -5288,6 +5290,8 @@ data class SavedDevice (
     var `address`: kotlin.String?
     , 
     var `name`: kotlin.String
+    , 
+    var `kind`: kotlin.String
     
 ){
     
@@ -5306,17 +5310,20 @@ public object FfiConverterTypeSavedDevice: FfiConverterRustBuffer<SavedDevice> {
         return SavedDevice(
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
         )
     }
 
     override fun allocationSize(value: SavedDevice) = (
             FfiConverterOptionalString.allocationSize(value.`address`) +
-            FfiConverterString.allocationSize(value.`name`)
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`kind`)
     )
 
     override fun write(value: SavedDevice, buf: ByteBuffer) {
             FfiConverterOptionalString.write(value.`address`, buf)
             FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`kind`, buf)
     }
 }
 
@@ -5936,6 +5943,14 @@ sealed class CoreException: kotlin.Exception() {
             get() = ""
     }
     
+    class InvalidInput(
+        
+        val v1: kotlin.String
+        ) : CoreException() {
+        override val message
+            get() = "v1=${ v1 }"
+    }
+    
     class Io(
         ) : CoreException() {
         override val message
@@ -5978,11 +5993,14 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
 
         return when(buf.getInt()) {
             1 -> CoreException.InvalidJson()
-            2 -> CoreException.Io()
-            3 -> CoreException.Ai(
+            2 -> CoreException.InvalidInput(
                 FfiConverterString.read(buf),
                 )
-            4 -> CoreException.Sync(
+            3 -> CoreException.Io()
+            4 -> CoreException.Ai(
+                FfiConverterString.read(buf),
+                )
+            5 -> CoreException.Sync(
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
@@ -5994,6 +6012,11 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
             is CoreException.InvalidJson -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
                 4UL
+            )
+            is CoreException.InvalidInput -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.v1)
             )
             is CoreException.Io -> (
                 // Add the size for the Int that specifies the variant plus the size needed for all fields
@@ -6018,17 +6041,22 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
                 buf.putInt(1)
                 Unit
             }
-            is CoreException.Io -> {
+            is CoreException.InvalidInput -> {
                 buf.putInt(2)
+                FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is CoreException.Io -> {
+                buf.putInt(3)
                 Unit
             }
             is CoreException.Ai -> {
-                buf.putInt(3)
+                buf.putInt(4)
                 FfiConverterString.write(value.v1, buf)
                 Unit
             }
             is CoreException.Sync -> {
-                buf.putInt(4)
+                buf.putInt(5)
                 FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
@@ -6565,7 +6593,7 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         /**
          * Persist the last selected device into `config.json` (`device` object).
          */
-    @Throws(CoreException::class) fun `saveDeviceSelection`(`dataDir`: kotlin.String, `address`: kotlin.String?, `name`: kotlin.String)
+    @Throws(CoreException::class) fun `saveDeviceSelection`(`dataDir`: kotlin.String, `address`: kotlin.String?, `name`: kotlin.String, `kind`: kotlin.String)
         = 
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_func_save_device_selection(
@@ -6573,7 +6601,8 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         
         FfiConverterString.lower(`dataDir`),
         FfiConverterOptionalString.lower(`address`),
-        FfiConverterString.lower(`name`),_status)
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`kind`),_status)
 }
     
     
