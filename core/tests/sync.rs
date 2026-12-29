@@ -1160,6 +1160,14 @@ fn session_records_sync_metadata_messages_memory_and_embedded_snapshots() {
     let def = pulsemuse_core::memory::table_def("global_data").unwrap();
     let mode = pulsemuse_core::memory::effective_injection_mode(&conn_b, session_id, def).unwrap();
     assert_eq!(mode.as_str(), "full");
+    let processed_layers: i64 = conn_b
+        .query_row(
+            "SELECT processed_layers FROM memory_schedule_state WHERE session_id = ?1",
+            [session_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(processed_layers, 2);
     pulsemuse_core::sessions::insert_message(&conn_b, session_id, "user", "继续").unwrap();
     assert_eq!(
         pulsemuse_core::sessions::load_messages(&conn_b, session_id)
@@ -1294,4 +1302,33 @@ fn session_sync_item_toggle_skips_session_records() {
     sync(&b.path, &dav, "pw", &enabled);
     let conn_b = open_sessions(&b.path);
     assert!(session_id_by_sync_id(&conn_b, &sync_id).is_some());
+}
+
+#[test]
+fn wrong_password_does_not_overwrite_session_remote() {
+    let a = TempDir::new("session-wrong-a");
+    let b = TempDir::new("session-wrong-b");
+    let dav = FakeWebDav::new();
+    let s = session_only_settings();
+    let conn_a = open_sessions(&a.path);
+    let (_, sync_id) = seed_session(&conn_a, "原始会话");
+    sync(&a.path, &dav, "pw", &s);
+    let before = dav.snapshot();
+
+    let conn_b = open_sessions(&b.path);
+    sync(&b.path, &dav, "pw", &s);
+    let b_session = session_id_by_sync_id(&conn_b, &sync_id).unwrap();
+    pulsemuse_core::sessions::rename_session(&conn_b, b_session, "B 本地修改").unwrap();
+    let err = sync_with_client(&b.path, &b.path.join("config.json"), "wrong", &dav, &s)
+        .unwrap_err();
+    assert!(err.contains("同步密码错误"), "{err}");
+    assert_eq!(dav.snapshot(), before);
+    let name: String = conn_b
+        .query_row(
+            "SELECT name FROM sessions WHERE id = ?1",
+            [b_session],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(name, "B 本地修改");
 }
