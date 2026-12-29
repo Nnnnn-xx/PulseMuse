@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use pulsemuse_core::ffi_control::{
-    intensity_to_device_level, read_device_selection, save_device_selection, AndroidControl,
-    BleError, BleStatus, BleTransport, ForegroundServiceHost, WaveStepInput,
+    intensity_to_device_level, read_device_selection, save_device_selection,
+    sound_level_from_rms, AndroidControl, BleError, BleStatus, BleTransport,
+    ForegroundServiceHost, SoundCapture, WaveStepInput,
 };
+use pulsemuse_core::sound::SoundSnapshot;
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -104,6 +106,44 @@ impl ForegroundServiceHost for FakeForeground {
     }
 }
 
+#[derive(Default)]
+struct FakeSound {
+    snapshot: Mutex<SoundSnapshot>,
+    sensitivity: Mutex<f64>,
+    starts: AtomicUsize,
+    stops: AtomicUsize,
+}
+
+impl FakeSound {
+    fn set_level(&self, level: i32) {
+        self.snapshot.lock().unwrap().level = level;
+    }
+
+    fn set_error(&self, error: Option<&str>) {
+        self.snapshot.lock().unwrap().error = error.map(str::to_string);
+    }
+}
+
+impl SoundCapture for FakeSound {
+    fn snapshot(&self) -> SoundSnapshot {
+        self.snapshot.lock().unwrap().clone()
+    }
+
+    fn set_sensitivity(&self, value: f64) {
+        *self.sensitivity.lock().unwrap() = value;
+    }
+
+    fn start(&self) {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        self.snapshot.lock().unwrap().running = true;
+    }
+
+    fn stop(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        self.snapshot.lock().unwrap().running = false;
+    }
+}
+
 #[test]
 fn intensity_mapping_matches_desktop_rounding() {
     assert_eq!(intensity_to_device_level(0), 0);
@@ -126,7 +166,14 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
         heating: Some(false),
     });
     let foreground = Arc::new(FakeForeground::default());
-    let control = AndroidControl::new(transport.clone(), foreground.clone(), None, "TF-ROCK".into());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(
+        transport.clone(),
+        foreground.clone(),
+        sound.clone(),
+        None,
+        "TF-ROCK".into(),
+    );
 
     std::thread::sleep(Duration::from_millis(120));
     assert_eq!(transport.connect_calls.load(Ordering::SeqCst), 0);
@@ -178,7 +225,14 @@ fn android_control_reports_connect_error_and_stays_disconnected() {
     let transport = Arc::new(FakeTransport::default());
     transport.fail_connect.store(true, Ordering::SeqCst);
     let foreground = Arc::new(FakeForeground::default());
-    let control = AndroidControl::new(transport.clone(), foreground.clone(), None, "TF-ROCK".into());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(
+        transport.clone(),
+        foreground.clone(),
+        sound.clone(),
+        None,
+        "TF-ROCK".into(),
+    );
 
     control.connect_device(None, "TF-ROCK".into()).unwrap();
     wait_until(|| control.snapshot().error.is_some());
@@ -194,7 +248,8 @@ fn android_control_reports_connect_error_and_stays_disconnected() {
 fn android_control_supports_presets_heat_and_wave_progress() {
     let transport = Arc::new(FakeTransport::default());
     let foreground = Arc::new(FakeForeground::default());
-    let control = AndroidControl::new(transport.clone(), foreground, None, "TF-ROCK".into());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(transport.clone(), foreground, sound, None, "TF-ROCK".into());
     control
         .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
         .unwrap();
@@ -239,10 +294,59 @@ fn android_control_supports_presets_heat_and_wave_progress() {
 }
 
 #[test]
+fn sound_level_mapping_is_exposed_to_android() {
+    assert_eq!(sound_level_from_rms(0.0, 50.0), 0);
+    assert_eq!(sound_level_from_rms(1.0, 50.0), 50);
+    assert!(sound_level_from_rms(0.05, 100.0) >= sound_level_from_rms(0.05, 50.0));
+}
+
+#[test]
+fn android_control_starts_sound_and_drives_device_from_level() {
+    let transport = Arc::new(FakeTransport::default());
+    let foreground = Arc::new(FakeForeground::default());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(
+        transport.clone(),
+        foreground.clone(),
+        sound.clone(),
+        None,
+        "TF-ROCK".into(),
+    );
+    control.connect_device(None, "TF-ROCK".into()).unwrap();
+    wait_until(|| control.snapshot().connected);
+
+    assert_eq!(control.set_sensitivity(75.0), 75.0);
+    assert_eq!(control.set_sensitivity(200.0), 100.0);
+    assert_eq!(*sound.sensitivity.lock().unwrap(), 100.0);
+
+    sound.set_level(30);
+    control.set_sound(true);
+    wait_until(|| {
+        transport
+            .vibrates
+            .lock()
+            .unwrap()
+            .contains(&(30, true))
+    });
+    let snapshot = control.snapshot();
+    assert!(snapshot.sound_on);
+    assert_eq!(snapshot.sound_level, 30);
+    assert!(snapshot.sound_running);
+    assert_eq!(sound.starts.load(Ordering::SeqCst), 1);
+    assert!(foreground.active.load(Ordering::SeqCst));
+
+    control.set_sound(false);
+    wait_until(|| sound.stops.load(Ordering::SeqCst) == 1);
+    assert!(!control.snapshot().sound_on);
+    control.shutdown();
+}
+
+#[test]
 fn android_control_auto_reconnects_after_ble_disconnect() {
     let transport = Arc::new(FakeTransport::default());
     let foreground = Arc::new(FakeForeground::default());
-    let control = AndroidControl::new(transport.clone(), foreground, None, "TF-ROCK".into());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(transport.clone(), foreground, sound, None, "TF-ROCK".into());
     control
         .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
         .unwrap();
@@ -257,6 +361,34 @@ fn android_control_auto_reconnects_after_ble_disconnect() {
     transport.fail_vibrate.store(false, Ordering::SeqCst);
     wait_until(|| control.snapshot().connected);
     assert!(transport.connect_calls.load(Ordering::SeqCst) >= 2);
+    control.shutdown();
+}
+
+#[test]
+fn android_control_surfaces_sound_capture_error_and_stops_sound() {
+    let transport = Arc::new(FakeTransport::default());
+    let foreground = Arc::new(FakeForeground::default());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(
+        transport.clone(),
+        foreground.clone(),
+        sound.clone(),
+        None,
+        "TF-ROCK".into(),
+    );
+    control.connect_device(None, "TF-ROCK".into()).unwrap();
+    wait_until(|| control.snapshot().connected);
+
+    sound.set_error(Some("系统音频采集不可用"));
+    control.set_sound(true);
+    wait_until(|| control.snapshot().sound_error.is_some());
+    let snapshot = control.snapshot();
+    assert!(!snapshot.sound_on);
+    assert_eq!(
+        snapshot.sound_error.as_deref(),
+        Some("系统音频采集不可用")
+    );
+    assert!(sound.stops.load(Ordering::SeqCst) >= 1);
     control.shutdown();
 }
 

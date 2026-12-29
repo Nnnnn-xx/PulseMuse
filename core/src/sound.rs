@@ -1,7 +1,7 @@
 //! 声音共鸣的纯逻辑与平台采集接缝。核心只依赖 [`SoundCapture`]，
 //! 桌面端由 WASAPI 适配器实现，移动端由系统音频采集实现。
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
 pub struct SoundSnapshot {
     pub level: i32,
     pub db: f64,

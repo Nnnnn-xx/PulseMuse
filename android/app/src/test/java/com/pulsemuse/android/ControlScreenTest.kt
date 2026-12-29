@@ -30,7 +30,7 @@ class ControlScreenTest {
         val permissions = FakeBluetoothPermissionUi(granted = false)
         val controller = testDeviceController()
         composeRule.setContent {
-            ControlScreen(controller, permissions, polling = false)
+            ControlScreen(controller, permissions, FakeSoundPermissionUi(), polling = false)
         }
 
         composeRule.onNodeWithTag("permission-explanation").assertIsDisplayed()
@@ -45,7 +45,7 @@ class ControlScreenTest {
         val permissions = FakeBluetoothPermissionUi(granted = true, bluetoothEnabled = false)
         val controller = testDeviceController()
         composeRule.setContent {
-            ControlScreen(controller, permissions, polling = false)
+            ControlScreen(controller, permissions, FakeSoundPermissionUi(), polling = false)
         }
 
         composeRule.onNodeWithTag("bluetooth-disabled").assertIsDisplayed()
@@ -59,7 +59,7 @@ class ControlScreenTest {
         val scanner = FakeBleScanner(listOf(BleDevice("AA:BB", "TF-ROCK", -40)))
         val controller = testDeviceController(bridge = bridge, scanner = scanner)
         composeRule.setContent {
-            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
         composeRule.onNodeWithTag("scan-button").performClick()
@@ -94,10 +94,15 @@ class ControlScreenTest {
                 elapsed = 0.0,
                 duration = 0.0,
             ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
         )
         controller.refresh()
         composeRule.setContent {
-            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
         composeRule.onNodeWithText("状态：已连接 · 电量 80%").assertIsDisplayed()
@@ -134,10 +139,15 @@ class ControlScreenTest {
                 elapsed = 6.0,
                 duration = 15.0,
             ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
         )
         controller.refresh()
         composeRule.setContent {
-            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
         composeRule.onNodeWithTag("preset-7").performScrollTo().performClick()
@@ -166,11 +176,99 @@ class ControlScreenTest {
     fun disconnectedDeviceDisablesIntensityAndStop() {
         val controller = testDeviceController()
         composeRule.setContent {
-            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
         composeRule.onNodeWithText("状态：未连接").assertIsDisplayed()
         composeRule.onNodeWithTag("intensity-slider").assertIsNotEnabled()
         composeRule.onNodeWithTag("stop-button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("sound-toggle").assertIsNotEnabled()
+    }
+
+    @Test
+    fun soundToggleRequestsConsentAndShowsDeniedError() {
+        val bridge = FakeDeviceControlBridge()
+        val soundCapture = FakeSoundCapturePlatform()
+        val controller = testDeviceController(bridge = bridge, soundCapture = soundCapture)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = true,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = null,
+            heating = null,
+            wave = WaveSnapshot(
+                active = false,
+                looping = false,
+                index = 0u,
+                total = 0u,
+                strength = 0.0,
+                remaining = 0.0,
+                elapsed = 0.0,
+                duration = 0.0,
+            ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
+        )
+        controller.refresh()
+        val soundPermissions = FakeSoundPermissionUi()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), soundPermissions, polling = false)
+        }
+
+        composeRule.onNodeWithTag("sound-toggle").performScrollTo().performClick()
+        assertEquals(1, soundPermissions.requestCalls)
+        soundPermissions.deny()
+        composeRule.onNodeWithTag("sound-error").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("未授权系统音频采集").assertIsDisplayed()
+        assertEquals(0, soundCapture.prepareCalls)
+        assertEquals(emptyList<Boolean>(), bridge.soundStates)
+    }
+
+    @Test
+    fun soundCardShowsSensitivityAndRealtimeLevel() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = true,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = null,
+            heating = null,
+            wave = WaveSnapshot(
+                active = false,
+                looping = false,
+                index = 0u,
+                total = 0u,
+                strength = 0.0,
+                remaining = 0.0,
+                elapsed = 0.0,
+                duration = 0.0,
+            ),
+            soundOn = true,
+            soundError = null,
+            soundLevel = 30,
+            soundDb = -12.0,
+            soundRunning = true,
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("sensitivity-slider").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("敏感度 50 / 100").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("实时音量 30 / 50").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("关闭声音共鸣").performScrollTo().assertIsDisplayed()
     }
 }

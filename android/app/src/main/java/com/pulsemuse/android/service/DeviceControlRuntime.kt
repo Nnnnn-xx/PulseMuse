@@ -7,4 +7,8 @@ object DeviceControlRuntime {
 
     @Volatile
     var statusProvider: (() -> String)? = null
+
+    /** Invoked once the foreground service has called startForeground(). */
+    @Volatile
+    var foregroundStarted: (() -> Unit)? = null
 }

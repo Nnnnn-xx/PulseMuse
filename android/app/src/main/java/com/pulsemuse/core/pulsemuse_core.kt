@@ -680,6 +680,18 @@ internal interface UniffiCallbackInterfaceBleTransportMethod7 : com.sun.jna.Call
 internal interface UniffiCallbackInterfaceForegroundServiceHostMethod0 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`active`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceSoundCaptureMethod0 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSoundCaptureMethod1 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`value`: Double,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSoundCaptureMethod2 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceSoundCaptureMethod3 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
 @Structure.FieldOrder("uniffiFree", "uniffiClone", "onEvent")
 internal open class UniffiVTableCallbackInterfaceAiEventListener(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -758,6 +770,34 @@ internal open class UniffiVTableCallbackInterfaceForegroundServiceHost(
     }
 
 }
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "snapshot", "setSensitivity", "start", "stop")
+internal open class UniffiVTableCallbackInterfaceSoundCapture(
+    @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+    @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+    @JvmField internal var `snapshot`: UniffiCallbackInterfaceSoundCaptureMethod0? = null,
+    @JvmField internal var `setSensitivity`: UniffiCallbackInterfaceSoundCaptureMethod1? = null,
+    @JvmField internal var `start`: UniffiCallbackInterfaceSoundCaptureMethod2? = null,
+    @JvmField internal var `stop`: UniffiCallbackInterfaceSoundCaptureMethod3? = null,
+) : Structure() {
+    class UniffiByValue(
+        `uniffiFree`: UniffiCallbackInterfaceFree? = null,
+        `uniffiClone`: UniffiCallbackInterfaceClone? = null,
+        `snapshot`: UniffiCallbackInterfaceSoundCaptureMethod0? = null,
+        `setSensitivity`: UniffiCallbackInterfaceSoundCaptureMethod1? = null,
+        `start`: UniffiCallbackInterfaceSoundCaptureMethod2? = null,
+        `stop`: UniffiCallbackInterfaceSoundCaptureMethod3? = null,
+    ): UniffiVTableCallbackInterfaceSoundCapture(`uniffiFree`,`uniffiClone`,`snapshot`,`setSensitivity`,`start`,`stop`,), Structure.ByValue
+
+   internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceSoundCapture) {
+        `uniffiFree` = other.`uniffiFree`
+        `uniffiClone` = other.`uniffiClone`
+        `snapshot` = other.`snapshot`
+        `setSensitivity` = other.`setSensitivity`
+        `start` = other.`start`
+        `stop` = other.`stop`
+    }
+
+}
 
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
@@ -801,6 +841,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_save_device_selection(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_sound_level_from_rms(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_session(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_user_card(
@@ -837,6 +879,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sensitivity(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sound(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_shutdown(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_snapshot(
@@ -865,6 +911,14 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_foregroundservicehost_set_foreground_service(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_soundcapture_snapshot(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_soundcapture_set_sensitivity(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_soundcapture_start(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_soundcapture_stop(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_constructor_aicore_new(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new(
@@ -888,6 +942,7 @@ internal object UniffiLib {
         uniffiCallbackInterfaceAiEventListener.register(this)
         uniffiCallbackInterfaceBleTransport.register(this)
         uniffiCallbackInterfaceForegroundServiceHost.register(this)
+        uniffiCallbackInterfaceSoundCapture.register(this)
         
     }
 
@@ -934,7 +989,7 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_pulsemuse_core_fn_free_androidcontrol(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(`transport`: Long,`foreground`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(`transport`: Long,`foreground`: Long,`sound`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_connect_device(`ptr`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -945,6 +1000,10 @@ internal object UniffiLib {
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(`ptr`: Long,`percent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(`ptr`: Long,`mode`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_sensitivity(`ptr`: Long,`value`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Double
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_sound(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -986,6 +1045,20 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_foregroundservicehost_set_foreground_service(`ptr`: Long,`active`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_clone_soundcapture(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_pulsemuse_core_fn_free_soundcapture(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_init_callback_vtable_soundcapture(`vtable`: UniffiVTableCallbackInterfaceSoundCapture,
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_soundcapture_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_soundcapture_set_sensitivity(`ptr`: Long,`value`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_soundcapture_start(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_soundcapture_stop(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_func_config_path(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_core_version(uniffi_out_err: UniffiRustCallStatus, 
@@ -1004,6 +1077,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_save_device_selection(`dataDir`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_sound_level_from_rms(`rms`: Double,`sensitivity`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Int
     external fun ffi_pulsemuse_core_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_pulsemuse_core_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1150,6 +1225,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_selection() and 0xFFFF) != 65403) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_sound_level_from_rms() and 0xFFFF) != 20953) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_create_session() and 0xFFFF) != 13187) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1204,6 +1282,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode() and 0xFFFF) != 62394) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sensitivity() and 0xFFFF) != 5722) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sound() and 0xFFFF) != 25237) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_shutdown() and 0xFFFF) != 29210) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1246,10 +1330,22 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_foregroundservicehost_set_foreground_service() and 0xFFFF) != 50383) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_soundcapture_snapshot() and 0xFFFF) != 29056) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_soundcapture_set_sensitivity() and 0xFFFF) != 20683) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_soundcapture_start() and 0xFFFF) != 42426) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_soundcapture_stop() and 0xFFFF) != 65158) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_constructor_aicore_new() and 0xFFFF) != 2413) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new() and 0xFFFF) != 49813) {
+    if ((lib.uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new() and 0xFFFF) != 28390) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1510,6 +1606,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterInt: FfiConverter<Int, Int> {
+    override fun lift(value: Int): Int {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Int {
+        return buf.getInt()
+    }
+
+    override fun lower(value: Int): Int {
+        return value
+    }
+
+    override fun allocationSize(value: Int) = 4UL
+
+    override fun write(value: Int, buf: ByteBuffer) {
+        buf.putInt(value)
     }
 }
 
@@ -2565,6 +2684,17 @@ public interface AndroidControlInterface {
     
     fun `setMode`(`mode`: kotlin.UByte)
     
+    /**
+     * Set sensitivity 0..100; returns the clamped value applied by the core.
+     */
+    fun `setSensitivity`(`value`: kotlin.Double): kotlin.Double
+    
+    /**
+     * Turn sound resonance on/off. The platform adapter must already hold
+     * MediaProjection consent before turning it on.
+     */
+    fun `setSound`(`on`: kotlin.Boolean)
+    
     fun `shutdown`()
     
     fun `snapshot`(): ControlSnapshot
@@ -2605,7 +2735,7 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         this.handle = 0
         this.cleanable = null
     }
-    constructor(`transport`: BleTransport, `foreground`: ForegroundServiceHost, `address`: kotlin.String?, `name`: kotlin.String) :
+    constructor(`transport`: BleTransport, `foreground`: ForegroundServiceHost, `sound`: SoundCapture, `address`: kotlin.String?, `name`: kotlin.String) :
         this(UniffiWithHandle, 
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(
@@ -2613,6 +2743,7 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         
         FfiConverterTypeBleTransport.lower(`transport`),
         FfiConverterTypeForegroundServiceHost.lower(`foreground`),
+        FfiConverterTypeSoundCapture.lower(`sound`),
         FfiConverterOptionalString.lower(`address`),
         FfiConverterString.lower(`name`),_status)
 }
@@ -2761,6 +2892,40 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         it,
         
         FfiConverterUByte.lower(`mode`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Set sensitivity 0..100; returns the clamped value applied by the core.
+     */override fun `setSensitivity`(`value`: kotlin.Double): kotlin.Double {
+            return FfiConverterDouble.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_sensitivity(
+        it,
+        
+        FfiConverterDouble.lower(`value`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Turn sound resonance on/off. The platform adapter must already hold
+     * MediaProjection consent before turning it on.
+     */override fun `setSound`(`on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_sound(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
 }
     }
     
@@ -3740,6 +3905,404 @@ public object FfiConverterTypeForegroundServiceHost: FfiConverter<ForegroundServ
 }
 
 
+// This template implements a class for working with a Rust struct via a handle
+// to the live Rust struct on the other side of the FFI.
+//
+// There's some subtlety here, because we have to be careful not to operate on a Rust
+// struct after it has been dropped, and because we must expose a public API for freeing
+// theq Kotlin wrapper object in lieu of reliable finalizers. The core requirements are:
+//
+//   * Each instance holds an opaque handle to the underlying Rust struct.
+//     Method calls need to read this handle from the object's state and pass it in to
+//     the Rust FFI.
+//
+//   * When an instance is no longer needed, its handle should be passed to a
+//     special destructor function provided by the Rust FFI, which will drop the
+//     underlying Rust struct.
+//
+//   * Given an instance, calling code is expected to call the special
+//     `destroy` method in order to free it after use, either by calling it explicitly
+//     or by using a higher-level helper like the `use` method. Failing to do so risks
+//     leaking the underlying Rust struct.
+//
+//   * We can't assume that calling code will do the right thing, and must be prepared
+//     to handle Kotlin method calls executing concurrently with or even after a call to
+//     `destroy`, and to handle multiple (possibly concurrent!) calls to `destroy`.
+//
+//   * We must never allow Rust code to operate on the underlying Rust struct after
+//     the destructor has been called, and must never call the destructor more than once.
+//     Doing so may trigger memory unsafety.
+//
+//   * To mitigate many of the risks of leaking memory and use-after-free unsafety, a `Cleaner`
+//     is implemented to call the destructor when the Kotlin object becomes unreachable.
+//     This is done in a background thread. This is not a panacea, and client code should be aware that
+//      1. the thread may starve if some there are objects that have poorly performing
+//     `drop` methods or do significant work in their `drop` methods.
+//      2. the thread is shared across the whole library. This can be tuned by using `android_cleaner = true`,
+//         or `android = true` in the [`kotlin` section of the `uniffi.toml` file](https://mozilla.github.io/uniffi-rs/kotlin/configuration.html).
+//
+// If we try to implement this with mutual exclusion on access to the handle, there is the
+// possibility of a race between a method call and a concurrent call to `destroy`:
+//
+//    * Thread A starts a method call, reads the value of the handle, but is interrupted
+//      before it can pass the handle over the FFI to Rust.
+//    * Thread B calls `destroy` and frees the underlying Rust struct.
+//    * Thread A resumes, passing the already-read handle value to Rust and triggering
+//      a use-after-free.
+//
+// One possible solution would be to use a `ReadWriteLock`, with each method call taking
+// a read lock (and thus allowed to run concurrently) and the special `destroy` method
+// taking a write lock (and thus blocking on live method calls). However, we aim not to
+// generate methods with any hidden blocking semantics, and a `destroy` method that might
+// block if called incorrectly seems to meet that bar.
+//
+// So, we achieve our goals by giving each instance an associated `AtomicLong` counter to track
+// the number of in-flight method calls, and an `AtomicBoolean` flag to indicate whether `destroy`
+// has been called. These are updated according to the following rules:
+//
+//    * The initial value of the counter is 1, indicating a live object with no in-flight calls.
+//      The initial value for the flag is false.
+//
+//    * At the start of each method call, we atomically check the counter.
+//      If it is 0 then the underlying Rust struct has already been destroyed and the call is aborted.
+//      If it is nonzero them we atomically increment it by 1 and proceed with the method call.
+//
+//    * At the end of each method call, we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+//    * When `destroy` is called, we atomically flip the flag from false to true.
+//      If the flag was already true we silently fail.
+//      Otherwise we atomically decrement and check the counter.
+//      If it has reached zero then we destroy the underlying Rust struct.
+//
+// Astute readers may observe that this all sounds very similar to the way that Rust's `Arc<T>` works,
+// and indeed it is, with the addition of a flag to guard against multiple calls to `destroy`.
+//
+// The overall effect is that the underlying Rust struct is destroyed only when `destroy` has been
+// called *and* all in-flight method calls have completed, avoiding violating any of the expectations
+// of the underlying Rust code.
+//
+// This makes a cleaner a better alternative to _not_ calling `destroy()` as
+// and when the object is finished with, but the abstraction is not perfect: if the Rust object's `drop`
+// method is slow, and/or there are many objects to cleanup, and it's on a low end Android device, then the cleaner
+// thread may be starved, and the app will leak memory.
+//
+// In this case, `destroy`ing manually may be a better solution.
+//
+// The cleaner can live side by side with the manual calling of `destroy`. In the order of responsiveness, uniffi objects
+// with Rust peers are reclaimed:
+//
+// 1. By calling the `destroy` method of the object, which calls `rustObject.free()`. If that doesn't happen:
+// 2. When the object becomes unreachable, AND the Cleaner thread gets to call `rustObject.free()`. If the thread is starved then:
+// 3. The memory is reclaimed when the process terminates.
+//
+// [1] https://stackoverflow.com/questions/24376768/can-java-finalize-an-object-when-it-is-still-in-scope/24380219
+//
+
+
+/**
+ * Kotlin system-audio capture seam. Android implements this with
+ * MediaProjection + AudioPlaybackCapture; tests substitute a fake.
+ */
+public interface SoundCapture {
+    
+    fun `snapshot`(): SoundSnapshot
+    
+    fun `setSensitivity`(`value`: kotlin.Double)
+    
+    fun `start`()
+    
+    fun `stop`()
+    
+    companion object
+}
+
+/**
+ * Kotlin system-audio capture seam. Android implements this with
+ * MediaProjection + AudioPlaybackCapture; tests substitute a fake.
+ */
+open class SoundCaptureImpl: Disposable, AutoCloseable, SoundCapture
+{
+
+    @Suppress("UNUSED_PARAMETER")
+    /**
+     * @suppress
+     */
+    constructor(withHandle: UniffiWithHandle, handle: Long) {
+        this.handle = handle
+        this.cleanable = UniffiLib.CLEANER.register(this, UniffiCleanAction(handle))
+    }
+
+    /**
+     * @suppress
+     *
+     * This constructor can be used to instantiate a fake object. Only used for tests. Any
+     * attempt to actually use an object constructed this way will fail as there is no
+     * connected Rust object.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    constructor(noHandle: NoHandle) {
+        this.handle = 0
+        this.cleanable = null
+    }
+
+    protected val handle: Long
+    protected val cleanable: UniffiCleaner.Cleanable?
+
+    private val wasDestroyed = AtomicBoolean(false)
+    private val callCounter = AtomicLong(1)
+
+    /**
+     * Whether the current object has been destroyed and its reference is gone in the Rust side.
+     */
+    val uniffiIsDestroyed: Boolean get() = wasDestroyed.get()
+
+    override fun destroy() {
+        // Only allow a single call to this method.
+        // TODO: maybe we should log a warning if called more than once?
+        if (this.wasDestroyed.compareAndSet(false, true)) {
+            // This decrement always matches the initial count of 1 given at creation time.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    @Synchronized
+    override fun close() {
+        this.destroy()
+    }
+
+    internal inline fun <R> callWithHandle(block: (handle: Long) -> R): R {
+        // Check and increment the call counter, to keep the object alive.
+        // This needs a compare-and-set retry loop in case of concurrent updates.
+        do {
+            val c = this.callCounter.get()
+            if (c == 0L) {
+                throw IllegalStateException("${this.javaClass.simpleName} object has already been destroyed")
+            }
+            if (c == Long.MAX_VALUE) {
+                throw IllegalStateException("${this.javaClass.simpleName} call counter would overflow")
+            }
+        } while (! this.callCounter.compareAndSet(c, c + 1L))
+        // Now we can safely do the method call without the handle being freed concurrently.
+        try {
+            return block(this.uniffiCloneHandle())
+        } finally {
+            // This decrement always matches the increment we performed above.
+            if (this.callCounter.decrementAndGet() == 0L) {
+                cleanable?.clean()
+            }
+        }
+    }
+
+    // Use a static inner class instead of a closure so as not to accidentally
+    // capture `this` as part of the cleanable's action.
+    private class UniffiCleanAction(private val handle: Long) : Runnable {
+        override fun run() {
+            if (handle == 0.toLong()) {
+                // Fake object created with `NoHandle`, don't try to free.
+                return;
+            }
+            uniffiRustCall { status ->
+                UniffiLib.uniffi_pulsemuse_core_fn_free_soundcapture(handle, status)
+            }
+        }
+    }
+
+    /**
+     * @suppress
+     */
+    fun uniffiCloneHandle(): Long {
+        if (handle == 0.toLong()) {
+            throw InternalException("uniffiCloneHandle() called on NoHandle object");
+        }
+        return uniffiRustCall() { status ->
+            UniffiLib.uniffi_pulsemuse_core_fn_clone_soundcapture(handle, status)
+        }
+    }
+
+    override fun `snapshot`(): SoundSnapshot {
+            return FfiConverterTypeSoundSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_soundcapture_snapshot(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    override fun `setSensitivity`(`value`: kotlin.Double)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_soundcapture_set_sensitivity(
+        it,
+        
+        FfiConverterDouble.lower(`value`),_status)
+}
+    }
+    
+    
+
+    override fun `start`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_soundcapture_start(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    override fun `stop`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_soundcapture_stop(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+
+    
+
+
+    
+    
+    /**
+     * @suppress
+     */
+    companion object
+    
+}
+
+
+
+// Put the implementation in an object so we don't pollute the top-level namespace
+internal object uniffiCallbackInterfaceSoundCapture {
+    internal object `snapshot`: UniffiCallbackInterfaceSoundCaptureMethod0 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSoundCapture.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`snapshot`(
+                )
+            }
+            val writeReturn = { value: SoundSnapshot -> uniffiOutReturn.setValue(FfiConverterTypeSoundSnapshot.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `setSensitivity`: UniffiCallbackInterfaceSoundCaptureMethod1 {
+        override fun callback(`uniffiHandle`: Long,`value`: Double,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSoundCapture.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`setSensitivity`(
+                    FfiConverterDouble.lift(`value`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `start`: UniffiCallbackInterfaceSoundCaptureMethod2 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSoundCapture.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`start`(
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `stop`: UniffiCallbackInterfaceSoundCaptureMethod3 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeSoundCapture.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`stop`(
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+
+    internal object uniffiFree: UniffiCallbackInterfaceFree {
+        override fun callback(handle: Long) {
+            FfiConverterTypeSoundCapture.handleMap.remove(handle)
+        }
+    }
+
+    internal object uniffiClone: UniffiCallbackInterfaceClone {
+        override fun callback(handle: Long): Long {
+            return FfiConverterTypeSoundCapture.handleMap.clone(handle)
+        }
+    }
+
+    internal var vtable = UniffiVTableCallbackInterfaceSoundCapture.UniffiByValue(
+        uniffiFree,
+        uniffiClone,
+        `snapshot`,
+        `setSensitivity`,
+        `start`,
+        `stop`,
+    )
+
+    // Registers the foreign callback with the Rust side.
+    // This method is generated for each callback interface.
+    internal fun register(lib: UniffiLib) {
+        lib.uniffi_pulsemuse_core_fn_init_callback_vtable_soundcapture(vtable)
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSoundCapture: FfiConverter<SoundCapture, Long> {
+    internal val handleMap = UniffiHandleMap<SoundCapture>()
+
+    override fun lower(value: SoundCapture): Long {
+        if (value is SoundCaptureImpl) {
+             // Rust-implemented object.  Clone the handle and return it
+            return value.uniffiCloneHandle()
+         } else {
+            // Kotlin object, generate a new vtable handle and return that.
+            return handleMap.insert(value)
+         }
+    }
+
+    override fun lift(value: Long): SoundCapture {
+        if ((value and 1.toLong()) == 0.toLong()) {
+            // Rust-generated handle, construct a new class that uses the handle to implement the
+            // interface
+            return SoundCaptureImpl(UniffiWithHandle, value)
+        } else {
+            // Kotlin-generated handle, get the object from the handle map
+            return handleMap.remove(value)
+        }
+    }
+
+    override fun read(buf: ByteBuffer): SoundCapture {
+        return lift(buf.getLong())
+    }
+
+    override fun allocationSize(value: SoundCapture) = 8UL
+
+    override fun write(value: SoundCapture, buf: ByteBuffer) {
+        buf.putLong(lower(value))
+    }
+}
+
+
 
 data class BleDevice (
     var `address`: kotlin.String
@@ -3852,6 +4415,16 @@ data class ControlSnapshot (
     var `heating`: kotlin.Boolean?
     , 
     var `wave`: WaveSnapshot
+    , 
+    var `soundOn`: kotlin.Boolean
+    , 
+    var `soundError`: kotlin.String?
+    , 
+    var `soundLevel`: kotlin.Int
+    , 
+    var `soundDb`: kotlin.Double
+    , 
+    var `soundRunning`: kotlin.Boolean
     
 ){
     
@@ -3878,6 +4451,11 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalUByte.read(buf),
             FfiConverterOptionalBoolean.read(buf),
             FfiConverterTypeWaveSnapshot.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -3891,7 +4469,12 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterString.allocationSize(value.`selectedName`) +
             FfiConverterOptionalUByte.allocationSize(value.`mode`) +
             FfiConverterOptionalBoolean.allocationSize(value.`heating`) +
-            FfiConverterTypeWaveSnapshot.allocationSize(value.`wave`)
+            FfiConverterTypeWaveSnapshot.allocationSize(value.`wave`) +
+            FfiConverterBoolean.allocationSize(value.`soundOn`) +
+            FfiConverterOptionalString.allocationSize(value.`soundError`) +
+            FfiConverterInt.allocationSize(value.`soundLevel`) +
+            FfiConverterDouble.allocationSize(value.`soundDb`) +
+            FfiConverterBoolean.allocationSize(value.`soundRunning`)
     )
 
     override fun write(value: ControlSnapshot, buf: ByteBuffer) {
@@ -3905,6 +4488,11 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalUByte.write(value.`mode`, buf)
             FfiConverterOptionalBoolean.write(value.`heating`, buf)
             FfiConverterTypeWaveSnapshot.write(value.`wave`, buf)
+            FfiConverterBoolean.write(value.`soundOn`, buf)
+            FfiConverterOptionalString.write(value.`soundError`, buf)
+            FfiConverterInt.write(value.`soundLevel`, buf)
+            FfiConverterDouble.write(value.`soundDb`, buf)
+            FfiConverterBoolean.write(value.`soundRunning`, buf)
     }
 }
 
@@ -3943,6 +4531,59 @@ public object FfiConverterTypeSavedDevice: FfiConverterRustBuffer<SavedDevice> {
     override fun write(value: SavedDevice, buf: ByteBuffer) {
             FfiConverterOptionalString.write(value.`address`, buf)
             FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+data class SoundSnapshot (
+    var `level`: kotlin.Int
+    , 
+    var `db`: kotlin.Double
+    , 
+    var `device`: kotlin.String
+    , 
+    var `error`: kotlin.String?
+    , 
+    var `running`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSoundSnapshot: FfiConverterRustBuffer<SoundSnapshot> {
+    override fun read(buf: ByteBuffer): SoundSnapshot {
+        return SoundSnapshot(
+            FfiConverterInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SoundSnapshot) = (
+            FfiConverterInt.allocationSize(value.`level`) +
+            FfiConverterDouble.allocationSize(value.`db`) +
+            FfiConverterString.allocationSize(value.`device`) +
+            FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterBoolean.allocationSize(value.`running`)
+    )
+
+    override fun write(value: SoundSnapshot, buf: ByteBuffer) {
+            FfiConverterInt.write(value.`level`, buf)
+            FfiConverterDouble.write(value.`db`, buf)
+            FfiConverterString.write(value.`device`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterBoolean.write(value.`running`, buf)
     }
 }
 
@@ -4815,6 +5456,22 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         FfiConverterString.lower(`name`),_status)
 }
     
+    
+
+        /**
+         * Map system-audio RMS (0..1) and sensitivity (0..100) to device level 0..50.
+         * Keeps the desktop mapping rule in the Rust core for the Android adapter.
+         */ fun `soundLevelFromRms`(`rms`: kotlin.Double, `sensitivity`: kotlin.Double): kotlin.Int {
+            return FfiConverterInt.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_sound_level_from_rms(
+    
+        
+        FfiConverterDouble.lower(`rms`),
+        FfiConverterDouble.lower(`sensitivity`),_status)
+}
+    )
+    }
     
 
 

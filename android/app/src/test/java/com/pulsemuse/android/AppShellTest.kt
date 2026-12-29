@@ -31,6 +31,7 @@ class AppShellTest {
             PulseMuseApp(
                 AppState(FakeCoreBridge(), testDeviceController()),
                 FakeBluetoothPermissionUi(),
+                FakeSoundPermissionUi(),
             )
         }
 
@@ -44,7 +45,7 @@ class AppShellTest {
     fun settingsPageShowsBasicGroupsAndPersistsTheme() {
         val bridge = FakeCoreBridge()
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
-        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("theme-深色").performClick()

@@ -16,7 +16,7 @@ use crate::device::{
     DeviceKind, DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport,
 };
 use crate::platform::PlatformCapabilities;
-use crate::sound::{SoundCapture, SoundSnapshot};
+use crate::sound::{level_from_rms, SoundCapture as CoreSoundCapture, SoundSnapshot};
 use crate::wave::{WaveInfo, WaveStep};
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
@@ -101,6 +101,23 @@ pub trait ForegroundServiceHost: Send + Sync {
     fn set_foreground_service(&self, active: bool);
 }
 
+/// Kotlin system-audio capture seam. Android implements this with
+/// MediaProjection + AudioPlaybackCapture; tests substitute a fake.
+#[uniffi::export(with_foreign)]
+pub trait SoundCapture: Send + Sync {
+    fn snapshot(&self) -> SoundSnapshot;
+    fn set_sensitivity(&self, value: f64);
+    fn start(&self);
+    fn stop(&self);
+}
+
+/// Map system-audio RMS (0..1) and sensitivity (0..100) to device level 0..50.
+/// Keeps the desktop mapping rule in the Rust core for the Android adapter.
+#[uniffi::export]
+pub fn sound_level_from_rms(rms: f64, sensitivity: f64) -> i32 {
+    level_from_rms(rms, sensitivity)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
 pub enum ControlError {
     InvalidInput(String),
@@ -162,6 +179,11 @@ pub struct ControlSnapshot {
     pub mode: Option<u8>,
     pub heating: Option<bool>,
     pub wave: WaveSnapshot,
+    pub sound_on: bool,
+    pub sound_error: Option<String>,
+    pub sound_level: i32,
+    pub sound_db: f64,
+    pub sound_running: bool,
 }
 
 struct AndroidTransport(Arc<dyn BleTransport>);
@@ -231,18 +253,24 @@ impl PlatformCapabilities for AndroidPlatform {
     }
 }
 
-struct SilentSound;
+struct AndroidSound(Arc<dyn SoundCapture>);
 
-impl SoundCapture for SilentSound {
+impl CoreSoundCapture for AndroidSound {
     fn snapshot(&self) -> SoundSnapshot {
-        SoundSnapshot::default()
+        self.0.snapshot()
     }
 
-    fn set_sensitivity(&self, _value: f64) {}
+    fn set_sensitivity(&self, value: f64) {
+        self.0.set_sensitivity(value);
+    }
 
-    fn start(&self) {}
+    fn start(&self) {
+        self.0.start();
+    }
 
-    fn stop(&self) {}
+    fn stop(&self) {
+        self.0.stop();
+    }
 }
 
 /// Map the 0–100 manual intensity shown on mobile to the device's 0–50 level,
@@ -264,6 +292,7 @@ impl AndroidControl {
     pub fn new(
         transport: Arc<dyn BleTransport>,
         foreground: Arc<dyn ForegroundServiceHost>,
+        sound: Arc<dyn SoundCapture>,
         address: Option<String>,
         name: String,
     ) -> Self {
@@ -280,7 +309,7 @@ impl AndroidControl {
         };
         let core = ControlCore::new_idle(
             Arc::new(AndroidTransport(transport)),
-            Arc::new(SilentSound),
+            Arc::new(AndroidSound(sound)),
             Arc::new(AndroidPlatform(foreground)),
             selection,
         );
@@ -319,6 +348,20 @@ impl AndroidControl {
                 .and_then(|value| serde_json::from_value::<WaveInfo>(value).ok())
                 .map(WaveSnapshot::from)
                 .unwrap_or_default(),
+            sound_on: state.get("sound_on").and_then(Value::as_bool).unwrap_or(false),
+            sound_error: state
+                .get("sound_error")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            sound_level: state
+                .get("level")
+                .and_then(Value::as_i64)
+                .unwrap_or(0) as i32,
+            sound_db: state.get("db").and_then(Value::as_f64).unwrap_or(-120.0),
+            sound_running: state
+                .get("sound_running")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 
@@ -379,6 +422,17 @@ impl AndroidControl {
     pub fn stop_wave(&self) -> Result<(), ControlError> {
         self.core.stop_wave();
         Ok(())
+    }
+
+    /// Turn sound resonance on/off. The platform adapter must already hold
+    /// MediaProjection consent before turning it on.
+    pub fn set_sound(&self, on: bool) {
+        self.core.set_sound(on);
+    }
+
+    /// Set sensitivity 0..100; returns the clamped value applied by the core.
+    pub fn set_sensitivity(&self, value: f64) -> f64 {
+        self.core.set_sensitivity(value)
     }
 
     pub fn connect_device(&self, address: Option<String>, name: String) -> Result<(), ControlError> {

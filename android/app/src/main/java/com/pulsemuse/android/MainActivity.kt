@@ -9,8 +9,10 @@ import com.pulsemuse.android.core.UniffiCoreBridge
 import com.pulsemuse.android.core.UniffiDeviceControlBridge
 import com.pulsemuse.android.service.AndroidForegroundServiceHost
 import com.pulsemuse.android.service.DeviceControlRuntime
+import com.pulsemuse.android.sound.AndroidSoundCapture
 import com.pulsemuse.android.ui.PulseMuseApp
 import com.pulsemuse.android.ui.rememberBluetoothPermissionUi
+import com.pulsemuse.android.ui.rememberSoundPermissionUi
 import com.pulsemuse.core.AndroidControl
 
 class MainActivity : ComponentActivity() {
@@ -23,19 +25,22 @@ class MainActivity : ComponentActivity() {
         val coreBridge = UniffiCoreBridge(dataDir)
         val transport = AndroidBleTransport(applicationContext)
         val host = AndroidForegroundServiceHost(applicationContext)
+        val soundCapture = AndroidSoundCapture(applicationContext)
         val saved = coreBridge.readDeviceSelection()
-        val control = AndroidControl(transport, host, saved.address, saved.name)
+        val control = AndroidControl(transport, host, soundCapture, saved.address, saved.name)
         deviceController = DeviceController(
             bridge = UniffiDeviceControlBridge(control),
             scanner = transport,
             coreBridge = coreBridge,
+            soundCapture = soundCapture,
         )
         DeviceControlRuntime.stopAction = { deviceController.stop() }
         DeviceControlRuntime.statusProvider = { deviceController.statusSummary() }
         val state = AppState(coreBridge, deviceController)
         setContent {
             val permissions = rememberBluetoothPermissionUi()
-            PulseMuseApp(state, permissions)
+            val soundPermissions = rememberSoundPermissionUi()
+            PulseMuseApp(state, permissions, soundPermissions)
         }
     }
 

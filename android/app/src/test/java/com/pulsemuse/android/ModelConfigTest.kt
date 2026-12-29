@@ -29,7 +29,7 @@ class ModelConfigTest {
     fun addProviderFetchSelectModelsAssignRolesAndDelete() {
         val bridge = FakeCoreBridge()
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
-        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")
@@ -75,7 +75,7 @@ class ModelConfigTest {
         val bridge = FakeCoreBridge()
         bridge.ai.failSaveProvider = true
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
-        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("screen-settings")

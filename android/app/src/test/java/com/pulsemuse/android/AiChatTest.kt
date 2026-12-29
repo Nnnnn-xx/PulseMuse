@@ -28,7 +28,7 @@ class AiChatTest {
         val bridge = FakeCoreBridge()
         bridge.ai.assistantReply = "**你好**（微笑）"
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
-        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-ai").performClick()
         composeRule.waitUntil(5_000) {
@@ -59,7 +59,7 @@ class AiChatTest {
         bridge.ai.onSend = { _, _, _ -> }
         bridge.ai.sendGate = CountDownLatch(1)
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
-        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-ai").performClick()
         composeRule.waitUntil(5_000) {
@@ -85,7 +85,7 @@ class AiChatTest {
         val bridge = FakeCoreBridge()
         bridge.ai.failSend = true
         val state = AppState(bridge, testDeviceController(coreBridge = bridge))
-        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi(), FakeSoundPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-ai").performClick()
         composeRule.waitUntil(5_000) {

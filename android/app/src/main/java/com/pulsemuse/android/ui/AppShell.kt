@@ -35,7 +35,11 @@ private fun AppTab.icon(): ImageVector = when (this) {
 }
 
 @Composable
-fun PulseMuseApp(state: AppState, permissions: BluetoothPermissionUi) {
+fun PulseMuseApp(
+    state: AppState,
+    permissions: BluetoothPermissionUi,
+    soundPermissions: SoundPermissionUi,
+) {
     PulseMuseTheme(state.theme) {
         var selected by rememberSaveable { mutableStateOf(AppTab.CONTROL) }
         Scaffold(
@@ -55,7 +59,7 @@ fun PulseMuseApp(state: AppState, permissions: BluetoothPermissionUi) {
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (selected) {
-                    AppTab.CONTROL -> ControlScreen(state.device, permissions)
+                    AppTab.CONTROL -> ControlScreen(state.device, permissions, soundPermissions)
                     AppTab.AI -> AiScreen(state)
                     AppTab.SETTINGS -> SettingsScreen(state)
                 }
