@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -21,6 +22,7 @@ import com.pulsemuse.android.R
  * persistent notification with current status and a stop action.
  */
 class DeviceControlService : Service() {
+    private var mediaProjectionRequested = false
     private val handler = Handler(Looper.getMainLooper())
     private val updater = object : Runnable {
         override fun run() {
@@ -40,7 +42,11 @@ class DeviceControlService : Service() {
             updateNotification("已停止")
             return START_NOT_STICKY
         }
-        startForeground(NOTIFICATION_ID, buildNotification(currentStatus()))
+        if (intent?.hasExtra(EXTRA_MEDIA_PROJECTION) == true) {
+            mediaProjectionRequested = intent.getBooleanExtra(EXTRA_MEDIA_PROJECTION, false)
+        }
+        startForegroundCompat()
+        DeviceControlRuntime.foregroundStarted?.invoke()
         handler.removeCallbacks(updater)
         handler.postDelayed(updater, 1000)
         return START_NOT_STICKY
@@ -55,6 +61,19 @@ class DeviceControlService : Service() {
 
     private fun currentStatus(): String =
         DeviceControlRuntime.statusProvider?.invoke() ?: "设备控制运行中"
+
+    private fun startForegroundCompat() {
+        val notification = buildNotification(currentStatus())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (mediaProjectionRequested) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            startForeground(NOTIFICATION_ID, notification, types)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
 
     private fun updateNotification(overrideText: String? = null) {
         val manager = getSystemService(NotificationManager::class.java) ?: return
@@ -104,12 +123,14 @@ class DeviceControlService : Service() {
         const val CHANNEL_ID = "device_control"
         const val NOTIFICATION_ID = 1001
         const val ACTION_STOP = "com.pulsemuse.android.action.STOP_DEVICE"
+        const val EXTRA_MEDIA_PROJECTION = "media_projection"
 
-        fun start(context: Context) {
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, DeviceControlService::class.java),
-            )
+        fun start(context: Context, mediaProjection: Boolean = false) {
+            val intent = Intent(context, DeviceControlService::class.java)
+            if (mediaProjection) {
+                intent.putExtra(EXTRA_MEDIA_PROJECTION, true)
+            }
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun stop(context: Context) {

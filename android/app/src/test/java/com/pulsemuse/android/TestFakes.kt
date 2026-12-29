@@ -1,9 +1,13 @@
 package com.pulsemuse.android
 
+import android.content.Intent
 import com.pulsemuse.android.ble.BleScanner
 import com.pulsemuse.android.core.CoreBridge
 import com.pulsemuse.android.core.DeviceControlBridge
+import com.pulsemuse.android.sound.SoundCapturePlatform
 import com.pulsemuse.android.ui.BluetoothPermissionUi
+import com.pulsemuse.android.ui.SoundConsentResult
+import com.pulsemuse.android.ui.SoundPermissionUi
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.ControlSnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -19,11 +23,18 @@ class FakeDeviceControlBridge(
         connected = false,
         selectedAddress = null,
         selectedName = "TF-ROCK",
+        soundOn = false,
+        soundError = null,
+        soundLevel = 0,
+        soundDb = -120.0,
+        soundRunning = false,
     ),
 ) : DeviceControlBridge {
     val intensities = mutableListOf<Int>()
     var stopCalls = 0
     val connectCalls = mutableListOf<Pair<String?, String>>()
+    val soundStates = mutableListOf<Boolean>()
+    val sensitivities = mutableListOf<Double>()
     var shutdownCalls = 0
     var failWith: Exception? = null
 
@@ -46,8 +57,58 @@ class FakeDeviceControlBridge(
 
     override fun reconnect() {}
 
+    override fun setSound(on: Boolean) {
+        failWith?.let { throw it }
+        soundStates += on
+    }
+
+    override fun setSensitivity(value: Double): Double {
+        failWith?.let { throw it }
+        sensitivities += value
+        return value
+    }
+
     override fun shutdown() {
         shutdownCalls++
+    }
+}
+
+class FakeSoundCapturePlatform(
+    var prepareResult: Boolean = true,
+    override var lastError: String? = null,
+) : SoundCapturePlatform {
+    var prepareCalls = 0
+    var releaseCalls = 0
+    var lastResultCode: Int? = null
+    var lastData: Intent? = null
+
+    override fun prepare(resultCode: Int, data: Intent?): Boolean {
+        prepareCalls++
+        lastResultCode = resultCode
+        lastData = data
+        return prepareResult
+    }
+
+    override fun release() {
+        releaseCalls++
+    }
+}
+
+class FakeSoundPermissionUi : SoundPermissionUi {
+    var requestCalls = 0
+    var pending: ((SoundConsentResult) -> Unit)? = null
+
+    override fun requestConsent(onResult: (SoundConsentResult) -> Unit) {
+        requestCalls++
+        pending = onResult
+    }
+
+    fun grant() {
+        pending?.invoke(SoundConsentResult(android.app.Activity.RESULT_OK, Intent()))
+    }
+
+    fun deny() {
+        pending?.invoke(SoundConsentResult(android.app.Activity.RESULT_CANCELED, null))
     }
 }
 
@@ -82,10 +143,12 @@ fun testDeviceController(
     bridge: DeviceControlBridge = FakeDeviceControlBridge(),
     scanner: BleScanner = FakeBleScanner(),
     coreBridge: CoreBridge = FakeCoreBridge(),
+    soundCapture: SoundCapturePlatform = FakeSoundCapturePlatform(),
 ): DeviceController = DeviceController(
     bridge = bridge,
     scanner = scanner,
     coreBridge = coreBridge,
+    soundCapture = soundCapture,
     scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     ioDispatcher = Dispatchers.Unconfined,
 )

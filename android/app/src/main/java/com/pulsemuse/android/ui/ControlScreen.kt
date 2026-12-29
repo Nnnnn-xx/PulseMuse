@@ -37,6 +37,7 @@ fun phaseLabel(phase: String): String = when (phase) {
 fun ControlScreen(
     controller: DeviceController,
     permissions: BluetoothPermissionUi,
+    soundPermissions: SoundPermissionUi,
     polling: Boolean = true,
 ) {
     val state = controller.state
@@ -197,6 +198,54 @@ fun ControlScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("action-error"),
+                    )
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth().testTag("sound-card")) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("声音共鸣", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "使用系统音频采集（MediaProjection + AudioPlaybackCapture）驱动震动；" +
+                        "每次开启都需要授权，不会自动改用麦克风。",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Button(
+                    modifier = Modifier.testTag("sound-toggle"),
+                    enabled = state.connected,
+                    onClick = { controller.toggleSound(soundPermissions) },
+                ) {
+                    Text(if (state.soundOn) "关闭声音共鸣" else "开启声音共鸣")
+                }
+                Text(
+                    "状态：" + if (state.soundOn) "采集中" else "未开启",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("sound-status"),
+                )
+                Text(
+                    "敏感度 ${state.sensitivity} / 100",
+                    modifier = Modifier.testTag("sensitivity-value"),
+                )
+                Slider(
+                    value = state.sensitivity.toFloat(),
+                    onValueChange = { controller.setSensitivity(it.roundToInt()) },
+                    valueRange = 0f..100f,
+                    modifier = Modifier.testTag("sensitivity-slider"),
+                )
+                Text(
+                    "实时音量 ${state.soundLevel} / 50",
+                    modifier = Modifier.testTag("sound-level"),
+                )
+                state.soundError?.let { message ->
+                    Text(
+                        message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("sound-error"),
                     )
                 }
             }

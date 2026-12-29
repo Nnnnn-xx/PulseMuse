@@ -10,6 +10,8 @@ interface DeviceControlBridge {
     fun stop()
     fun connectDevice(address: String?, name: String)
     fun reconnect()
+    fun setSound(on: Boolean)
+    fun setSensitivity(value: Double): Double
     fun shutdown()
 }
 
@@ -31,6 +33,13 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
     override fun reconnect() {
         control.reconnect()
     }
+
+    override fun setSound(on: Boolean) {
+        control.setSound(on)
+    }
+
+    override fun setSensitivity(value: Double): Double =
+        control.setSensitivity(value.coerceIn(0.0, 100.0))
 
     override fun shutdown() {
         control.shutdown()
