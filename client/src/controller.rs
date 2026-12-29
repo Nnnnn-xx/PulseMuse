@@ -221,10 +221,6 @@ impl Controller {
         Ok(self.get_state())
     }
 
-    pub fn selected_device(&self) -> DeviceSelection {
-        self.inner.core.selected_device()
-    }
-
     pub fn connect_device(
         &self,
         address: Option<String>,
