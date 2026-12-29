@@ -857,6 +857,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_sound_level_from_rms(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_aicore_assist_write(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_persona(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_aicore_create_session(
@@ -991,6 +993,8 @@ internal object UniffiLib {
     ): Long
     external fun uniffi_pulsemuse_core_fn_constructor_aicore_new_with_control(`dataDir`: RustBuffer.ByValue,`listener`: Long,`control`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
+    external fun uniffi_pulsemuse_core_fn_method_aicore_assist_write(`ptr`: Long,`kind`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_create_persona(`ptr`: Long,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`opening`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_aicore_create_session(`ptr`: Long,`name`: RustBuffer.ByValue,`personaId`: Long,`worldbookId`: RustBuffer.ByValue,`userCardId`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1319,6 +1323,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_sound_level_from_rms() and 0xFFFF) != 20953) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_assist_write() and 0xFFFF) != 22204) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_aicore_create_persona() and 0xFFFF) != 62398) {
@@ -2009,6 +2016,11 @@ public object FfiConverterString: FfiConverter<String, RustBuffer.ByValue> {
  */
 public interface AiCoreInterface {
     
+    /**
+     * 使用「辅助写卡」角色配置的模型与思考强度生成或润色卡片。
+     */
+    fun `assistWrite`(`kind`: kotlin.String, `name`: kotlin.String, `content`: kotlin.String, `request`: kotlin.String): kotlin.String
+    
     fun `createPersona`(`name`: kotlin.String, `content`: kotlin.String, `opening`: kotlin.String): kotlin.String
     
     fun `createSession`(`name`: kotlin.String?, `personaId`: kotlin.Long, `worldbookId`: kotlin.Long?, `userCardId`: kotlin.Long?): kotlin.String
@@ -2170,6 +2182,27 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
             UniffiLib.uniffi_pulsemuse_core_fn_clone_aicore(handle, status)
         }
     }
+
+    
+    /**
+     * 使用「辅助写卡」角色配置的模型与思考强度生成或润色卡片。
+     */
+    @Throws(CoreException::class)override fun `assistWrite`(`kind`: kotlin.String, `name`: kotlin.String, `content`: kotlin.String, `request`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_aicore_assist_write(
+        it,
+        
+        FfiConverterString.lower(`kind`),
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`content`),
+        FfiConverterString.lower(`request`),_status)
+}
+    }
+    )
+    }
+    
 
     
     @Throws(CoreException::class)override fun `createPersona`(`name`: kotlin.String, `content`: kotlin.String, `opening`: kotlin.String): kotlin.String {

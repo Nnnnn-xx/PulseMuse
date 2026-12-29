@@ -94,6 +94,12 @@ data class ChatMessage(
     val hasControl: Boolean,
 )
 
+data class AssistResult(
+    val kind: String,
+    val name: String,
+    val content: String,
+)
+
 private fun JSONArray?.objects(): List<JSONObject> {
     if (this == null) return emptyList()
     return (0 until length()).mapNotNull { optJSONObject(it) }
@@ -227,6 +233,12 @@ class AiState(
     var sessionError by mutableStateOf<String?>(null)
         private set
     var libraryError by mutableStateOf<String?>(null)
+        private set
+    var assistGenerating by mutableStateOf(false)
+        private set
+    var assistError by mutableStateOf<String?>(null)
+        private set
+    var assistResult by mutableStateOf<AssistResult?>(null)
         private set
 
     init {
@@ -467,6 +479,42 @@ class AiState(
             libraryError = coreErrorMessage(error, fallback)
             false
         }
+    }
+
+    /** 调用「辅助写卡」角色生成或润色卡片，结果暂存供预览、编辑与保存。 */
+    suspend fun assistWrite(
+        kind: String,
+        name: String,
+        content: String,
+        request: String,
+    ): AssistResult? {
+        if (assistGenerating) return null
+        assistGenerating = true
+        assistError = null
+        assistResult = null
+        return try {
+            val raw = withContext(Dispatchers.IO) {
+                ai.assistWrite(kind, name, content, request)
+            }
+            val obj = JSONObject(raw)
+            val result = AssistResult(
+                kind = kind,
+                name = obj.optString("name"),
+                content = obj.optString("content"),
+            )
+            assistResult = result
+            result
+        } catch (error: CoreException) {
+            assistError = coreErrorMessage(error, "AI 辅助写卡失败")
+            null
+        } finally {
+            assistGenerating = false
+        }
+    }
+
+    fun clearAssist() {
+        assistResult = null
+        assistError = null
     }
 
     suspend fun sendMessage(text: String) {

@@ -344,6 +344,97 @@ fn ffi_ai_streams_chat_through_listener_and_persists_messages() {
 }
 
 #[test]
+fn ffi_ai_assist_write_uses_assist_role_model_and_reasoning_effort() {
+    let dir = temp_dir("assist");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let server = FakeServer::start(1, |_request| {
+        let payload = json!({
+            "choices": [{
+                "delta": {"content": "{\"name\":\"星野\",\"content\":\"你是星野。\"}"},
+                "finish_reason": "stop"
+            }]
+        });
+        let sse = format!("data: {payload}\n\ndata: [DONE]\n\n");
+        ("text/event-stream".into(), sse)
+    });
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir.clone(), listener).unwrap();
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "本地假模型".into(),
+                server.base_url.clone(),
+                "sk-assist".into(),
+                vec!["chat-model".into(), "assist-model".into()],
+            )
+            .unwrap(),
+    );
+    let chat_id = state["models"][0]["id"].as_i64().unwrap();
+    let assist_id = state["models"][1]["id"].as_i64().unwrap();
+    core.set_roles_json(
+        json!({
+            "chat": {"model_id": chat_id, "reasoning_effort": "low"},
+            "assist": {"model_id": assist_id, "reasoning_effort": "high"},
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let result = parse(
+        &core
+            .assist_write(
+                "persona".into(),
+                "".into(),
+                "".into(),
+                "写一个温柔的女仆".into(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(result["name"], "星野");
+    assert_eq!(result["content"], "你是星野。");
+
+    let request = &server.requests()[0];
+    assert!(request.starts_with("POST /v1/chat/completions "), "{request}");
+    assert!(request.contains("Bearer sk-assist"), "{request}");
+    assert!(request.contains("\"model\":\"assist-model\""), "{request}");
+    assert!(request.contains("\"reasoning_effort\":\"high\""), "{request}");
+    assert!(request.contains("人设卡"), "{request}");
+    server.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_ai_assist_write_requires_assist_role_model() {
+    let dir = temp_dir("assist-missing");
+    let core = AiCore::new(
+        dir.to_string_lossy().into_owned(),
+        Arc::new(RecordingListener::default()),
+    )
+    .unwrap();
+    core.save_provider(
+        None,
+        "本地假模型".into(),
+        "http://127.0.0.1:9/v1".into(),
+        "sk-assist".into(),
+        vec!["assist-model".into()],
+    )
+    .unwrap();
+    core.set_roles_json(
+        json!({"assist": {"model_id": null, "reasoning_effort": "low"}}).to_string(),
+    )
+    .unwrap();
+    let err = core
+        .assist_write("worldbook".into(), "".into(), "".into(), "写世界".into())
+        .unwrap_err();
+    match err {
+        CoreError::Ai(message) => assert!(message.contains("辅助写卡"), "{message}"),
+        other => panic!("unexpected error: {other:?}"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ffi_ai_manages_cards_and_sessions() {
     let dir = temp_dir("sessions");
     let data_dir = dir.to_string_lossy().into_owned();
