@@ -837,6 +837,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_read_theme(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_save_control_limits(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_func_save_skill(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_save_sync_settings(
@@ -1197,6 +1199,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_read_theme(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_save_control_limits(`dataDir`: RustBuffer.ByValue,`minLevel`: Long,`minSeconds`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_skill(`dataDir`: RustBuffer.ByValue,`sharedSkill`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_sync_settings(`dataDir`: RustBuffer.ByValue,`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1365,6 +1369,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_read_theme() and 0xFFFF) != 57347) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_control_limits() and 0xFFFF) != 17713) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_skill() and 0xFFFF) != 27639) {
@@ -5254,6 +5261,10 @@ data class PromptSettings (
     var `defaultSkill`: kotlin.String
     , 
     var `defaultSystemPrompt`: kotlin.String
+    , 
+    var `minVibrateLevel`: kotlin.Long
+    , 
+    var `minVibrateSeconds`: kotlin.Double
     
 ){
     
@@ -5276,6 +5287,8 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterLong.read(buf),
+            FfiConverterDouble.read(buf),
         )
     }
 
@@ -5285,7 +5298,9 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.allocationSize(value.`systemPrompt`) +
             FfiConverterString.allocationSize(value.`defaultSharedSkill`) +
             FfiConverterString.allocationSize(value.`defaultSkill`) +
-            FfiConverterString.allocationSize(value.`defaultSystemPrompt`)
+            FfiConverterString.allocationSize(value.`defaultSystemPrompt`) +
+            FfiConverterLong.allocationSize(value.`minVibrateLevel`) +
+            FfiConverterDouble.allocationSize(value.`minVibrateSeconds`)
     )
 
     override fun write(value: PromptSettings, buf: ByteBuffer) {
@@ -5295,6 +5310,8 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.write(value.`defaultSharedSkill`, buf)
             FfiConverterString.write(value.`defaultSkill`, buf)
             FfiConverterString.write(value.`defaultSystemPrompt`, buf)
+            FfiConverterLong.write(value.`minVibrateLevel`, buf)
+            FfiConverterDouble.write(value.`minVibrateSeconds`, buf)
     }
 }
 
@@ -6479,6 +6496,22 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
 }
     )
     }
+    
+
+        /**
+         * 保存最小震动等级与最小时长。
+         */
+    @Throws(CoreException::class) fun `saveControlLimits`(`dataDir`: kotlin.String, `minLevel`: kotlin.Long, `minSeconds`: kotlin.Double)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_save_control_limits(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterLong.lower(`minLevel`),
+        FfiConverterDouble.lower(`minSeconds`),_status)
+}
+    
     
 
         /**
