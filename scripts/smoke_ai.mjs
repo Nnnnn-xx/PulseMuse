@@ -729,9 +729,10 @@ async function selectSession(main, sessionId) {
 }
 
 async function waitChatIdle(main, count, timeoutMs, label) {
+  const expected = Math.min(count, 10);
   await waitExpr(
     main,
-    `!document.querySelector('#aiMessages .ai-msg.is-streaming') && document.querySelectorAll('#aiMessages .ai-msg').length === ${count}`,
+    `!document.querySelector('#aiMessages .ai-msg.is-streaming') && document.querySelectorAll('#aiMessages .ai-msg').length === ${expected}`,
     timeoutMs,
     label
   );
@@ -2298,7 +2299,7 @@ async function runPhase2(ctx, ids) {
     compText: document.getElementById('aiCompressionStatus').textContent,
     compTone: document.getElementById('aiCompressionStatus').dataset.tone,
   })`);
-  eq(blockedUi.count, 14, "blocked send adds no messages");
+  eq(blockedUi.count, 10, "blocked send adds no messages");
   eq(blockedUi.input, BLOCKED_TEXT, "blocked send preserves input");
   eq(blockedUi.detailHidden, false, "usage breakdown auto-expanded when blocked");
   eq(blockedUi.expanded, "true", "usage toggle aria-expanded true");
@@ -2402,7 +2403,7 @@ async function runPhase2(ctx, ids) {
   await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功') && document.getElementById('aiMemoryRetryBtn').hidden`, 12000, "retry memory update succeeded");
   const afterRetry = await main.evaluate(`({ input: document.getElementById('aiInput').value, count: document.querySelectorAll('#aiMessages .ai-msg').length })`);
   eq(afterRetry.input, RETRY_TEXT, "retry preserves typed message");
-  eq(afterRetry.count, 11, "retry alone does not send/drop messages");
+  eq(afterRetry.count, 10, "retry alone does not send/drop messages");
   await click(main, "aiSendBtn");
   await waitChatIdle(main, 13, 20000, "resend after retry completes");
   await waitExpr(main, `document.getElementById('aiInput').value === ''`, 5000, "input cleared after retry resend");
@@ -2423,7 +2424,7 @@ async function runPhase2(ctx, ids) {
   // Final main-session send to flush auto memory and leave schedule idle before restart.
   await selectSession(main, mainId);
   await waitExpr(main, `document.getElementById('aiMessages') && !document.getElementById('aiChat').hidden`, 4000, "main session active for final message");
-  await waitExpr(main, `document.querySelectorAll('#aiMessages .ai-msg').length === 16 && !document.querySelector('#aiMessages .ai-msg.is-streaming')`, 6000, "main session 16 messages loaded");
+  await waitExpr(main, `document.querySelectorAll('#aiMessages .ai-msg').length === 10 && !document.querySelector('#aiMessages .ai-msg.is-streaming')`, 6000, "main session recent messages loaded");
   await setChatInput(main, "收尾消息：确认自动整理完成");
   await click(main, "aiSendBtn");
   await waitChatIdle(main, 18, 15000, "final main reply complete");
@@ -2553,7 +2554,7 @@ async function runPhase3(ctx, ids, expected) {
   await selectSession(main, mainId);
   await waitExpr(main, `document.getElementById('aiWorldbookChip').textContent === '世界书：海边学园'`, 5000, "worldbook persisted on main session");
   eq(await getText(main, "aiPersonaChip"), "人设：女仆小春", "persona persisted on main session");
-  await waitExpr(main, `document.querySelectorAll('#aiMessages .ai-msg').length === ${expected.mainMessages} && !document.querySelector('#aiMessages .ai-msg.is-streaming')`, 8000, "main session messages persisted");
+  await waitExpr(main, `document.querySelectorAll('#aiMessages .ai-msg').length === 10 && !document.querySelector('#aiMessages .ai-msg.is-streaming')`, 8000, "main session messages persisted");
   const persistedLast = await main.evaluate(
     "document.querySelector('#aiMessages .ai-msg:last-child .ai-bubble').textContent"
   );

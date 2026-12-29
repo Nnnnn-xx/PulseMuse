@@ -80,6 +80,9 @@ fun AiScreen(state: AppState) {
     var bottomBarHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
     val messageListState = rememberLazyListState()
+    var visibleMessageCount by rememberSaveable(ai.activeSessionId) { mutableStateOf(10) }
+    val visibleMessageStart = (ai.messages.size - visibleMessageCount).coerceAtLeast(0)
+    val visibleMessages = ai.messages.subList(visibleMessageStart, ai.messages.size)
     val waveHistory = remember { WaveHistory() }
     val hudView = deriveDeviceHudView(state.device.state)
     RecordWaveHistory(
@@ -101,8 +104,26 @@ fun AiScreen(state: AppState) {
         if (ai.activeSessionId != null) ai.loadDeviceHudMemory()
     }
     LaunchedEffect(ai.activeSessionId, ai.messages.size, ai.isStreaming) {
-        val lastIndex = ai.messages.size - 1 + if (ai.isStreaming) 1 else 0
+        val lastIndex = visibleMessages.size - 1 + if (ai.isStreaming) 1 else 0
         if (lastIndex >= 0) messageListState.scrollToItem(lastIndex)
+    }
+    LaunchedEffect(
+        messageListState.firstVisibleItemIndex,
+        visibleMessages.size,
+        ai.activeSessionId,
+        ai.isStreaming,
+    ) {
+        if (messageListState.firstVisibleItemIndex <= 1 && visibleMessageStart > 0) {
+            visibleMessageCount += 10
+        } else if (
+            !ai.isStreaming &&
+            visibleMessageCount > 10 &&
+            visibleMessages.isNotEmpty() &&
+            messageListState.firstVisibleItemIndex >= visibleMessages.lastIndex - 1
+        ) {
+            visibleMessageCount = 10
+            messageListState.scrollToItem((minOf(10, ai.messages.size) - 1).coerceAtLeast(0))
+        }
     }
 
     if (showMemory) {
@@ -187,7 +208,7 @@ fun AiScreen(state: AppState) {
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(vertical = 8.dp),
                         ) {
-                            items(ai.messages, key = { it.id }) { message ->
+                            items(visibleMessages, key = { it.id }) { message ->
                                 MessageBubble(message)
                             }
                             if (ai.isStreaming) {

@@ -1,5 +1,6 @@
 package com.pulsemuse.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -22,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -107,19 +110,44 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
                 )
             }
             if (expanded) {
+                HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
                 when (group.key) {
                     SettingsGroupKey.GENERAL -> ThemeSelector(state)
                     SettingsGroupKey.MODEL -> ModelConfigSection(state.ai)
                     SettingsGroupKey.DIALOG_MEMORY -> {
-                        MemorySettingsSection(state.ai, state.ai.snapshot)
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        SystemPromptSettings(state)
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                        SkillSettings(state)
+                        SettingsSubsection("上下文与记忆") {
+                            MemorySettingsSection(state.ai, state.ai.snapshot)
+                        }
+                        SettingsSubsection("系统提示词") {
+                            SystemPromptSettings(state)
+                        }
+                        SettingsSubsection("控制规则") {
+                            SkillSettings(state)
+                        }
                     }
                     SettingsGroupKey.WEBDAV -> WebDavSettings(state)
                     SettingsGroupKey.ABOUT -> AboutDetails(state)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSubsection(title: String, content: @Composable () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+        border = BorderStroke(
+            1.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        ),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                content()
             }
         }
     }

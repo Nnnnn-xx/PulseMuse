@@ -340,6 +340,8 @@
   let confirmAction = null;
   let aiMessagesList = [];
   let aiMessagesToken = 0;
+  let aiMessageWindow = 10;
+  let aiEmptyText = "还没有消息，发送第一条消息开始角色扮演。";
   let aiGenerating = false;
   let aiGeneratingSessionId = null;
   let aiCurrentRequestId = null;
@@ -1145,21 +1147,35 @@
     return { row, bubble };
   }
 
-  function renderAiMessages(messages, emptyText) {
-    aiMessagesList = Array.isArray(messages) ? messages.slice() : [];
+  function renderAiMessageWindow(preserveScroll = false) {
+    const oldHeight = aiMessages.scrollHeight;
+    const oldTop = aiMessages.scrollTop;
     aiMessages.replaceChildren();
     if (!aiMessagesList.length) {
       const empty = document.createElement("p");
       empty.className = "ai-chat-empty";
-      empty.textContent = emptyText || "还没有消息，发送第一条消息开始角色扮演。";
+      empty.textContent = aiEmptyText;
       aiMessages.appendChild(empty);
-    } else {
-      let layer = 0;
-      aiMessagesList.forEach((message) => {
-        const messageLayer = message.is_opening ? 0 : ++layer;
-        aiMessages.appendChild(createMessageNode(message, { layer: messageLayer }).row);
-      });
+      return;
     }
+    const start = Math.max(0, aiMessagesList.length - aiMessageWindow);
+    let layer = aiMessagesList
+      .slice(0, start)
+      .filter((message) => !message.is_opening).length;
+    aiMessagesList.slice(start).forEach((message) => {
+      const messageLayer = message.is_opening ? 0 : ++layer;
+      aiMessages.appendChild(createMessageNode(message, { layer: messageLayer }).row);
+    });
+    if (preserveScroll) {
+      aiMessages.scrollTop = oldTop + (aiMessages.scrollHeight - oldHeight);
+    }
+  }
+
+  function renderAiMessages(messages, emptyText) {
+    aiMessagesList = Array.isArray(messages) ? messages.slice() : [];
+    aiEmptyText = emptyText || "还没有消息，发送第一条消息开始角色扮演。";
+    aiMessageWindow = 10;
+    renderAiMessageWindow();
     scrollAiToBottom();
     updateChatControls();
   }
@@ -3579,6 +3595,23 @@
     } finally {
       aiBusy = false;
       aiProviderSave.disabled = false;
+    }
+  });
+
+  aiMessages.addEventListener("scroll", () => {
+    const nearTop = aiMessages.scrollTop <= 40;
+    const nearBottom = aiMessages.scrollHeight - aiMessages.scrollTop - aiMessages.clientHeight <= 40;
+    if (nearTop && aiMessagesList.length > aiMessageWindow) {
+      aiMessageWindow += 10;
+      renderAiMessageWindow(true);
+    } else if (
+      nearBottom &&
+      aiMessageWindow > 10 &&
+      !aiMessages.querySelector(".ai-msg.is-streaming")
+    ) {
+      aiMessageWindow = 10;
+      renderAiMessageWindow();
+      scrollAiToBottom();
     }
   });
 
