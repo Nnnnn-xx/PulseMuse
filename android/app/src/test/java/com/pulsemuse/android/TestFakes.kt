@@ -6,6 +6,7 @@ import com.pulsemuse.android.core.DeviceControlBridge
 import com.pulsemuse.android.ui.BluetoothPermissionUi
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.WaveSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -19,11 +20,27 @@ class FakeDeviceControlBridge(
         connected = false,
         selectedAddress = null,
         selectedName = "TF-ROCK",
+        mode = null,
+        heating = null,
+        wave = WaveSnapshot(
+            active = false,
+            looping = false,
+            index = 0u,
+            total = 0u,
+            strength = 0.0,
+            remaining = 0.0,
+            elapsed = 0.0,
+            duration = 0.0,
+        ),
     ),
 ) : DeviceControlBridge {
     val intensities = mutableListOf<Int>()
     var stopCalls = 0
     val connectCalls = mutableListOf<Pair<String?, String>>()
+    val modes = mutableListOf<Int>()
+    val heats = mutableListOf<Boolean>()
+    val waves = mutableListOf<Pair<List<WaveStepSpec>, Boolean>>()
+    var stopWaveCalls = 0
     var shutdownCalls = 0
     var failWith: Exception? = null
 
@@ -45,6 +62,26 @@ class FakeDeviceControlBridge(
     }
 
     override fun reconnect() {}
+
+    override fun setMode(mode: Int) {
+        failWith?.let { throw it }
+        modes += mode
+    }
+
+    override fun setHeat(on: Boolean) {
+        failWith?.let { throw it }
+        heats += on
+    }
+
+    override fun startWave(steps: List<WaveStepSpec>, loop: Boolean) {
+        failWith?.let { throw it }
+        waves += steps to loop
+    }
+
+    override fun stopWave() {
+        failWith?.let { throw it }
+        stopWaveCalls++
+    }
 
     override fun shutdown() {
         shutdownCalls++

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 #[derive(Clone, Debug, Serialize)]
@@ -10,7 +10,7 @@ pub struct WaveStep {
 }
 
 /// 波形播放状态快照，供状态查询与界面展示。
-#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct WaveInfo {
     pub active: bool,
     #[serde(rename = "loop")]

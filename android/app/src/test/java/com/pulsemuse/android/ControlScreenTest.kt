@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performScrollTo
 import com.pulsemuse.android.ui.ControlScreen
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.WaveSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -81,6 +82,18 @@ class ControlScreenTest {
             connected = true,
             selectedAddress = "AA:BB",
             selectedName = "TF-ROCK",
+            mode = 2u,
+            heating = false,
+            wave = WaveSnapshot(
+                active = false,
+                looping = false,
+                index = 0u,
+                total = 0u,
+                strength = 0.0,
+                remaining = 0.0,
+                elapsed = 0.0,
+                duration = 0.0,
+            ),
         )
         controller.refresh()
         composeRule.setContent {
@@ -95,6 +108,58 @@ class ControlScreenTest {
         controller.setIntensity(60)
         composeRule.onNodeWithText("强度 60 / 100").performScrollTo().assertIsDisplayed()
         assertEquals(listOf(60), bridge.intensities)
+    }
+
+    @Test
+    fun presetsHeatAndWaveControlsDriveBridgeAndShowProgress() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = false,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = 2u,
+            heating = false,
+            wave = WaveSnapshot(
+                active = true,
+                looping = true,
+                index = 1u,
+                total = 2u,
+                strength = 30.0,
+                remaining = 4.0,
+                elapsed = 6.0,
+                duration = 15.0,
+            ),
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("preset-7").performScrollTo().performClick()
+        assertEquals(listOf(7), bridge.modes)
+        composeRule.onNodeWithTag("heat-switch").performScrollTo().performClick()
+        assertEquals(listOf(true), bridge.heats)
+
+        composeRule.onNodeWithTag("wave-add-step").performScrollTo().performClick()
+        assertEquals(1, controller.state.waveSteps.size)
+        composeRule.onNodeWithTag("wave-loop-switch").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wave-play-button").performScrollTo().performClick()
+        assertEquals(1, bridge.waves.size)
+        assertEquals(true, bridge.waves.first().second)
+
+        composeRule.onNodeWithTag("wave-progress").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("第 1/2 步 · 强度 30 · 已过 6.0s / ∞", substring = true)
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("wave-remove-0").performScrollTo().performClick()
+        assertEquals(0, controller.state.waveSteps.size)
+        composeRule.onNodeWithTag("wave-stop-button").performScrollTo().performClick()
+        assertEquals(1, bridge.stopWaveCalls)
     }
 
     @Test

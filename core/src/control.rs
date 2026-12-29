@@ -156,13 +156,15 @@ impl ControlCore {
     // ------------------------------------------------------------ 状态与 API
 
     pub fn get_state(&self) -> Value {
-        let (phase, error, battery, running, wave) = {
+        let (phase, error, battery, running, mode, heating, wave) = {
             let st = self.inner.shared.state.lock().unwrap();
             (
                 st.phase.clone(),
                 st.error.clone(),
                 st.battery,
                 st.running,
+                st.mode,
+                st.heating,
                 st.wave.clone(),
             )
         };
@@ -174,6 +176,8 @@ impl ControlCore {
             "error": error,
             "battery": battery,
             "running": running,
+            "mode": mode,
+            "heating": heating,
             "wave": wave,
             "selected_device": self.selected_device(),
             "capabilities": self.capabilities(),
@@ -441,6 +445,7 @@ struct ControlMachine {
     disconnect_strikes: u32,
     last_connection_check: Instant,
     foreground_active: bool,
+    want_connected: bool,
 }
 
 impl ControlMachine {
@@ -464,6 +469,7 @@ impl ControlMachine {
             disconnect_strikes: 0,
             last_connection_check: Instant::now(),
             foreground_active: false,
+            want_connected: false,
         }
     }
 
@@ -628,7 +634,7 @@ impl ControlMachine {
         }
 
         if !self.connected {
-            if sound_on && now >= self.retry_after {
+            if (sound_on || self.want_connected) && now >= self.retry_after {
                 let ok = self.connect().await;
                 self.retry_after = if ok {
                     Instant::now()
@@ -694,6 +700,7 @@ impl ControlMachine {
         self.sync_sound_transition().await;
         match cmd {
             ControlCommand::Connect => {
+                self.want_connected = true;
                 if !self.connected {
                     let ok = self.connect().await;
                     self.retry_after = if ok {
@@ -704,6 +711,7 @@ impl ControlMachine {
                 }
             }
             ControlCommand::Reconnect => {
+                self.want_connected = true;
                 self.wave.stop();
                 let was_connected = self.connected;
                 if let Some(link) = self.link.as_mut() {
@@ -789,6 +797,7 @@ impl ControlMachine {
     }
 
     async fn shutdown(&mut self, ack: Option<std_mpsc::SyncSender<()>>) {
+        self.want_connected = false;
         self.wave.stop();
         let was_connected = self.connected;
         if let Some(link) = self.link.as_mut() {

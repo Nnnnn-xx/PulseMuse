@@ -15,6 +15,36 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+data class WaveStepSpec(
+    val strength: Double,
+    val seconds: Double,
+)
+
+data class WaveProgress(
+    val active: Boolean = false,
+    val looping: Boolean = false,
+    val index: Int = 0,
+    val total: Int = 0,
+    val strength: Double = 0.0,
+    val remaining: Double = 0.0,
+    val elapsed: Double = 0.0,
+    val duration: Double = 0.0,
+)
+
+fun formatWaveSeconds(seconds: Double): String {
+    val tenths = (seconds.coerceAtLeast(0.0) * 10).roundToInt()
+    return "${tenths / 10}.${tenths % 10}"
+}
+
+/** Loop waves show accumulated elapsed time and `∞`; one-shot waves show elapsed / total. */
+fun waveProgressText(wave: WaveProgress): String {
+    if (!wave.active) return "未播放"
+    val total = if (wave.looping) "∞" else "${formatWaveSeconds(wave.duration)}s"
+    return "第 ${wave.index}/${wave.total} 步 · 强度 ${wave.strength.roundToInt()} · " +
+        "已过 ${formatWaveSeconds(wave.elapsed)}s / $total"
+}
 
 data class ControlUiState(
     val phase: String = "disconnected",
@@ -29,6 +59,11 @@ data class ControlUiState(
     val devices: List<BleDevice> = emptyList(),
     val scanError: String? = null,
     val actionError: String? = null,
+    val mode: Int? = null,
+    val heating: Boolean? = null,
+    val wave: WaveProgress = WaveProgress(),
+    val waveSteps: List<WaveStepSpec> = emptyList(),
+    val waveLoop: Boolean = false,
 )
 
 /** Compose state holder for BLE scan/select/connect, manual intensity and stop. */
@@ -63,6 +98,18 @@ class DeviceController(
                 connected = snapshot.connected,
                 selectedAddress = snapshot.selectedAddress ?: state.selectedAddress,
                 selectedName = snapshot.selectedName,
+                mode = snapshot.mode?.toInt() ?: state.mode,
+                heating = snapshot.heating ?: state.heating,
+                wave = WaveProgress(
+                    active = snapshot.wave.active,
+                    looping = snapshot.wave.looping,
+                    index = snapshot.wave.index.toInt(),
+                    total = snapshot.wave.total.toInt(),
+                    strength = snapshot.wave.strength,
+                    remaining = snapshot.wave.remaining,
+                    elapsed = snapshot.wave.elapsed,
+                    duration = snapshot.wave.duration,
+                ),
             )
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "读取设备状态失败"))
@@ -143,12 +190,90 @@ class DeviceController(
         }
     }
 
+    fun setMode(mode: Int) {
+        if (mode !in 1..10) {
+            state = state.copy(actionError = "模式必须是 1..10")
+            return
+        }
+        state = state.copy(actionError = null)
+        try {
+            bridge.setMode(mode)
+            state = state.copy(mode = mode)
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "设置模式失败"))
+        }
+    }
+
+    fun setHeat(on: Boolean) {
+        state = state.copy(actionError = null)
+        try {
+            bridge.setHeat(on)
+            state = state.copy(heating = on)
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "设置加热失败"))
+        }
+    }
+
+    fun addWaveStep(strength: Double, seconds: Double) {
+        if (!strength.isFinite() || strength !in 0.0..100.0) {
+            state = state.copy(actionError = "强度必须在 0–100 之间")
+            return
+        }
+        if (!seconds.isFinite() || seconds <= 0.0) {
+            state = state.copy(actionError = "时长必须大于 0 秒")
+            return
+        }
+        state = state.copy(
+            waveSteps = state.waveSteps + WaveStepSpec(strength, seconds),
+            actionError = null,
+        )
+    }
+
+    fun removeWaveStep(index: Int) {
+        if (index !in state.waveSteps.indices) return
+        state = state.copy(
+            waveSteps = state.waveSteps.filterIndexed { i, _ -> i != index },
+            actionError = null,
+        )
+    }
+
+    fun setWaveLoop(loop: Boolean) {
+        state = state.copy(waveLoop = loop)
+    }
+
+    fun playWave() {
+        if (!state.connected) {
+            state = state.copy(actionError = "请先连接设备")
+            return
+        }
+        if (state.waveSteps.isEmpty()) {
+            state = state.copy(actionError = "请先添加波形步骤")
+            return
+        }
+        state = state.copy(actionError = null)
+        try {
+            bridge.startWave(state.waveSteps, state.waveLoop)
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "播放波形失败"))
+        }
+    }
+
+    fun stopWave() {
+        state = state.copy(actionError = null)
+        try {
+            bridge.stopWave()
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "停止波形失败"))
+        }
+    }
+
     fun statusSummary(): String {
         refresh()
         val current = state
         if (!current.connected) return "未连接"
         val vibration = if (current.running == true) "震动中" else "已连接"
-        return "${current.selectedName} · $vibration · 强度 ${current.intensity} / 100"
+        val wave = if (current.wave.active) " · ${waveProgressText(current.wave)}" else ""
+        return "${current.selectedName} · $vibration · 强度 ${current.intensity} / 100$wave"
     }
 
     fun shutdown() {
