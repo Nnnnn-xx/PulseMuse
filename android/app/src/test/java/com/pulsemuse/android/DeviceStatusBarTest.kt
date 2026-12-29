@@ -111,7 +111,7 @@ class DeviceStatusBarTest {
         composeRule.onNodeWithTag("device-status-intensity", useUnmergedTree = true)
             .assertTextContains("60", substring = true)
         composeRule.onNodeWithTag("device-status-countdown", useUnmergedTree = true)
-            .assertTextContains("00:13", substring = true)
+            .assertTextContains("17/30 秒", substring = true)
         composeRule.onNodeWithTag("device-status-location", useUnmergedTree = true)
             .assertTextContains("陶艺店", substring = true)
         composeRule.onNodeWithTag("device-status-time", useUnmergedTree = true)
@@ -219,7 +219,7 @@ class DeviceStatusBarTest {
         )
         assertTrue(active.active)
         assertEquals(60, active.strength)
-        assertEquals("00:13", active.countdown)
+        assertEquals("17/30 秒", active.countdown)
 
         val idle = deriveDeviceHudView(ControlUiState())
         assertFalse(idle.active)

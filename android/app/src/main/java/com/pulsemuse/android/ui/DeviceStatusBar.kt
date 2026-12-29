@@ -1,5 +1,6 @@
 package com.pulsemuse.android.ui
 
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +21,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,7 +45,6 @@ import com.pulsemuse.android.MemoryColumn
 import com.pulsemuse.android.MemoryRow
 import com.pulsemuse.android.WaveProgress
 import com.pulsemuse.android.WaveStepSpec
-import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -50,11 +56,6 @@ data class DeviceHudView(
     val loop: String,
     val durationText: String,
 )
-
-fun formatHudCountdown(seconds: Double): String {
-    val total = ceil(seconds.coerceAtLeast(0.0)).toInt()
-    return "%02d:%02d".format(total / 60, total % 60)
-}
 
 fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
     if (state.soundOn) {
@@ -71,11 +72,6 @@ fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
     }
     if (state.wave.active) {
         val strength = state.wave.strength.roundToInt().coerceIn(0, 100)
-        val countdown = if (state.wave.looping) {
-            "∞"
-        } else {
-            formatHudCountdown(state.wave.remaining)
-        }
         val duration = if (state.wave.looping) {
             "${state.wave.elapsed.toInt()}/∞"
         } else {
@@ -84,7 +80,7 @@ fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
         return DeviceHudView(
             active = true,
             strength = strength,
-            countdown = countdown,
+            countdown = duration,
             mode = "波形",
             loop = if (state.wave.looping) "开" else "关",
             durationText = duration,
@@ -151,14 +147,6 @@ fun MiniDeviceStatusBar(
     ) {
         Column(
             modifier = Modifier
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surface,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                        )
-                    )
-                )
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -172,14 +160,17 @@ fun MiniDeviceStatusBar(
                     steps = device.waveSteps,
                     strength = view.strength / 100.0,
                     active = view.active,
+                    showGrid = false,
+                    dynamic = true,
                     modifier = Modifier
-                        .weight(1f)
-                        .height(26.dp)
+                        .weight(0.5f)
+                        .height(24.dp)
                         .testTag("device-status-waveform"),
                 )
                 Row(
+                    modifier = Modifier.weight(0.5f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.End,
                 ) {
                     Text(
                         "强度",
@@ -318,8 +309,6 @@ fun FullDeviceStatusBar(
                 Text("模式 ${view.mode}", style = MaterialTheme.typography.bodySmall)
                 Text("循环 ${view.loop}", style = MaterialTheme.typography.bodySmall)
             }
-            Text("时长 ${view.durationText}", style = MaterialTheme.typography.bodySmall)
-
             HorizontalDivider()
 
             Text(
@@ -386,8 +375,23 @@ private fun DeviceWaveform(
     steps: List<WaveStepSpec>,
     strength: Double,
     active: Boolean,
+    showGrid: Boolean = true,
+    dynamic: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(active, dynamic) {
+        if (!active || !dynamic || Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
+            phase = 0f
+            return@LaunchedEffect
+        }
+        val start = withFrameNanos { it }
+        while (true) {
+            withFrameNanos { now ->
+                phase = ((now - start) / 1_000_000_000f) % 1f
+            }
+        }
+    }
     val lineColor = if (active) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -400,11 +404,13 @@ private fun DeviceWaveform(
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
-        for (i in 1..3) {
-            val y = height * i / 4f
-            drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 1f)
+        if (showGrid) {
+            for (i in 1..3) {
+                val y = height * i / 4f
+                drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 1f)
+            }
         }
-        val points = waveformPoints(width, height, wave, steps, strength, active)
+        val points = waveformPoints(width, height, wave, steps, strength, active, phase, dynamic)
         if (points.isEmpty()) return@Canvas
         val line = Path()
         val fill = Path()
@@ -429,10 +435,21 @@ internal fun waveformPoints(
     steps: List<WaveStepSpec>,
     strength: Double,
     active: Boolean,
+    phase: Float = 0f,
+    dynamic: Boolean = false,
 ): List<Offset> {
     val count = 48
     val values = when {
         !active -> List(count + 1) { 0.0 }
+        dynamic -> {
+            val base = strength.coerceIn(0.0, 1.0)
+            val shift = phase * 2.0 * Math.PI
+            (0..count).map { i ->
+                val x = i / count.toDouble()
+                val waveValue = 0.6 + 0.4 * sin(x * Math.PI * 4.0 + shift)
+                (base * waveValue).coerceIn(0.0, 1.0)
+            }
+        }
         steps.isNotEmpty() -> {
             val total = steps.sumOf { it.seconds }.coerceAtLeast(0.001)
             val progress = if (wave.active && wave.duration > 0) {
