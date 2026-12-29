@@ -2,7 +2,6 @@ package com.pulsemuse.android.ui
 
 import android.os.Build
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,7 +33,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -272,24 +270,12 @@ fun FullDeviceStatusBar(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        color = Color.Transparent,
+        color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            MaterialTheme.colorScheme.surface,
-                            lerp(
-                                MaterialTheme.colorScheme.surface,
-                                MaterialTheme.colorScheme.primary,
-                                0.08f,
-                            ),
-                        )
-                    )
-                )
                 .heightIn(max = 380.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp)
