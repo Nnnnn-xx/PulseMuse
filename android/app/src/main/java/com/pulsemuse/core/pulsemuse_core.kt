@@ -837,7 +837,15 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_read_theme(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_reset_device_skill(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_reset_shared_skill(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_func_save_control_limits(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_save_device_skill(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_save_shared_skill(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_save_skill(
     ): Int
@@ -1199,7 +1207,15 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_read_theme(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_reset_device_skill(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_reset_shared_skill(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_control_limits(`dataDir`: RustBuffer.ByValue,`minLevel`: Long,`minSeconds`: Double,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_save_device_skill(`dataDir`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_save_shared_skill(`dataDir`: RustBuffer.ByValue,`sharedSkill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_skill(`dataDir`: RustBuffer.ByValue,`sharedSkill`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1371,7 +1387,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_read_theme() and 0xFFFF) != 57347) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_reset_device_skill() and 0xFFFF) != 37382) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_reset_shared_skill() and 0xFFFF) != 59688) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_control_limits() and 0xFFFF) != 17713) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_skill() and 0xFFFF) != 30022) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_shared_skill() and 0xFFFF) != 45293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_skill() and 0xFFFF) != 27639) {
@@ -6498,6 +6526,28 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
     }
     
 
+    @Throws(CoreException::class) fun `resetDeviceSkill`(`dataDir`: kotlin.String)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_reset_device_skill(
+    
+        
+        FfiConverterString.lower(`dataDir`),_status)
+}
+    
+    
+
+    @Throws(CoreException::class) fun `resetSharedSkill`(`dataDir`: kotlin.String)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_reset_shared_skill(
+    
+        
+        FfiConverterString.lower(`dataDir`),_status)
+}
+    
+    
+
         /**
          * 保存最小震动等级与最小时长。
          */
@@ -6510,6 +6560,30 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         FfiConverterString.lower(`dataDir`),
         FfiConverterLong.lower(`minLevel`),
         FfiConverterDouble.lower(`minSeconds`),_status)
+}
+    
+    
+
+    @Throws(CoreException::class) fun `saveDeviceSkill`(`dataDir`: kotlin.String, `skill`: kotlin.String)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_save_device_skill(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`skill`),_status)
+}
+    
+    
+
+    @Throws(CoreException::class) fun `saveSharedSkill`(`dataDir`: kotlin.String, `sharedSkill`: kotlin.String)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_save_shared_skill(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`sharedSkill`),_status)
 }
     
     
