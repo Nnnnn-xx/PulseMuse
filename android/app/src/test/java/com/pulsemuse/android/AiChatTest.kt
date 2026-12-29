@@ -27,8 +27,8 @@ class AiChatTest {
     fun createsSessionAndStreamsChatWithMarkdownBubbles() {
         val bridge = FakeCoreBridge()
         bridge.ai.assistantReply = "**你好**（微笑）"
-        val state = AppState(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        val state = AppState(bridge, testDeviceController(coreBridge = bridge))
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-ai").performClick()
         composeRule.waitUntil(5_000) {
@@ -58,8 +58,8 @@ class AiChatTest {
         bridge.ai.assistantReply = "流式回复"
         bridge.ai.onSend = { _, _, _ -> }
         bridge.ai.sendGate = CountDownLatch(1)
-        val state = AppState(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        val state = AppState(bridge, testDeviceController(coreBridge = bridge))
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-ai").performClick()
         composeRule.waitUntil(5_000) {
@@ -84,8 +84,8 @@ class AiChatTest {
     fun chatFailureShowsError() {
         val bridge = FakeCoreBridge()
         bridge.ai.failSend = true
-        val state = AppState(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        val state = AppState(bridge, testDeviceController(coreBridge = bridge))
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-ai").performClick()
         composeRule.waitUntil(5_000) {

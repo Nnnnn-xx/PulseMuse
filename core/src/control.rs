@@ -71,7 +71,18 @@ impl ControlCore {
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
     ) -> Self {
-        Self::with_worker(transport, sound, platform, selection, true)
+        Self::with_worker(transport, sound, platform, selection, true, true)
+    }
+
+    /// 启动控制线程但不自动连接，等待宿主显式调用 [`Self::connect_device`]。
+    /// 移动端在用户授权并选择设备前不发起 BLE 扫描/连接。
+    pub fn new_idle(
+        transport: Arc<dyn DeviceTransport>,
+        sound: Arc<dyn SoundCapture>,
+        platform: Arc<dyn PlatformCapabilities>,
+        selection: DeviceSelection,
+    ) -> Self {
+        Self::with_worker(transport, sound, platform, selection, true, false)
     }
 
     /// 不启动控制线程的构造，供只查询/配置状态的测试与宿主使用。
@@ -81,7 +92,7 @@ impl ControlCore {
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
     ) -> Self {
-        Self::with_worker(transport, sound, platform, selection, false)
+        Self::with_worker(transport, sound, platform, selection, false, false)
     }
 
     fn with_worker(
@@ -90,11 +101,12 @@ impl ControlCore {
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
         spawn_worker: bool,
+        auto_connect: bool,
     ) -> Self {
         let (tx, rx) = unbounded_channel();
         let shared = Arc::new(ControlShared {
             state: Mutex::new(ControlState {
-                phase: "connecting".into(),
+                phase: if auto_connect { "connecting" } else { "disconnected" }.into(),
                 error: None,
                 battery: None,
                 running: None,
@@ -132,6 +144,7 @@ impl ControlCore {
                         worker_sound,
                         platform,
                         rx,
+                        auto_connect,
                     ));
                 })
                 .ok();
@@ -384,14 +397,19 @@ async fn worker_loop(
     sound: Arc<dyn SoundCapture>,
     platform: Arc<dyn PlatformCapabilities>,
     mut rx: UnboundedReceiver<ControlCommand>,
+    auto_connect: bool,
 ) {
     let mut worker = ControlMachine::new(shared, transport, sound, platform);
-    let ok = worker.connect().await;
-    worker.retry_after = if ok {
-        Instant::now()
+    if auto_connect {
+        let ok = worker.connect().await;
+        worker.retry_after = if ok {
+            Instant::now()
+        } else {
+            Instant::now() + RECONNECT_DELAY
+        };
     } else {
-        Instant::now() + RECONNECT_DELAY
-    };
+        worker.retry_after = Instant::now() + RECONNECT_DELAY;
+    }
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {

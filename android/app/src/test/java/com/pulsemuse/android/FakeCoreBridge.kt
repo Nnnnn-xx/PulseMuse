@@ -4,6 +4,7 @@ import com.pulsemuse.android.core.AiBridge
 import com.pulsemuse.android.core.CoreBridge
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.CoreException
+import com.pulsemuse.core.SavedDevice
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CountDownLatch
@@ -27,6 +28,7 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     var configJson: String = "{}"
     var failSave: Boolean = false
     val ai = FakeAiBridge()
+    var savedDevice: SavedDevice = SavedDevice(null, "TF-ROCK")
 
     override fun coreVersion(): String = "0.1.0"
 
@@ -49,6 +51,12 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     override fun createAi(listener: (String) -> Unit): AiBridge {
         ai.bindListener(listener)
         return ai
+    }
+
+    override fun readDeviceSelection(): SavedDevice = savedDevice
+
+    override fun saveDeviceSelection(address: String?, name: String) {
+        savedDevice = SavedDevice(address, name)
     }
 }
 
@@ -84,29 +92,8 @@ class FakeAiBridge : AiBridge {
         listener?.invoke(eventJson)
     }
 
-    private fun defaultState(): String = JSONObject()
-        .put("providers", JSONArray())
-        .put("models", JSONArray())
-        .put(
-            "roles",
-            JSONObject()
-                .put("chat", JSONObject().put("model_id", JSONObject.NULL).put("reasoning_effort", "low"))
-                .put("memory", JSONObject().put("model_id", JSONObject.NULL).put("reasoning_effort", "none"))
-                .put("assist", JSONObject().put("model_id", JSONObject.NULL).put("reasoning_effort", "low")),
-        )
-        .put(
-            "personas",
-            JSONArray().put(
-                JSONObject()
-                    .put("id", 1)
-                    .put("name", "夏澄")
-                    .put("content", "你是夏澄。")
-                    .put("opening", "开场白"),
-            ),
-        )
-        .put("user_cards", JSONArray())
-        .put("sessions", JSONArray())
-        .toString()
+    private fun defaultState(): String =
+        """{"providers":[],"models":[],"roles":{"chat":{"model_id":null,"reasoning_effort":"low"},"memory":{"model_id":null,"reasoning_effort":"none"},"assist":{"model_id":null,"reasoning_effort":"low"}},"personas":[{"id":1,"name":"夏澄","content":"你是夏澄。","opening":"开场白"}],"user_cards":[],"sessions":[]}"""
 
     private fun mutate(block: (JSONObject) -> Unit): String {
         val root = JSONObject(stateText)

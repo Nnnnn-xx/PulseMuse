@@ -1,0 +1,111 @@
+package com.pulsemuse.android
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import com.pulsemuse.android.ui.ControlScreen
+import com.pulsemuse.core.BleDevice
+import com.pulsemuse.core.ControlSnapshot
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ControlScreenTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun permissionExplanationAppearsBeforeScanAndRequestsPermissions() {
+        val permissions = FakeBluetoothPermissionUi(granted = false)
+        val controller = testDeviceController()
+        composeRule.setContent {
+            ControlScreen(controller, permissions, polling = false)
+        }
+
+        composeRule.onNodeWithTag("permission-explanation").assertIsDisplayed()
+        composeRule.onNodeWithText("蓝牙权限说明").assertIsDisplayed()
+        composeRule.onNodeWithTag("scan-button").assertDoesNotExist()
+        composeRule.onNodeWithTag("request-permissions").performClick()
+        assertEquals(1, permissions.requestCalls)
+    }
+
+    @Test
+    fun bluetoothDisabledShowsEnableAction() {
+        val permissions = FakeBluetoothPermissionUi(granted = true, bluetoothEnabled = false)
+        val controller = testDeviceController()
+        composeRule.setContent {
+            ControlScreen(controller, permissions, polling = false)
+        }
+
+        composeRule.onNodeWithTag("bluetooth-disabled").assertIsDisplayed()
+        composeRule.onNodeWithTag("enable-bluetooth").performClick()
+        assertEquals(1, permissions.enableCalls)
+    }
+
+    @Test
+    fun scanSelectAndConnectTfRock() {
+        val bridge = FakeDeviceControlBridge()
+        val scanner = FakeBleScanner(listOf(BleDevice("AA:BB", "TF-ROCK", -40)))
+        val controller = testDeviceController(bridge = bridge, scanner = scanner)
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("scan-button").performClick()
+        composeRule.onNodeWithTag("device-AA:BB").assertIsDisplayed()
+        composeRule.onNodeWithTag("device-AA:BB").performClick()
+        composeRule.onNodeWithTag("connect-button").assertIsEnabled().performClick()
+
+        assertEquals(listOf<Pair<String?, String>>("AA:BB" to "TF-ROCK"), bridge.connectCalls)
+    }
+
+    @Test
+    fun connectedDeviceShowsIntensityAndStop() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = true,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithText("状态：已连接 · 电量 80%").assertIsDisplayed()
+        composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(1, bridge.stopCalls)
+
+        controller.setIntensity(60)
+        composeRule.onNodeWithText("强度 60 / 100").performScrollTo().assertIsDisplayed()
+        assertEquals(listOf(60), bridge.intensities)
+    }
+
+    @Test
+    fun disconnectedDeviceDisablesIntensityAndStop() {
+        val controller = testDeviceController()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithText("状态：未连接").assertIsDisplayed()
+        composeRule.onNodeWithTag("intensity-slider").assertIsNotEnabled()
+        composeRule.onNodeWithTag("stop-button").assertIsNotEnabled()
+    }
+}
