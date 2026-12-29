@@ -23,6 +23,7 @@ uuid = "1"
 windows = { version = "0.58", features = [
   "Win32_Foundation",
   "Win32_Media_Audio",
+  "Win32_Security_Cryptography",
   "Win32_System_Com",
 ] }
 tiny_http = "0.12"

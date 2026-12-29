@@ -1101,15 +1101,15 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.getElementById('newSessionModal').hidden`, 4000, "new session modal closed");
   step("AI tab empty state and missing user-card session block");
 
-  // ---- AI settings: 11 grouped tabs ----
+  // ---- AI settings: 13 grouped tabs ----
   await openAiSettings(main);
   const setTabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[data-ai-settings-tab]')).map((b) => b.textContent.trim())"
   );
   eq(
     setTabs.join("/"),
-    "外观/供应商/模型列表/角色分配/上下文与记忆/系统提示词/共享控制规则/控制规则/主角卡/人设/世界书/AI 写卡",
-    "12 AI settings tabs"
+    "外观/供应商/模型列表/角色分配/上下文与记忆/系统提示词/共享控制规则/控制规则/WebDAV 同步/主角卡/人设/世界书/AI 写卡",
+    "13 AI settings tabs"
   );
   for (const [tab, panel] of [
     ["providers", "providers"],
@@ -1119,6 +1119,7 @@ async function runPhase1(ctx) {
     ["system", "system"],
     ["sharedSkill", "sharedSkill"],
     ["skill", "skill"],
+    ["sync", "sync"],
     ["userCards", "userCards"],
     ["personas", "personas"],
     ["worldbooks", "worldbooks"],
@@ -1142,7 +1143,7 @@ async function runPhase1(ctx) {
   await waitExpr(main, `document.documentElement.dataset.theme === 'light'`, 4000, "light theme applied");
   await setSelect(main, "aiThemeSelect", "system");
   await waitExpr(main, `document.documentElement.dataset.theme === (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')`, 4000, "system theme applied");
-  step("Settings 12 grouped tabs and theme switching");
+  step("Settings 13 grouped tabs and theme switching");
 
   // Providers, models, roles, budget, and schedule.
   await addProviderModel(main, {
@@ -1740,7 +1741,7 @@ async function runPhase2(ctx, ids) {
   await switchAiSettingsTab(main, "skill");
   eq(await getValue(main, "aiSkill"), ctx.customSkill, "persisted custom skill after restart");
   const skillTabs = await main.evaluate("document.querySelectorAll('[data-ai-settings-tab]').length");
-  eq(skillTabs, 12, "12 settings tabs after restart");
+  eq(skillTabs, 13, "13 settings tabs after restart");
 
   // Set budget to 500000 and schedule interval high for controlled main chat tests.
   await switchAiSettingsTab(main, "context");

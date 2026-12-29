@@ -411,6 +411,10 @@
             <button type="button" class="ai-nav-item" data-ai-settings-tab="skill" aria-pressed="false">控制规则</button>
           </div>
           <div class="ai-settings-group">
+            <span class="ai-settings-group-label">同步</span>
+            <button type="button" class="ai-nav-item" data-ai-settings-tab="sync" aria-pressed="false">WebDAV 同步</button>
+          </div>
+          <div class="ai-settings-group">
             <span class="ai-settings-group-label">内容</span>
             <button type="button" class="ai-nav-item" data-ai-settings-tab="userCards" aria-pressed="false">主角卡</button>
             <button type="button" class="ai-nav-item" data-ai-settings-tab="personas" aria-pressed="false">人设</button>
@@ -597,6 +601,54 @@
               <span class="form-hint" id="aiMemoryScheduleSaved" hidden>已保存</span>
               <button type="button" class="btn btn-primary" id="aiMemoryScheduleSaveBtn">保存自动整理设置</button>
             </div>
+          </div>
+        </section>
+
+        <section class="ai-settings-section" data-ai-settings-panel="sync" hidden>
+          <p class="form-hint">通过 WebDAV 在桌面端与 Android 端之间双向同步。同步密码用于加密所有同步文件，两端必须一致；密码不会写入配置或同步文件。</p>
+          <div class="ai-settings-block">
+            <h3>WebDAV 连接</h3>
+            <div class="form-field">
+              <label class="field-label" for="aiSyncUrl">WebDAV 地址</label>
+              <span class="input-wrap"><input type="url" id="aiSyncUrl" placeholder="https://dav.example.com/PulseMuse" spellcheck="false" autocomplete="off"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiSyncUsername">用户名</label>
+              <span class="input-wrap"><input type="text" id="aiSyncUsername" autocomplete="off" spellcheck="false"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiSyncAppPassword">应用密码 / 密码</label>
+              <span class="input-wrap input-wrap-key"><input type="password" id="aiSyncAppPassword" autocomplete="off" spellcheck="false"></span>
+            </div>
+            <div class="modal-actions">
+              <span class="form-hint" id="aiSyncTestStatus"></span>
+              <button type="button" class="btn" id="aiSyncTestBtn">测试连接</button>
+            </div>
+          </div>
+          <div class="ai-settings-block">
+            <h3>同步密码</h3>
+            <p class="form-hint">两端必须设置相同的同步密码；忘记密码无法恢复，只能重新初始化同步。</p>
+            <div class="form-field">
+              <label class="field-label" for="aiSyncPassword">同步密码</label>
+              <span class="input-wrap input-wrap-key"><input type="password" id="aiSyncPassword" autocomplete="off" spellcheck="false"></span>
+            </div>
+          </div>
+          <div class="ai-settings-block">
+            <h3>同步项</h3>
+            <div class="sync-items" id="aiSyncItems">
+              <label class="sync-item"><input type="checkbox" id="aiSyncSkill" checked> Skill（共享控制规则 + 设备控制规则）</label>
+              <label class="sync-item"><input type="checkbox" id="aiSyncSystemPrompt" checked> 系统提示词</label>
+              <label class="sync-item"><input type="checkbox" id="aiSyncPersonas" checked> 人设卡</label>
+              <label class="sync-item"><input type="checkbox" id="aiSyncWorldbooks" checked> 世界书</label>
+              <label class="sync-item"><input type="checkbox" id="aiSyncUserCards" checked> 主角卡</label>
+              <label class="sync-item"><input type="checkbox" id="aiSyncSessions" checked> 会话记录</label>
+              <label class="sync-item"><input type="checkbox" id="aiSyncModelConfig" checked> 模型配置</label>
+            </div>
+          </div>
+          <div class="modal-actions">
+            <span class="form-hint" id="aiSyncStatus"></span>
+            <button type="button" class="btn" id="aiSyncSaveBtn">保存配置</button>
+            <button type="button" class="btn btn-primary" id="aiSyncNowBtn">立即同步</button>
           </div>
         </section>
 

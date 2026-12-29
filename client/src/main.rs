@@ -5,6 +5,7 @@ mod devices;
 mod events;
 mod mcp;
 mod platform;
+mod secret;
 mod service;
 mod sound;
 
@@ -14,7 +15,8 @@ use pulsemuse_core::ai::AiService;
 use pulsemuse_core::device::{Device, DiscoveredDevice};
 use pulsemuse_core::memory::MemoryWriteMode;
 use pulsemuse_core::model_client::{fetch_models, HttpModelClient};
-use pulsemuse_core::settings::{default_ai_db_path, default_config_path};
+use pulsemuse_core::settings::{data_dir, default_ai_db_path, default_config_path};
+use pulsemuse_core::sync::{self, SyncSettings};
 use serde_json::{json, Value};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
@@ -565,6 +567,63 @@ async fn ai_update_memory(
     .map_err(|e| format!("更新记忆表失败：{e}"))?
 }
 
+#[tauri::command]
+fn sync_get_settings() -> Result<Value, String> {
+    serde_json::to_value(sync::read_sync_settings(&default_config_path()))
+        .map_err(|e| format!("读取同步设置失败：{e}"))
+}
+
+#[tauri::command]
+fn sync_save_settings(settings: SyncSettings) -> Result<(), String> {
+    sync::write_sync_settings(&default_config_path(), &settings)
+}
+
+#[tauri::command]
+async fn sync_test_connection(
+    url: String,
+    username: String,
+    app_password: String,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        sync::test_connection(&url, &username, &app_password)
+    })
+    .await
+    .map_err(|e| format!("测试 WebDAV 连接失败：{e}"))?
+}
+
+#[tauri::command]
+fn sync_get_password() -> String {
+    secret::load_sync_password(&default_config_path())
+}
+
+#[tauri::command]
+fn sync_set_password(password: String) -> Result<(), String> {
+    secret::save_sync_password(&default_config_path(), &password)
+}
+
+#[tauri::command]
+async fn sync_now(sync_password: Option<String>) -> Result<Value, String> {
+    let password = sync_password
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| secret::load_sync_password(&default_config_path()));
+    if password.trim().is_empty() {
+        return Err("请先设置同步密码".into());
+    }
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        sync::sync_now(&data_dir(), &password)
+    })
+    .await
+    .map_err(|e| format!("同步失败：{e}"))??;
+    Ok(json!({
+        "message": report.message(),
+        "pushed": report.pushed,
+        "pulled": report.pulled,
+        "conflicts": report.conflicts,
+        "deleted_local": report.deleted_local,
+        "deleted_remote": report.deleted_remote,
+    }))
+}
+
 /// 仅关闭主窗口才停止控制器（BLE 工作线程、声音与接口服务）；记忆表窗口关闭不影响主窗口与服务。
 fn should_shutdown_on_window_close(label: &str) -> bool {
     label == "main"
@@ -664,11 +723,24 @@ fn main() {
             memory_delete_rows,
             memory_set_injection_mode,
             memory_injection_mode,
-            ai_update_memory
+            ai_update_memory,
+            sync_get_settings,
+            sync_save_settings,
+            sync_test_connection,
+            sync_get_password,
+            sync_set_password,
+            sync_now
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { .. } = event {
                 if should_shutdown_on_window_close(window.label()) {
+                    let config_path = default_config_path();
+                    let password = secret::load_sync_password(&config_path);
+                    if !password.trim().is_empty()
+                        && !sync::read_sync_settings(&config_path).url.trim().is_empty()
+                    {
+                        let _ = sync::sync_now(&data_dir(), &password);
+                    }
                     if let Some(ctrl) = window.try_state::<Controller>() {
                         ctrl.shutdown();
                     }

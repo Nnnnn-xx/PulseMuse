@@ -201,6 +201,22 @@
   const aiSkill = $("aiSkill");
   const aiSkillSaveBtn = $("aiSkillSaveBtn");
   const aiSkillSaved = $("aiSkillSaved");
+  const aiSyncUrl = $("aiSyncUrl");
+  const aiSyncUsername = $("aiSyncUsername");
+  const aiSyncAppPassword = $("aiSyncAppPassword");
+  const aiSyncPassword = $("aiSyncPassword");
+  const aiSyncTestBtn = $("aiSyncTestBtn");
+  const aiSyncTestStatus = $("aiSyncTestStatus");
+  const aiSyncSkill = $("aiSyncSkill");
+  const aiSyncSystemPrompt = $("aiSyncSystemPrompt");
+  const aiSyncPersonas = $("aiSyncPersonas");
+  const aiSyncWorldbooks = $("aiSyncWorldbooks");
+  const aiSyncUserCards = $("aiSyncUserCards");
+  const aiSyncSessions = $("aiSyncSessions");
+  const aiSyncModelConfig = $("aiSyncModelConfig");
+  const aiSyncSaveBtn = $("aiSyncSaveBtn");
+  const aiSyncNowBtn = $("aiSyncNowBtn");
+  const aiSyncStatus = $("aiSyncStatus");
   const newSessionModal = $("newSessionModal");
   const newSessionClose = $("newSessionClose");
   const newSessionPersona = $("newSessionPersona");
@@ -354,6 +370,26 @@
   let aiHudMemoryRequestSeq = 0;
   const aiMemoryStatusBySession = new Map();
   const aiCompressionStatusBySession = new Map();
+  let aiSyncSettings = {
+    url: "",
+    username: "",
+    app_password: "",
+    items: {
+      skill: true,
+      system_prompt: true,
+      personas: false,
+      worldbooks: false,
+      user_cards: false,
+      sessions: false,
+      model_config: false,
+    },
+  };
+  let aiSyncPasswordValue = "";
+  let aiSyncReady = false;
+  let aiSyncBusy = false;
+  let aiSyncPending = false;
+  let aiSyncTimer = null;
+  let aiSyncSuppress = false;
 
   for (let m = 1; m <= 10; m++) {
     const btn = document.createElement("button");
@@ -2927,6 +2963,7 @@
     }
     updateCompressionControls();
     void refreshUsage();
+    scheduleAutoSync();
   }
 
   async function refreshAi() {
@@ -3132,6 +3169,127 @@
     aiSkillSaved.hidden = true;
   }
 
+  function syncItemsFromForm() {
+    return {
+      skill: aiSyncSkill.checked,
+      system_prompt: aiSyncSystemPrompt.checked,
+      personas: aiSyncPersonas.checked,
+      worldbooks: aiSyncWorldbooks.checked,
+      user_cards: aiSyncUserCards.checked,
+      sessions: aiSyncSessions.checked,
+      model_config: aiSyncModelConfig.checked,
+    };
+  }
+
+  function fillSyncForm() {
+    const items = aiSyncSettings.items || {};
+    aiSyncUrl.value = aiSyncSettings.url || "";
+    aiSyncUsername.value = aiSyncSettings.username || "";
+    aiSyncAppPassword.value = aiSyncSettings.app_password || "";
+    aiSyncPassword.value = aiSyncPasswordValue || "";
+    aiSyncSkill.checked = items.skill !== false;
+    aiSyncSystemPrompt.checked = items.system_prompt !== false;
+    aiSyncPersonas.checked = Boolean(items.personas);
+    aiSyncWorldbooks.checked = Boolean(items.worldbooks);
+    aiSyncUserCards.checked = Boolean(items.user_cards);
+    aiSyncSessions.checked = Boolean(items.sessions);
+    aiSyncModelConfig.checked = Boolean(items.model_config);
+    aiSyncTestStatus.textContent = "";
+    aiSyncStatus.textContent = "";
+  }
+
+  async function loadSyncState() {
+    if (!api) return;
+    try {
+      const [settings, password] = await Promise.all([
+        api.sync_get_settings(),
+        api.sync_get_password(),
+      ]);
+      aiSyncSettings = settings || aiSyncSettings;
+      aiSyncPasswordValue = password || "";
+      fillSyncForm();
+      aiSyncReady = true;
+      if (aiSyncSettings.url && aiSyncPasswordValue) {
+        void runSync(false);
+      }
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    }
+  }
+
+  async function saveSyncForm() {
+    const settings = {
+      url: aiSyncUrl.value.trim(),
+      username: aiSyncUsername.value.trim(),
+      app_password: aiSyncAppPassword.value.trim(),
+      items: syncItemsFromForm(),
+    };
+    await api.sync_save_settings(settings);
+    const password = aiSyncPassword.value.trim();
+    await api.sync_set_password(password);
+    aiSyncSettings = settings;
+    aiSyncPasswordValue = password;
+    aiSyncStatus.textContent = "已保存";
+    hideAiSettingsError();
+  }
+
+  function scheduleAutoSync() {
+    if (!aiSyncReady || aiSyncSuppress) return;
+    if (!aiSyncSettings.url || !aiSyncPasswordValue) return;
+    clearTimeout(aiSyncTimer);
+    aiSyncTimer = setTimeout(() => {
+      void runSync(false);
+    }, 1200);
+  }
+
+  async function runSync(saveForm) {
+    if (!api) return;
+    if (aiSyncBusy) {
+      aiSyncPending = true;
+      return;
+    }
+    if (saveForm) {
+      try {
+        await saveSyncForm();
+      } catch (err) {
+        showAiSettingsError(errText(err));
+        return;
+      }
+    }
+    if (!aiSyncSettings.url.trim()) {
+      showAiSettingsError("请先配置 WebDAV 地址");
+      return;
+    }
+    if (!aiSyncPasswordValue.trim()) {
+      showAiSettingsError("请先设置同步密码");
+      return;
+    }
+    aiSyncBusy = true;
+    aiSyncNowBtn.disabled = true;
+    aiSyncStatus.textContent = "同步中…";
+    hideAiSettingsError();
+    try {
+      const result = await api.sync_now(aiSyncPasswordValue);
+      aiSyncStatus.textContent = (result && result.message) || "同步完成";
+      aiSyncSuppress = true;
+      try {
+        await refreshAi();
+      } finally {
+        aiSyncSuppress = false;
+      }
+    } catch (err) {
+      aiSyncStatus.textContent = "";
+      showAiSettingsError(errText(err));
+    } finally {
+      aiSyncBusy = false;
+      aiSyncNowBtn.disabled = false;
+      if (aiSyncPending) {
+        aiSyncPending = false;
+        scheduleAutoSync();
+      }
+    }
+  }
+
   function switchAiSettingsTab(name) {
     aiSettingsTabs.forEach((button) => {
       button.setAttribute(
@@ -3303,6 +3461,7 @@
     fillModelSettings();
     fillSystemPromptForm();
     fillSkillForm();
+    fillSyncForm();
     closePersonaEditor();
     closeWorldbookEditor();
     closeUserCardEditor();
@@ -3347,6 +3506,43 @@
 
   aiSettingsTabs.forEach((button) => {
     button.addEventListener("click", () => switchAiSettingsTab(button.dataset.aiSettingsTab));
+  });
+
+  aiSyncTestBtn.addEventListener("click", async () => {
+    if (!api || aiSyncBusy) return;
+    aiSyncTestBtn.disabled = true;
+    aiSyncTestStatus.textContent = "测试中…";
+    hideAiSettingsError();
+    try {
+      const message = await api.sync_test_connection(
+        aiSyncUrl.value.trim(),
+        aiSyncUsername.value.trim(),
+        aiSyncAppPassword.value.trim()
+      );
+      aiSyncTestStatus.textContent = message || "连接成功";
+    } catch (err) {
+      aiSyncTestStatus.textContent = "";
+      showAiSettingsError(errText(err));
+    } finally {
+      aiSyncTestBtn.disabled = false;
+    }
+  });
+
+  aiSyncSaveBtn.addEventListener("click", async () => {
+    if (!api || aiSyncBusy) return;
+    aiSyncSaveBtn.disabled = true;
+    try {
+      await saveSyncForm();
+      scheduleAutoSync();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiSyncSaveBtn.disabled = false;
+    }
+  });
+
+  aiSyncNowBtn.addEventListener("click", () => {
+    void runSync(true);
   });
 
   aiProviderAdd.addEventListener("click", () => openProviderEditor(null));
@@ -4306,6 +4502,13 @@
         invoke("memory_table_rows", { sessionId, tableId }),
       ai_update_memory: (sessionId, requestId) =>
         invoke("ai_update_memory", { sessionId, requestId }),
+      sync_get_settings: () => invoke("sync_get_settings"),
+      sync_save_settings: (settings) => invoke("sync_save_settings", { settings }),
+      sync_test_connection: (url, username, appPassword) =>
+        invoke("sync_test_connection", { url, username, appPassword }),
+      sync_get_password: () => invoke("sync_get_password"),
+      sync_set_password: (password) => invoke("sync_set_password", { password }),
+      sync_now: (syncPassword) => invoke("sync_now", { syncPassword }),
     };
   }
 
@@ -4432,6 +4635,7 @@
     poll();
     ensureAiEvents();
     refreshAi();
+    void loadSyncState();
     setInterval(poll, 100);
   }
 
