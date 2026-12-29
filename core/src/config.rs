@@ -783,6 +783,7 @@ pub fn read_context_budget(config_path: &Path) -> u64 {
 
 pub const DEFAULT_MIN_VIBRATE_LEVEL: i64 = 15;
 pub const DEFAULT_MIN_VIBRATE_SECONDS: f64 = 30.0;
+pub const DEFAULT_HEARTBEAT_LEVEL: i64 = 10;
 
 pub fn read_min_vibrate_level(config_path: &Path) -> i64 {
     load_config(config_path)
@@ -802,10 +803,20 @@ pub fn read_min_vibrate_seconds(config_path: &Path) -> f64 {
         .unwrap_or(DEFAULT_MIN_VIBRATE_SECONDS)
 }
 
+pub fn read_heartbeat_level(config_path: &Path) -> i64 {
+    load_config(config_path)
+        .get("ai")
+        .and_then(|ai| ai.get("heartbeat_level"))
+        .and_then(Value::as_i64)
+        .filter(|value| (1..=50).contains(value))
+        .unwrap_or(DEFAULT_HEARTBEAT_LEVEL)
+}
+
 pub fn write_control_limits(
     config_path: &Path,
     min_level: i64,
     min_seconds: f64,
+    heartbeat_level: i64,
 ) -> Result<(), String> {
     if !(0..=50).contains(&min_level) {
         return Err("最小震动等级必须是 0..50 的整数".into());
@@ -813,12 +824,16 @@ pub fn write_control_limits(
     if !min_seconds.is_finite() || min_seconds <= 0.0 {
         return Err("最小震动时长必须是大于 0 的数字".into());
     }
+    if !(1..=50).contains(&heartbeat_level) {
+        return Err("心跳震动强度必须是 1..50 的整数".into());
+    }
     update_config(
         config_path,
         &json!({
             "ai": {
                 "min_vibrate_level": min_level,
                 "min_vibrate_seconds": min_seconds,
+                "heartbeat_level": heartbeat_level,
             }
         }),
     )

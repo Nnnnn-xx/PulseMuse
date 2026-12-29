@@ -327,6 +327,8 @@
               <button type="button" class="btn" id="aiMemorySkipBtn" hidden>跳过并继续发送</button>
             </div>
             <div class="ai-composer-actions">
+              <button type="button" class="btn" id="aiHeartbeatBtn" disabled>启动心跳</button>
+              <span class="ai-memory-status" id="aiHeartbeatStatus" role="status" aria-live="polite"></span>
               <button type="button" class="btn" id="aiRegenerateBtn" disabled hidden>重新生成</button>
               <button type="button" class="btn btn-danger" id="aiStopBtn" hidden>停止生成</button>
               <button type="button" class="btn btn-primary" id="aiSendBtn" disabled>发送</button>
@@ -789,6 +791,10 @@
             <div class="form-field">
               <label class="field-label" for="aiMinVibrateSeconds">最小震动时长（秒）</label>
               <span class="input-wrap"><input type="number" id="aiMinVibrateSeconds" min="1" step="1"></span>
+            </div>
+            <div class="form-field">
+              <label class="field-label" for="aiHeartbeatLevel">心跳震动强度</label>
+              <span class="input-wrap"><input type="number" id="aiHeartbeatLevel" min="1" max="50" step="1"></span>
             </div>
           </div>
           <div class="modal-actions">

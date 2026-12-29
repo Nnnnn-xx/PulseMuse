@@ -53,7 +53,8 @@ use crate::config::{
     ensure_model_registry, model_registry_value, model_section_from_config,
     read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
     read_auto_ref_layers_raw, read_context_budget, read_memory_table_order,
-    read_min_vibrate_level, read_min_vibrate_seconds, read_model_registry, read_reasoning_effort,
+    read_heartbeat_level, read_min_vibrate_level, read_min_vibrate_seconds, read_model_registry,
+    read_reasoning_effort,
     read_shared_skill, read_skill, read_system_prompt,
     require_role_model_config, substitute_user_placeholders, user_card_prompt,
     write_chat_reasoning_effort, write_control_limits, write_memory_table_order, write_model_registry, AiRole,
@@ -341,6 +342,7 @@ impl AiService {
             "context_budget": read_context_budget(&self.inner.config_path),
             "min_vibrate_level": read_min_vibrate_level(&self.inner.config_path),
             "min_vibrate_seconds": read_min_vibrate_seconds(&self.inner.config_path),
+            "heartbeat_level": read_heartbeat_level(&self.inner.config_path),
             "personas": personas,
             "worldbooks": worldbooks,
             "user_cards": user_cards,
@@ -609,8 +611,18 @@ impl AiService {
         self.get_state()
     }
 
-    pub fn set_control_limits(&self, min_level: i64, min_seconds: f64) -> Result<Value, String> {
-        write_control_limits(&self.inner.config_path, min_level, min_seconds)?;
+    pub fn set_control_limits(
+        &self,
+        min_level: i64,
+        min_seconds: f64,
+        heartbeat_level: i64,
+    ) -> Result<Value, String> {
+        write_control_limits(
+            &self.inner.config_path,
+            min_level,
+            min_seconds,
+            heartbeat_level,
+        )?;
         self.get_state()
     }
 

@@ -367,6 +367,9 @@ private fun SkillSettings(state: AppState) {
     var minSeconds by remember(state.promptSettings) {
         mutableStateOf(state.promptSettings.minVibrateSeconds.toString())
     }
+    var heartbeatLevel by remember(state.promptSettings) {
+        mutableStateOf(state.promptSettings.heartbeatLevel.toString())
+    }
     Column(
         modifier = Modifier.padding(top = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -392,12 +395,20 @@ private fun SkillSettings(state: AppState) {
                 modifier = Modifier.weight(1f).testTag("min-vibrate-seconds"),
             )
         }
+        OutlinedTextField(
+            value = heartbeatLevel,
+            onValueChange = { heartbeatLevel = it },
+            label = { Text("心跳震动强度") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("heartbeat-level"),
+        )
         Button(
             onClick = {
                 val level = minLevel.trim().toLongOrNull()
                 val seconds = minSeconds.trim().toDoubleOrNull()
-                if (level != null && seconds != null) {
-                    state.saveControlLimits(level, seconds)
+                val heartbeat = heartbeatLevel.trim().toLongOrNull()
+                if (level != null && seconds != null && heartbeat != null) {
+                    state.saveControlLimits(level, seconds, heartbeat)
                 }
             },
             modifier = Modifier.testTag("save-control-limits"),

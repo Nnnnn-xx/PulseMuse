@@ -189,8 +189,9 @@ fn ai_set_control_limits(
     ai: State<'_, AiService>,
     min_level: i64,
     min_seconds: f64,
+    heartbeat_level: i64,
 ) -> Result<Value, String> {
-    ai.set_control_limits(min_level, min_seconds)
+    ai.set_control_limits(min_level, min_seconds, heartbeat_level)
 }
 
 #[tauri::command]

@@ -67,7 +67,10 @@ fun PulseMuseApp(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clickable { selected = tab }
+                                    .clickable {
+                                        if (tab != AppTab.AI) state.stopHeartbeat()
+                                        selected = tab
+                                    }
                                     .testTag(tab.testTag),
                                 contentAlignment = Alignment.Center,
                             ) {

@@ -208,8 +208,11 @@
   const aiSkillSaved = $("aiSkillSaved");
   const aiMinVibrateLevel = $("aiMinVibrateLevel");
   const aiMinVibrateSeconds = $("aiMinVibrateSeconds");
+  const aiHeartbeatLevel = $("aiHeartbeatLevel");
   const aiControlLimitsSaveBtn = $("aiControlLimitsSaveBtn");
   const aiControlLimitsSaved = $("aiControlLimitsSaved");
+  const aiHeartbeatBtn = $("aiHeartbeatBtn");
+  const aiHeartbeatStatus = $("aiHeartbeatStatus");
   const aiSyncUrl = $("aiSyncUrl");
   const aiSyncUsername = $("aiSyncUsername");
   const aiSyncAppPassword = $("aiSyncAppPassword");
@@ -318,6 +321,7 @@
     context_budget: 500000,
     min_vibrate_level: 15,
     min_vibrate_seconds: 30,
+    heartbeat_level: 10,
     personas: [],
     worldbooks: [],
     user_cards: [],
@@ -566,6 +570,7 @@
       panels[i].hidden = !selected;
     });
     if (focus) tabs[index].focus();
+    if (index !== 2) void stopHeartbeat();
     if (index === 2) {
       requestAnimationFrame(() => scrollAiToBottom());
     }
@@ -3220,6 +3225,7 @@
     aiSkillSaved.hidden = true;
     aiMinVibrateLevel.value = String(aiState.min_vibrate_level ?? 15);
     aiMinVibrateSeconds.value = String(aiState.min_vibrate_seconds ?? 30);
+    aiHeartbeatLevel.value = String(aiState.heartbeat_level ?? 10);
     aiControlLimitsSaved.hidden = true;
   }
 
@@ -3828,13 +3834,73 @@
     hideAiSettingsError();
   });
 
+  let aiHeartbeatOn = false;
+  let aiHeartbeatTimer = null;
+  let aiHeartbeatSent = false;
+
+  function updateHeartbeatUi() {
+    aiHeartbeatBtn.textContent = aiHeartbeatOn ? "停止心跳" : "启动心跳";
+    aiHeartbeatBtn.classList.toggle("btn-danger", aiHeartbeatOn);
+    if (!aiHeartbeatOn) aiHeartbeatStatus.textContent = "";
+  }
+
+  async function heartbeatTick() {
+    if (!aiHeartbeatOn) return;
+    try {
+      const state = await api.get_state();
+      if (state.phase !== "connected") {
+        aiHeartbeatStatus.textContent = "未连接设备";
+        return;
+      }
+      if (state.sound_on || (state.wave && state.wave.active)) return;
+      const level = Number(aiState.heartbeat_level ?? 10);
+      await api.vibrate(level);
+      aiHeartbeatSent = true;
+      aiHeartbeatStatus.textContent = `心跳中 · ${level}`;
+    } catch (err) {
+      aiHeartbeatStatus.textContent = err.message || "心跳失败";
+    }
+  }
+
+  function startHeartbeat() {
+    if (aiHeartbeatOn) return;
+    aiHeartbeatOn = true;
+    updateHeartbeatUi();
+    void heartbeatTick();
+    aiHeartbeatTimer = setInterval(() => void heartbeatTick(), 15000);
+  }
+
+  async function stopHeartbeat(sendStop = true) {
+    if (!aiHeartbeatOn && !aiHeartbeatTimer) return;
+    aiHeartbeatOn = false;
+    if (aiHeartbeatTimer) {
+      clearInterval(aiHeartbeatTimer);
+      aiHeartbeatTimer = null;
+    }
+    updateHeartbeatUi();
+    if (sendStop && aiHeartbeatSent) {
+      aiHeartbeatSent = false;
+      try {
+        const state = await api.get_state();
+        if (!state.sound_on && !(state.wave && state.wave.active)) await api.stop();
+      } catch {}
+    }
+  }
+
+  aiHeartbeatBtn.disabled = false;
+  aiHeartbeatBtn.addEventListener("click", () => {
+    if (aiHeartbeatOn) void stopHeartbeat();
+    else startHeartbeat();
+  });
+
   aiControlLimitsSaveBtn.addEventListener("click", async () => {
     if (!api) return;
     aiControlLimitsSaveBtn.disabled = true;
     try {
       const next = await api.ai_set_control_limits(
         Number(aiMinVibrateLevel.value),
-        Number(aiMinVibrateSeconds.value)
+        Number(aiMinVibrateSeconds.value),
+        Number(aiHeartbeatLevel.value)
       );
       if (next) applyAiState(next);
       aiControlLimitsSaved.hidden = false;
@@ -4575,8 +4641,8 @@
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
       ai_reset_shared_skill: () => invoke("ai_reset_shared_skill"),
       ai_reset_skill: () => invoke("ai_reset_skill"),
-      ai_set_control_limits: (minLevel, minSeconds) =>
-        invoke("ai_set_control_limits", { minLevel, minSeconds }),
+      ai_set_control_limits: (minLevel, minSeconds, heartbeatLevel) =>
+        invoke("ai_set_control_limits", { minLevel, minSeconds, heartbeatLevel }),
       ai_set_system_prompt: (systemPrompt) =>
         invoke("ai_set_system_prompt", { systemPrompt }),
       ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),

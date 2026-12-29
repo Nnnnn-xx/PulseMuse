@@ -64,8 +64,9 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         defaultSystemPrompt = "默认系统提示词",
         minVibrateLevel = 15,
         minVibrateSeconds = 30.0,
+        heartbeatLevel = 10,
     )
-    var savedControlLimits: Pair<Long, Double>? = null
+    var savedControlLimits: Triple<Long, Double, Long>? = null
     var syncResult: SyncResult = SyncResult(
         pushed = emptyList(),
         pulled = emptyList(),
@@ -149,11 +150,12 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
 
     override fun readPromptSettings(): PromptSettings = promptSettings
 
-    override fun saveControlLimits(minLevel: Long, minSeconds: Double) {
-        savedControlLimits = minLevel to minSeconds
+    override fun saveControlLimits(minLevel: Long, minSeconds: Double, heartbeatLevel: Long) {
+        savedControlLimits = Triple(minLevel, minSeconds, heartbeatLevel)
         promptSettings = promptSettings.copy(
             minVibrateLevel = minLevel,
             minVibrateSeconds = minSeconds,
+            heartbeatLevel = heartbeatLevel,
         )
     }
 

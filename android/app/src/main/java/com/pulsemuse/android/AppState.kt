@@ -14,7 +14,10 @@ import com.pulsemuse.core.SyncSettings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -34,6 +37,15 @@ class AppState(
         private set
 
     var aiDraftInput: String by mutableStateOf("")
+
+    var heartbeatOn: Boolean by mutableStateOf(false)
+        private set
+
+    var heartbeatError: String? by mutableStateOf(null)
+        private set
+
+    private var heartbeatJob: Job? = null
+    private var heartbeatSent = false
 
     var themeError: String? by mutableStateOf(null)
         private set
@@ -177,13 +189,49 @@ class AppState(
         requestSync(action)
     }
 
-    fun saveControlLimits(minLevel: Long, minSeconds: Double) {
+    fun saveControlLimits(minLevel: Long, minSeconds: Double, heartbeatLevel: Long) {
         try {
-            bridge.saveControlLimits(minLevel, minSeconds)
+            bridge.saveControlLimits(minLevel, minSeconds, heartbeatLevel)
             promptSettings = bridge.readPromptSettings()
             syncError = null
         } catch (error: CoreException) {
             syncError = syncErrorMessage(error)
+        }
+    }
+
+    fun toggleHeartbeat() {
+        if (heartbeatOn) stopHeartbeat() else startHeartbeat()
+    }
+
+    private fun startHeartbeat() {
+        if (!device.state.connected) {
+            heartbeatError = "未连接设备"
+            return
+        }
+        heartbeatError = null
+        heartbeatOn = true
+        heartbeatJob?.cancel()
+        heartbeatJob = scope.launch {
+            while (isActive && heartbeatOn) {
+                if (device.state.connected && !device.state.soundOn && !device.state.wave.active) {
+                    device.setIntensity(promptSettings.heartbeatLevel.toInt())
+                    heartbeatSent = true
+                }
+                delay(15_000)
+            }
+        }
+    }
+
+    fun stopHeartbeat(sendStop: Boolean = true) {
+        heartbeatOn = false
+        heartbeatError = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        if (sendStop && heartbeatSent) {
+            heartbeatSent = false
+            if (!device.state.soundOn && !device.state.wave.active) {
+                device.stop()
+            }
         }
     }
 
