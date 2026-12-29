@@ -125,30 +125,7 @@ private fun globalDataRow(tables: List<DeviceHudTable>): MemoryRow? =
         ?.firstOrNull()
 
 @Composable
-fun DeviceStatusBar(
-    controller: DeviceController,
-    tables: List<DeviceHudTable>,
-    expanded: Boolean,
-    onToggleExpanded: () -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        if (expanded) {
-            FullDeviceStatusBar(
-                controller = controller,
-                tables = tables,
-                onCollapse = onToggleExpanded,
-            )
-        }
-        MiniDeviceStatusBar(
-            controller = controller,
-            tables = tables,
-            onClick = onToggleExpanded,
-        )
-    }
-}
-
-@Composable
-private fun MiniDeviceStatusBar(
+fun MiniDeviceStatusBar(
     controller: DeviceController,
     tables: List<DeviceHudTable>,
     onClick: () -> Unit,
@@ -223,16 +200,17 @@ private fun MiniDeviceStatusBar(
 }
 
 @Composable
-private fun FullDeviceStatusBar(
+fun FullDeviceStatusBar(
     controller: DeviceController,
     tables: List<DeviceHudTable>,
     onCollapse: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val device = controller.state
     val view = deriveDeviceHudView(device)
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
         tonalElevation = 6.dp,
     ) {
@@ -251,6 +229,13 @@ private fun FullDeviceStatusBar(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
+                Button(
+                    onClick = { controller.stop() },
+                    enabled = view.active,
+                    modifier = Modifier.testTag("device-status-stop"),
+                ) {
+                    Text("停止")
+                }
                 TextButton(
                     onClick = onCollapse,
                     modifier = Modifier.testTag("device-status-collapse"),
@@ -284,13 +269,6 @@ private fun FullDeviceStatusBar(
                 Text("循环 ${view.loop}", style = MaterialTheme.typography.bodySmall)
             }
             Text("时长 ${view.durationText}", style = MaterialTheme.typography.bodySmall)
-            Button(
-                onClick = { controller.stop() },
-                enabled = view.active,
-                modifier = Modifier.testTag("device-status-stop"),
-            ) {
-                Text("停止")
-            }
 
             HorizontalDivider()
 

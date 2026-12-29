@@ -134,6 +134,8 @@ class DeviceStatusBarTest {
         composeRule.onNodeWithTag("device-status-full").assertIsDisplayed()
         composeRule.onNodeWithTag("device-status-section-vibration").assertIsDisplayed()
         composeRule.onNodeWithTag("device-status-stop").assertIsEnabled()
+        composeRule.onNodeWithTag("device-status-mini").assertIsDisplayed()
+        composeRule.onNodeWithTag("ai-input").assertIsDisplayed()
 
         composeRule.waitUntil(5_000) { state.ai.deviceHudTables.isNotEmpty() }
         composeRule.onNodeWithTag("device-status-full")
@@ -149,6 +151,10 @@ class DeviceStatusBarTest {
             .performScrollToNode(hasTestTag("device-status-field-global_data-1-当前详细地点"))
         composeRule.onNodeWithTag("device-status-field-global_data-1-当前详细地点")
             .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("device-status-mini").performClick()
+        composeRule.onAllNodesWithTag("device-status-full").assertCountEquals(0)
+        composeRule.onNodeWithTag("device-status-mini").assertIsDisplayed()
     }
 
     @Test
