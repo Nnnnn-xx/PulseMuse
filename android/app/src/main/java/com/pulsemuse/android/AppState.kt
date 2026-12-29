@@ -22,6 +22,8 @@ class AppState(
 
     val configPath: String = bridge.configPath()
 
+    val ai: AiState = AiState(bridge)
+
     fun selectTheme(next: AppTheme) {
         try {
             bridge.setTheme(next)

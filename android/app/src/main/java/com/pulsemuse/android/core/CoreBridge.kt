@@ -1,15 +1,46 @@
 package com.pulsemuse.android.core
 
+import com.pulsemuse.core.AiCore
+import com.pulsemuse.core.AiEventListener
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.SavedDevice
 import com.pulsemuse.core.configPath as ffiConfigPath
 import com.pulsemuse.core.coreVersion as ffiCoreVersion
+import com.pulsemuse.core.fetchModels as ffiFetchModels
 import com.pulsemuse.core.loadConfigJson as ffiLoadConfigJson
 import com.pulsemuse.core.readDeviceSelection as ffiReadDeviceSelection
 import com.pulsemuse.core.readTheme as ffiReadTheme
 import com.pulsemuse.core.saveDeviceSelection as ffiSaveDeviceSelection
 import com.pulsemuse.core.setTheme as ffiSetTheme
 import com.pulsemuse.core.updateConfigJson as ffiUpdateConfigJson
+
+/** Kotlin seam over the Rust AI core; tests substitute a fake implementation. */
+interface AiBridge {
+    fun getStateJson(): String
+    fun saveProvider(
+        id: Long?,
+        name: String,
+        baseUrl: String,
+        apiKey: String,
+        models: List<String>,
+    ): String
+    fun deleteProvider(id: Long): String
+    fun removeModel(id: Long): String
+    fun fetchModels(baseUrl: String, apiKey: String): List<String>
+    fun setRolesJson(rolesJson: String): String
+    fun setReasoningEffort(effort: String): String
+    fun createUserCard(name: String, content: String): String
+    fun createSession(
+        name: String?,
+        personaId: Long,
+        worldbookId: Long?,
+        userCardId: Long?,
+    ): String
+    fun messagesJson(sessionId: Long): String
+    fun sendMessage(sessionId: Long, text: String, requestId: String): String
+    fun regenerateLast(sessionId: Long, requestId: String): String
+    fun stopGeneration(sessionId: Long): String
+}
 
 /** Kotlin seam over the Rust core; tests substitute a fake implementation. */
 interface CoreBridge {
@@ -19,6 +50,7 @@ interface CoreBridge {
     fun updateConfigJson(patchJson: String)
     fun readTheme(): AppTheme
     fun setTheme(theme: AppTheme)
+    fun createAi(listener: (String) -> Unit): AiBridge
     fun readDeviceSelection(): SavedDevice
     fun saveDeviceSelection(address: String?, name: String)
 }
@@ -37,8 +69,60 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
 
     override fun setTheme(theme: AppTheme) = ffiSetTheme(dataDir, theme)
 
+    override fun createAi(listener: (String) -> Unit): AiBridge {
+        val eventListener = object : AiEventListener {
+            override fun onEvent(eventJson: String) {
+                listener(eventJson)
+            }
+        }
+        return UniffiAiBridge(AiCore(dataDir, eventListener))
+    }
+
     override fun readDeviceSelection(): SavedDevice = ffiReadDeviceSelection(dataDir)
 
     override fun saveDeviceSelection(address: String?, name: String) =
         ffiSaveDeviceSelection(dataDir, address, name)
+}
+
+private class UniffiAiBridge(private val core: AiCore) : AiBridge {
+    override fun getStateJson(): String = core.getStateJson()
+
+    override fun saveProvider(
+        id: Long?,
+        name: String,
+        baseUrl: String,
+        apiKey: String,
+        models: List<String>,
+    ): String = core.saveProvider(id, name, baseUrl, apiKey, models)
+
+    override fun deleteProvider(id: Long): String = core.deleteProvider(id)
+
+    override fun removeModel(id: Long): String = core.removeModel(id)
+
+    override fun fetchModels(baseUrl: String, apiKey: String): List<String> =
+        ffiFetchModels(baseUrl, apiKey)
+
+    override fun setRolesJson(rolesJson: String): String = core.setRolesJson(rolesJson)
+
+    override fun setReasoningEffort(effort: String): String = core.setReasoningEffort(effort)
+
+    override fun createUserCard(name: String, content: String): String =
+        core.createUserCard(name, content)
+
+    override fun createSession(
+        name: String?,
+        personaId: Long,
+        worldbookId: Long?,
+        userCardId: Long?,
+    ): String = core.createSession(name, personaId, worldbookId, userCardId)
+
+    override fun messagesJson(sessionId: Long): String = core.messagesJson(sessionId)
+
+    override fun sendMessage(sessionId: Long, text: String, requestId: String): String =
+        core.sendMessage(sessionId, text, requestId)
+
+    override fun regenerateLast(sessionId: Long, requestId: String): String =
+        core.regenerateLast(sessionId, requestId)
+
+    override fun stopGeneration(sessionId: Long): String = core.stopGeneration(sessionId)
 }

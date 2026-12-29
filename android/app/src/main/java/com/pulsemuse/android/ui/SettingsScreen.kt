@@ -63,6 +63,7 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
             )
             when (group.title) {
                 "通用" -> ThemeSelector(state)
+                "模型配置" -> ModelConfigSection(state.ai)
                 "关于" -> AboutDetails(state)
             }
         }

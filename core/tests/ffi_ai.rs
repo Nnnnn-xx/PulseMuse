@@ -1,0 +1,336 @@
+//! UniFFI AI 接缝测试：通过 Android 端实际调用的 `AiCore` 对象与 `fetch_models`
+//! 函数验证供应商/模型/角色配置、API Key 私有持久化与流式对话事件。
+
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use pulsemuse_core::ffi::{fetch_models, AiCore, AiEventListener, CoreError};
+use serde_json::{json, Value};
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "pulsemuse-ffi-ai-{name}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[derive(Default)]
+struct RecordingListener {
+    events: Mutex<Vec<String>>,
+}
+
+impl RecordingListener {
+    fn events(&self) -> Vec<Value> {
+        self.events
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|raw| serde_json::from_str(raw).unwrap())
+            .collect()
+    }
+}
+
+impl AiEventListener for RecordingListener {
+    fn on_event(&self, event_json: String) {
+        self.events.lock().unwrap().push(event_json);
+    }
+}
+
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+fn read_request(stream: &mut std::net::TcpStream) -> String {
+    let mut buf = Vec::new();
+    let mut tmp = [0u8; 2048];
+    loop {
+        let n = stream.read(&mut tmp).unwrap();
+        if n == 0 {
+            break;
+        }
+        buf.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = find_subsequence(&buf, b"\r\n\r\n") {
+            let headers = String::from_utf8_lossy(&buf[..pos]).to_string();
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let lower = line.to_lowercase();
+                    lower
+                        .strip_prefix("content-length:")
+                        .map(|value| value.trim().parse::<usize>().unwrap_or(0))
+                })
+                .unwrap_or(0);
+            let total = pos + 4 + content_length;
+            while buf.len() < total {
+                let n = stream.read(&mut tmp).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+            }
+            return String::from_utf8_lossy(&buf).to_string();
+        }
+    }
+    String::from_utf8_lossy(&buf).to_string()
+}
+
+struct FakeServer {
+    base_url: String,
+    requests: Arc<Mutex<Vec<String>>>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl FakeServer {
+    fn start<F>(connections: usize, respond: F) -> Self
+    where
+        F: Fn(&str) -> (String, String) + Send + 'static,
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let recorded = requests.clone();
+        let handle = thread::spawn(move || {
+            for _ in 0..connections {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_request(&mut stream);
+                recorded.lock().unwrap().push(request.clone());
+                let (content_type, body) = respond(&request);
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+                stream.flush().unwrap();
+            }
+        });
+        FakeServer {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            requests,
+            handle: Some(handle),
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    fn join(mut self) {
+        if let Some(handle) = self.handle.take() {
+            handle.join().unwrap();
+        }
+    }
+}
+
+impl Drop for FakeServer {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn parse(json: &str) -> Value {
+    serde_json::from_str(json).unwrap()
+}
+
+#[test]
+fn ffi_ai_provider_crud_models_roles_and_api_key_persistence() {
+    let dir = temp_dir("config");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir.clone(), listener).unwrap();
+
+    let state = parse(&core.get_state_json().unwrap());
+    assert_eq!(state["providers"].as_array().unwrap().len(), 0);
+    assert_eq!(state["roles"]["chat"]["reasoning_effort"], "low");
+    assert_eq!(state["roles"]["memory"]["reasoning_effort"], "none");
+    assert_eq!(state["roles"]["assist"]["reasoning_effort"], "low");
+
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "测试供应商".into(),
+                "http://127.0.0.1:9/v1".into(),
+                "sk-secret".into(),
+                vec!["model-a".into(), "model-b".into()],
+            )
+            .unwrap(),
+    );
+    let provider_id = state["providers"][0]["id"].as_i64().unwrap();
+    assert_eq!(state["providers"][0]["name"], "测试供应商");
+    assert_eq!(state["providers"][0]["api_key"], "sk-secret");
+    let model_ids: Vec<i64> = state["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(model_ids.len(), 2);
+
+    // API Key 写入应用私有目录下的 config.json。
+    let config_path = dir.join("config.json");
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
+    assert_eq!(config["ai"]["providers"][0]["api_key"], "sk-secret");
+
+    // 编辑供应商。
+    let state = parse(
+        &core
+            .save_provider(
+                Some(provider_id),
+                "改名供应商".into(),
+                "http://127.0.0.1:9/v2".into(),
+                "sk-updated".into(),
+                Vec::new(),
+            )
+            .unwrap(),
+    );
+    assert_eq!(state["providers"][0]["name"], "改名供应商");
+    assert_eq!(state["providers"][0]["base_url"], "http://127.0.0.1:9/v2");
+    assert_eq!(state["providers"][0]["api_key"], "sk-updated");
+
+    // 移除模型。
+    let state = parse(&core.remove_model(model_ids[1]).unwrap());
+    assert_eq!(state["models"].as_array().unwrap().len(), 1);
+
+    // 三个角色分别选择模型与思考强度。
+    let roles = json!({
+        "chat": {"model_id": model_ids[0], "reasoning_effort": "medium"},
+        "memory": {"model_id": model_ids[0], "reasoning_effort": "none"},
+        "assist": {"model_id": model_ids[0], "reasoning_effort": "high"},
+    });
+    let state = parse(&core.set_roles_json(roles.to_string()).unwrap());
+    assert_eq!(state["roles"]["chat"]["model_id"], model_ids[0]);
+    assert_eq!(state["roles"]["chat"]["reasoning_effort"], "medium");
+    assert_eq!(state["roles"]["memory"]["reasoning_effort"], "none");
+    assert_eq!(state["roles"]["assist"]["reasoning_effort"], "high");
+
+    let err = core.set_roles_json("not json".into()).unwrap_err();
+    assert!(matches!(err, CoreError::InvalidJson));
+    let err = core
+        .set_roles_json(json!({"chat": {"model_id": 9999}}).to_string())
+        .unwrap_err();
+    assert!(matches!(err, CoreError::Ai(_)));
+
+    // 删除供应商会清理其模型与角色引用。
+    let state = parse(&core.delete_provider(provider_id).unwrap());
+    assert_eq!(state["providers"].as_array().unwrap().len(), 0);
+    assert_eq!(state["models"].as_array().unwrap().len(), 0);
+    assert!(state["roles"]["chat"]["model_id"].is_null());
+    assert!(state["roles"]["assist"]["model_id"].is_null());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_ai_fetch_models_reads_openai_compatible_list() {
+    let server = FakeServer::start(1, |_request| {
+        (
+            "application/json".into(),
+            r#"{"data":[{"id":"b-model"},{"id":"a-model"},{"id":"a-model"}]}"#.into(),
+        )
+    });
+    let models = fetch_models(server.base_url.clone(), "sk-list".into()).unwrap();
+    assert_eq!(models, vec!["a-model".to_string(), "b-model".to_string()]);
+    let request = &server.requests()[0];
+    assert!(request.starts_with("GET /v1/models "), "{request}");
+    assert!(request.contains("Bearer sk-list"), "{request}");
+    server.join();
+}
+
+#[test]
+fn ffi_ai_streams_chat_through_listener_and_persists_messages() {
+    let dir = temp_dir("chat");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let server = FakeServer::start(1, |_request| {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"你好\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"，世界\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        ("text/event-stream".into(), sse.into())
+    });
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir.clone(), listener.clone()).unwrap();
+
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "本地假模型".into(),
+                server.base_url.clone(),
+                "sk-chat".into(),
+                vec!["test-model".into()],
+            )
+            .unwrap(),
+    );
+    let model_id = state["models"][0]["id"].as_i64().unwrap();
+    core.set_roles_json(
+        json!({"chat": {"model_id": model_id, "reasoning_effort": "medium"}}).to_string(),
+    )
+    .unwrap();
+
+    let state = parse(&core.create_user_card("我".into(), "普通用户".into()).unwrap());
+    let user_card_id = state["user_cards"][0]["id"].as_i64().unwrap();
+    let persona_id = state["personas"][0]["id"].as_i64().unwrap();
+    let state = parse(
+        &core
+            .create_session(
+                Some("测试会话".into()),
+                persona_id,
+                None,
+                Some(user_card_id),
+            )
+            .unwrap(),
+    );
+    let session_id = state["sessions"][0]["id"].as_i64().unwrap();
+
+    let opening = parse(&core.messages_json(session_id).unwrap());
+    assert_eq!(opening["messages"][0]["is_opening"], true);
+
+    let result = parse(&core.send_message(session_id, "你好".into(), "req-1".into()).unwrap());
+    let messages = result["messages"].as_array().unwrap();
+    assert_eq!(messages.last().unwrap()["role"], "assistant");
+    assert_eq!(messages.last().unwrap()["content"], "你好，世界");
+    assert_eq!(messages[messages.len() - 2]["role"], "user");
+    assert_eq!(messages[messages.len() - 2]["content"], "你好");
+
+    let events = listener.events();
+    let deltas: Vec<&str> = events
+        .iter()
+        .filter(|event| event["type"] == "delta")
+        .map(|event| event["content"].as_str().unwrap())
+        .collect();
+    assert_eq!(deltas, vec!["你好", "，世界"]);
+    let done = events
+        .iter()
+        .find(|event| event["type"] == "done")
+        .expect("done event");
+    assert_eq!(done["content"], "你好，世界");
+    assert_eq!(done["cancelled"], false);
+
+    let request = &server.requests()[0];
+    assert!(request.starts_with("POST /v1/chat/completions "), "{request}");
+    assert!(request.contains("Bearer sk-chat"), "{request}");
+    assert!(request.contains("\"model\":\"test-model\""), "{request}");
+    assert!(request.contains("\"reasoning_effort\":\"medium\""), "{request}");
+
+    let config: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+    assert_eq!(config["ai"]["providers"][0]["api_key"], "sk-chat");
+
+    server.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}

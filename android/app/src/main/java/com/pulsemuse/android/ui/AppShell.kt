@@ -60,7 +60,7 @@ fun PulseMuseApp(
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (selected) {
                     AppTab.CONTROL -> ControlScreen(state.device, permissions, soundPermissions)
-                    AppTab.AI -> AiScreen()
+                    AppTab.AI -> AiScreen(state)
                     AppTab.SETTINGS -> SettingsScreen(state)
                 }
             }
