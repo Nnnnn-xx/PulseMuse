@@ -397,6 +397,11 @@ class AiState(
         private set
     var memoryUpdating by mutableStateOf(false)
         private set
+    val memoryBusy: Boolean
+        get() = memoryUpdating ||
+            memorySchedule?.pending == true ||
+            memorySchedule?.state == "running" ||
+            memorySchedule?.state == "pending"
     var sessionError by mutableStateOf<String?>(null)
         private set
     var libraryError by mutableStateOf<String?>(null)
@@ -940,7 +945,7 @@ class AiState(
         call: suspend (sessionId: Long, requestId: String) -> String,
     ) {
         val sessionId = activeSessionId ?: return
-        if (isStreaming) return
+        if (isStreaming || memoryBusy) return
         isStreaming = true
         streamingText = ""
         chatError = null
@@ -1005,27 +1010,36 @@ class AiState(
                     isStreaming = false
                 }
                 "memory_update_started" -> {
+                    memoryUpdating = true
                     memoryStatus = "正在整理记忆…"
+                    memorySchedule = memorySchedule?.copy(state = "running", pending = false)
                 }
                 "memory_update_succeeded" -> {
+                    memoryUpdating = false
                     memoryStatus = "记忆整理完成"
                     memoryError = null
+                    memorySchedule = memorySchedule?.copy(state = "idle", pending = false)
                     if (event.optLong("session_id") == activeSessionId) memoryRevision += 1
                 }
                 "memory_update_failed" -> {
+                    memoryUpdating = false
                     memoryError = event.optString("message").ifBlank { "记忆整理失败" }
                     memoryStatus = null
+                    memorySchedule = memorySchedule?.copy(state = "failed", pending = false)
                 }
                 "compression_started" -> {
                     val attempt = event.optInt("attempt", 1)
+                    memoryUpdating = true
                     memoryStatus = "正在压缩记忆表…（第 $attempt/2 次）"
                 }
                 "compression_succeeded" -> {
+                    memoryUpdating = false
                     memoryStatus = "记忆表压缩完成"
                     memoryError = null
                     if (event.optLong("session_id") == activeSessionId) memoryRevision += 1
                 }
                 "compression_failed" -> {
+                    memoryUpdating = false
                     memoryError = event.optString("message").ifBlank { "压缩记忆表失败" }
                     memoryStatus = null
                 }

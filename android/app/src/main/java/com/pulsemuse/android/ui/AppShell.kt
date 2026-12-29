@@ -2,6 +2,7 @@ package com.pulsemuse.android.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -20,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AppState
 
 enum class AppTab(val label: String, val testTag: String) {
@@ -44,7 +46,7 @@ fun PulseMuseApp(
         var selected by rememberSaveable { mutableStateOf(AppTab.CONTROL) }
         Scaffold(
             bottomBar = {
-                NavigationBar {
+                NavigationBar(modifier = Modifier.height(64.dp)) {
                     AppTab.entries.forEach { tab ->
                         NavigationBarItem(
                             modifier = Modifier.testTag(tab.testTag),

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -77,6 +79,7 @@ fun AiScreen(state: AppState) {
     var hudExpanded by rememberSaveable { mutableStateOf(false) }
     var bottomBarHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
+    val messageListState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
         ai.ensureSession()
@@ -89,6 +92,10 @@ fun AiScreen(state: AppState) {
     }
     LaunchedEffect(ai.activeSessionId, ai.memoryRevision, ai.messages.size, ai.isStreaming) {
         if (ai.activeSessionId != null) ai.loadDeviceHudMemory()
+    }
+    LaunchedEffect(ai.activeSessionId, ai.messages.size, ai.isStreaming) {
+        val lastIndex = ai.messages.size - 1 + if (ai.isStreaming) 1 else 0
+        if (lastIndex >= 0) messageListState.scrollToItem(lastIndex)
     }
 
     if (showMemory) {
@@ -164,6 +171,7 @@ fun AiScreen(state: AppState) {
                     val fullPanelMaxHeight = maxHeight.coerceAtLeast(120.dp)
                     Column(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
+                            state = messageListState,
                             modifier = Modifier
                                 .weight(1f)
                                 .fillMaxWidth()
@@ -209,6 +217,21 @@ fun AiScreen(state: AppState) {
                                     bottomBarHeight = with(density) { it.height.toDp() }
                                 },
                         ) {
+                            if (ai.memoryBusy || ai.memoryError != null) {
+                                Text(
+                                    ai.memoryError ?: ai.memoryStatus ?: "正在整理记忆…",
+                                    color = if (ai.memoryError != null) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                        .testTag("ai-memory-status"),
+                                )
+                            }
                             MiniDeviceStatusBar(
                                 controller = state.device,
                                 tables = ai.deviceHudTables,
@@ -216,7 +239,9 @@ fun AiScreen(state: AppState) {
                             )
 
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 OutlinedTextField(
@@ -224,7 +249,7 @@ fun AiScreen(state: AppState) {
                                     onValueChange = { input = it },
                                     modifier = Modifier.weight(1f).testTag("ai-input"),
                                     placeholder = { Text("输入消息…") },
-                                    maxLines = 4,
+                                    maxLines = 3,
                                 )
                                 if (ai.isStreaming) {
                                     TextButton(
@@ -240,7 +265,7 @@ fun AiScreen(state: AppState) {
                                             input = ""
                                             scope.launch { ai.sendMessage(text) }
                                         },
-                                        enabled = input.isNotBlank(),
+                                        enabled = input.isNotBlank() && !ai.memoryBusy,
                                         modifier = Modifier.padding(start = 8.dp).testTag("ai-send"),
                                     ) {
                                         Text("发送")
@@ -697,6 +722,11 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
             .testTag(if (isUser) "ai-message-user" else "ai-message-assistant"),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
     ) {
+        val controlColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+            Color(0xFFFF7AB0)
+        } else {
+            Color(0xFFE83E8C)
+        }
         Surface(
             modifier = Modifier
                 .widthIn(max = 320.dp)
@@ -709,7 +739,7 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                 BorderStroke(
                     1.dp,
                     if (message.hasControl) {
-                        MaterialTheme.colorScheme.tertiary
+                        controlColor
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     },
@@ -728,13 +758,13 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                             Icon(
                                 Icons.Outlined.Vibration,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.tertiary,
+                                tint = controlColor,
                                 modifier = Modifier.size(14.dp),
                             )
                             Text(
                                 "已触发设备控制",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary,
+                                color = controlColor,
                                 modifier = Modifier.padding(start = 4.dp),
                             )
                         }
