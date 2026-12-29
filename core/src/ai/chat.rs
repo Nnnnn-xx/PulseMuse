@@ -546,9 +546,6 @@ impl AiService {
                         Err(err) => return finish_error(err),
                     }
                 };
-                if assistant_id.is_some() {
-                    self.maybe_schedule_auto_update(session_id);
-                }
                 self.end_generation(session_id, token);
                 self.emit_generation_done(
                     session_id,
@@ -557,6 +554,9 @@ impl AiService {
                     GenerationDone::Cancelled,
                     assistant_id,
                 );
+                if assistant_id.is_some() {
+                    self.maybe_schedule_auto_update(session_id);
+                }
                 self.messages(session_id)
             }
             Ok(outcome) => {
@@ -571,7 +571,6 @@ impl AiService {
                     Err(err) => return finish_error(err),
                 };
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
-                self.maybe_schedule_auto_update(session_id);
                 self.end_generation(session_id, token);
                 self.emit_generation_done(
                     session_id,
@@ -580,6 +579,7 @@ impl AiService {
                     GenerationDone::Completed,
                     Some(assistant_id),
                 );
+                self.maybe_schedule_auto_update(session_id);
                 self.messages(session_id)
             }
             Err(err) => finish_error(err),
@@ -665,7 +665,6 @@ impl AiService {
                 {
                     return finish_error(err);
                 }
-                self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
                 self.emit_generation_done(
                     session_id,
@@ -674,6 +673,7 @@ impl AiService {
                     GenerationDone::Cancelled,
                     Some(old_message.id),
                 );
+                self.maybe_schedule_after_regenerate(session_id);
                 self.messages(session_id)
             }
             Ok(outcome) => {
@@ -687,7 +687,6 @@ impl AiService {
                     return finish_error(err);
                 }
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);
-                self.maybe_schedule_after_regenerate(session_id);
                 self.end_generation(session_id, token);
                 self.emit_generation_done(
                     session_id,
@@ -696,6 +695,7 @@ impl AiService {
                     GenerationDone::Completed,
                     Some(old_message.id),
                 );
+                self.maybe_schedule_after_regenerate(session_id);
                 self.messages(session_id)
             }
             Err(err) => finish_error(err),
