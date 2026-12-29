@@ -5,7 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -15,6 +19,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -27,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.pulsemuse.android.AiSnapshot
 import com.pulsemuse.android.AiState
 import com.pulsemuse.android.ProviderConfig
@@ -262,11 +269,25 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
             .toSet()
     }
 
-    Card(modifier = Modifier.fillMaxWidth().testTag("provider-editor")) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+                .imePadding()
+                .testTag("provider-editor"),
+            shape = RoundedCornerShape(16.dp),
+            tonalElevation = 3.dp,
         ) {
+            Column(
+                modifier = Modifier
+                    .padding(16.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
             Text(
                 if (provider == null) "添加供应商" else "编辑供应商",
                 style = MaterialTheme.typography.titleSmall,
@@ -375,6 +396,7 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
                 ) {
                     Text("取消")
                 }
+            }
             }
         }
     }
