@@ -181,6 +181,8 @@ class DeviceController(
         try {
             bridge.connectDevice(address, name, kind)
             runCatching { coreBridge.saveDeviceSelection(address, name, kind) }
+            state = state.copy(devices = emptyList(), scanError = null)
+            refresh()
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "连接失败"))
         }

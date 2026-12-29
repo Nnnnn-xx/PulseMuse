@@ -708,7 +708,8 @@
 
   function renderDeviceList() {
     deviceList.innerHTML = "";
-    if (!discoveredDevices.length) {
+    const connected = state && state.phase === "connected";
+    if (connected || !discoveredDevices.length) {
       deviceList.hidden = true;
       deviceConnectBtn.disabled = true;
       return;
@@ -768,6 +769,9 @@
     try {
       const next = await api.connect_device(device.address, device.name, deviceKind.value);
       if (next) applyState(next);
+      discoveredDevices = [];
+      selectedDiscoveredAddress = null;
+      renderDeviceList();
       deviceScanHint.textContent = "已选择设备，正在连接";
     } catch (err) {
       deviceScanHint.textContent = errText(err);
@@ -4300,6 +4304,18 @@
     }
 
     const connected = s.phase === "connected";
+    const connecting = s.phase === "connecting";
+    deviceScanBtn.disabled = connected || connecting || deviceScanning;
+    deviceScanBtn.textContent = connected ? "已连接" : "扫描设备";
+    deviceConnectBtn.hidden = connected;
+    if (connecting) {
+      deviceConnectBtn.disabled = true;
+    }
+    if (connected) {
+      discoveredDevices = [];
+      selectedDiscoveredAddress = null;
+    }
+    renderDeviceList();
     const soundOn = Boolean(s.sound_on);
     const wave = s.wave || EMPTY_WAVE;
     const waveActive = Boolean(wave.active);

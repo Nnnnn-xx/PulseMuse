@@ -140,50 +140,59 @@ fun ControlScreen(
                         modifier = Modifier.testTag("connection-error"),
                     )
                 }
-                Button(
-                    modifier = Modifier.testTag("scan-button"),
-                    enabled = !state.scanning && permissions.bluetoothEnabled,
-                    onClick = { controller.scan() },
-                ) {
-                    Text(if (state.scanning) "扫描中…" else "扫描设备")
-                }
-                state.scanError?.let { message ->
+                if (state.connected) {
                     Text(
-                        message,
-                        color = MaterialTheme.colorScheme.error,
+                        "已连接，无需重复扫描。",
                         style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("scan-error"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("connected-hint"),
                     )
-                }
-                state.devices.forEach { device ->
-                    val selected = device.address == state.selectedAddress
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("device-${device.address}")
-                            .clickable { controller.select(device) }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                } else {
+                    Button(
+                        modifier = Modifier.testTag("scan-button"),
+                        enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
+                        onClick = { controller.scan() },
                     ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { controller.select(device) },
+                        Text(if (state.scanning) "扫描中…" else "扫描设备")
+                    }
+                    state.scanError?.let { message ->
+                        Text(
+                            message,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("scan-error"),
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(device.name, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
+                    }
+                    state.devices.forEach { device ->
+                        val selected = device.address == state.selectedAddress
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("device-${device.address}")
+                                .clickable { controller.select(device) }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = { controller.select(device) },
                             )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(device.name, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
-                }
-                Button(
-                    modifier = Modifier.testTag("connect-button"),
-                    enabled = !state.selectedAddress.isNullOrBlank() && !state.connected,
-                    onClick = { controller.connectSelected() },
-                ) {
-                    Text(if (state.connected) "已连接" else "连接")
+                    Button(
+                        modifier = Modifier.testTag("connect-button"),
+                        enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
+                        onClick = { controller.connectSelected() },
+                    ) {
+                        Text("连接")
+                    }
                 }
             }
         }
