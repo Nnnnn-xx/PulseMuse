@@ -1,7 +1,9 @@
 package com.pulsemuse.android.core
 
+import com.pulsemuse.android.WaveStepSpec
 import com.pulsemuse.core.AndroidControl
 import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.WaveStepInput
 
 /** Kotlin seam over the Rust AndroidControl object; tests substitute a fake. */
 interface DeviceControlBridge {
@@ -10,6 +12,10 @@ interface DeviceControlBridge {
     fun stop()
     fun connectDevice(address: String?, name: String)
     fun reconnect()
+    fun setMode(mode: Int)
+    fun setHeat(on: Boolean)
+    fun startWave(steps: List<WaveStepSpec>, loop: Boolean)
+    fun stopWave()
     fun shutdown()
 }
 
@@ -30,6 +36,25 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
 
     override fun reconnect() {
         control.reconnect()
+    }
+
+    override fun setMode(mode: Int) {
+        control.setMode(mode.coerceIn(1, 10).toUByte())
+    }
+
+    override fun setHeat(on: Boolean) {
+        control.setHeat(on)
+    }
+
+    override fun startWave(steps: List<WaveStepSpec>, loop: Boolean) {
+        control.startWave(
+            steps.map { WaveStepInput(it.strength, it.seconds) },
+            loop,
+        )
+    }
+
+    override fun stopWave() {
+        control.stopWave()
     }
 
     override fun shutdown() {

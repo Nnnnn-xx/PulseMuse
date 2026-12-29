@@ -17,6 +17,7 @@ use crate::device::{
 };
 use crate::platform::PlatformCapabilities;
 use crate::sound::{SoundCapture, SoundSnapshot};
+use crate::wave::{WaveInfo, WaveStep};
 
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
 pub enum BleError {
@@ -116,7 +117,40 @@ impl fmt::Display for ControlError {
 
 impl std::error::Error for ControlError {}
 
-#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct WaveStepInput {
+    pub strength: f64,
+    pub seconds: f64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, uniffi::Record)]
+pub struct WaveSnapshot {
+    pub active: bool,
+    pub looping: bool,
+    pub index: u32,
+    pub total: u32,
+    pub strength: f64,
+    pub remaining: f64,
+    pub elapsed: f64,
+    pub duration: f64,
+}
+
+impl From<WaveInfo> for WaveSnapshot {
+    fn from(info: WaveInfo) -> Self {
+        WaveSnapshot {
+            active: info.active,
+            looping: info.loop_,
+            index: info.index as u32,
+            total: info.total as u32,
+            strength: info.strength,
+            remaining: info.remaining,
+            elapsed: info.elapsed,
+            duration: info.duration,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ControlSnapshot {
     pub phase: String,
     pub error: Option<String>,
@@ -125,6 +159,9 @@ pub struct ControlSnapshot {
     pub connected: bool,
     pub selected_address: Option<String>,
     pub selected_name: String,
+    pub mode: Option<u8>,
+    pub heating: Option<bool>,
+    pub wave: WaveSnapshot,
 }
 
 struct AndroidTransport(Arc<dyn BleTransport>);
@@ -271,6 +308,17 @@ impl AndroidControl {
             connected: self.core.is_connected(),
             selected_address: selected.address,
             selected_name: selected.name,
+            mode: state
+                .get("mode")
+                .and_then(Value::as_u64)
+                .map(|value| value as u8),
+            heating: state.get("heating").and_then(Value::as_bool),
+            wave: state
+                .get("wave")
+                .cloned()
+                .and_then(|value| serde_json::from_value::<WaveInfo>(value).ok())
+                .map(WaveSnapshot::from)
+                .unwrap_or_default(),
         }
     }
 
@@ -285,6 +333,52 @@ impl AndroidControl {
 
     pub fn stop(&self) -> Result<(), ControlError> {
         self.core.stop().map(|_| ()).map_err(ControlError::Failed)
+    }
+
+    pub fn set_mode(&self, mode: u8) -> Result<(), ControlError> {
+        self.core
+            .set_mode(mode as i64)
+            .map(|_| ())
+            .map_err(ControlError::InvalidInput)
+    }
+
+    pub fn set_heat(&self, on: bool) -> Result<(), ControlError> {
+        self.core
+            .set_heat(on)
+            .map(|_| ())
+            .map_err(ControlError::Failed)
+    }
+
+    pub fn start_wave(&self, steps: Vec<WaveStepInput>, loop_flag: bool) -> Result<(), ControlError> {
+        let mut parsed = Vec::with_capacity(steps.len());
+        for (i, step) in steps.into_iter().enumerate() {
+            let idx = i + 1;
+            if !step.strength.is_finite() || !(0.0..=100.0).contains(&step.strength) {
+                return Err(ControlError::InvalidInput(format!(
+                    "第 {idx} 步的 strength 超出范围 0..100（收到 {}）",
+                    step.strength
+                )));
+            }
+            if !step.seconds.is_finite() || step.seconds <= 0.0 {
+                return Err(ControlError::InvalidInput(format!(
+                    "第 {idx} 步的 seconds 必须大于 0（收到 {}）",
+                    step.seconds
+                )));
+            }
+            parsed.push(WaveStep {
+                strength: step.strength,
+                seconds: step.seconds,
+            });
+        }
+        self.core
+            .start_wave_steps(parsed, loop_flag)
+            .map(|_| ())
+            .map_err(ControlError::InvalidInput)
+    }
+
+    pub fn stop_wave(&self) -> Result<(), ControlError> {
+        self.core.stop_wave();
+        Ok(())
     }
 
     pub fn connect_device(&self, address: Option<String>, name: String) -> Result<(), ControlError> {

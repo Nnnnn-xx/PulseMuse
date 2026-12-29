@@ -781,13 +781,21 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_shutdown(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_snapshot(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_start_wave(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_wave(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_bletransport_connect(
     ): Int
@@ -841,13 +849,21 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_reconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_heat(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(`ptr`: Long,`percent`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(`ptr`: Long,`mode`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_start_wave(`ptr`: Long,`steps`: RustBuffer.ByValue,`loopFlag`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop_wave(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_clone_bletransport(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
@@ -1044,7 +1060,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect() and 0xFFFF) != 57007) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat() and 0xFFFF) != 30218) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity() and 0xFFFF) != 11521) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode() and 0xFFFF) != 62394) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_shutdown() and 0xFFFF) != 29210) {
@@ -1053,7 +1075,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_snapshot() and 0xFFFF) != 4940) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_start_wave() and 0xFFFF) != 50544) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop() and 0xFFFF) != 60332) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_wave() and 0xFFFF) != 53731) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_connect() and 0xFFFF) != 20871) {
@@ -1327,6 +1355,29 @@ public object FfiConverterShort: FfiConverter<Short, Short> {
 /**
  * @suppress
  */
+public object FfiConverterUInt: FfiConverter<UInt, Int> {
+    override fun lift(value: Int): UInt {
+        return value.toUInt()
+    }
+
+    override fun read(buf: ByteBuffer): UInt {
+        return lift(buf.getInt())
+    }
+
+    override fun lower(value: UInt): Int {
+        return value.toInt()
+    }
+
+    override fun allocationSize(value: UInt) = 4UL
+
+    override fun write(value: UInt, buf: ByteBuffer) {
+        buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterULong: FfiConverter<ULong, Long> {
     override fun lift(value: Long): ULong {
         return value.toULong()
@@ -1344,6 +1395,29 @@ public object FfiConverterULong: FfiConverter<ULong, Long> {
 
     override fun write(value: ULong, buf: ByteBuffer) {
         buf.putLong(value.toLong())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
     }
 }
 
@@ -1532,16 +1606,24 @@ public interface AndroidControlInterface {
     
     fun `reconnect`()
     
+    fun `setHeat`(`on`: kotlin.Boolean)
+    
     /**
      * Set manual intensity as 0–100; mapped to the device's 0–50 level.
      */
     fun `setIntensity`(`percent`: kotlin.UByte)
     
+    fun `setMode`(`mode`: kotlin.UByte)
+    
     fun `shutdown`()
     
     fun `snapshot`(): ControlSnapshot
     
+    fun `startWave`(`steps`: List<WaveStepInput>, `loopFlag`: kotlin.Boolean)
+    
     fun `stop`()
+    
+    fun `stopWave`()
     
     companion object
 }
@@ -1690,6 +1772,20 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     
 
     
+    @Throws(ControlException::class)override fun `setHeat`(`on`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(ControlException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_heat(
+        it,
+        
+        FfiConverterBoolean.lower(`on`),_status)
+}
+    }
+    
+    
+
+    
     /**
      * Set manual intensity as 0–100; mapped to the device's 0–50 level.
      */
@@ -1701,6 +1797,20 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         it,
         
         FfiConverterUByte.lower(`percent`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(ControlException::class)override fun `setMode`(`mode`: kotlin.UByte)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(ControlException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(
+        it,
+        
+        FfiConverterUByte.lower(`mode`),_status)
 }
     }
     
@@ -1732,11 +1842,39 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     
 
     
+    @Throws(ControlException::class)override fun `startWave`(`steps`: List<WaveStepInput>, `loopFlag`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(ControlException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_start_wave(
+        it,
+        
+        FfiConverterSequenceTypeWaveStepInput.lower(`steps`),
+        FfiConverterBoolean.lower(`loopFlag`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(ControlException::class)override fun `stop`()
         = 
     callWithHandle {
     uniffiRustCallWithError(ControlException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_stop(
+        it,
+        _status)
+}
+    }
+    
+    
+
+    
+    @Throws(ControlException::class)override fun `stopWave`()
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(ControlException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_stop_wave(
         it,
         _status)
 }
@@ -2758,6 +2896,12 @@ data class ControlSnapshot (
     var `selectedAddress`: kotlin.String?
     , 
     var `selectedName`: kotlin.String
+    , 
+    var `mode`: kotlin.UByte?
+    , 
+    var `heating`: kotlin.Boolean?
+    , 
+    var `wave`: WaveSnapshot
     
 ){
     
@@ -2781,6 +2925,9 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterOptionalUByte.read(buf),
+            FfiConverterOptionalBoolean.read(buf),
+            FfiConverterTypeWaveSnapshot.read(buf),
         )
     }
 
@@ -2791,7 +2938,10 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalBoolean.allocationSize(value.`running`) +
             FfiConverterBoolean.allocationSize(value.`connected`) +
             FfiConverterOptionalString.allocationSize(value.`selectedAddress`) +
-            FfiConverterString.allocationSize(value.`selectedName`)
+            FfiConverterString.allocationSize(value.`selectedName`) +
+            FfiConverterOptionalUByte.allocationSize(value.`mode`) +
+            FfiConverterOptionalBoolean.allocationSize(value.`heating`) +
+            FfiConverterTypeWaveSnapshot.allocationSize(value.`wave`)
     )
 
     override fun write(value: ControlSnapshot, buf: ByteBuffer) {
@@ -2802,6 +2952,9 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterBoolean.write(value.`connected`, buf)
             FfiConverterOptionalString.write(value.`selectedAddress`, buf)
             FfiConverterString.write(value.`selectedName`, buf)
+            FfiConverterOptionalUByte.write(value.`mode`, buf)
+            FfiConverterOptionalBoolean.write(value.`heating`, buf)
+            FfiConverterTypeWaveSnapshot.write(value.`wave`, buf)
     }
 }
 
@@ -2840,6 +2993,112 @@ public object FfiConverterTypeSavedDevice: FfiConverterRustBuffer<SavedDevice> {
     override fun write(value: SavedDevice, buf: ByteBuffer) {
             FfiConverterOptionalString.write(value.`address`, buf)
             FfiConverterString.write(value.`name`, buf)
+    }
+}
+
+
+
+data class WaveSnapshot (
+    var `active`: kotlin.Boolean
+    , 
+    var `looping`: kotlin.Boolean
+    , 
+    var `index`: kotlin.UInt
+    , 
+    var `total`: kotlin.UInt
+    , 
+    var `strength`: kotlin.Double
+    , 
+    var `remaining`: kotlin.Double
+    , 
+    var `elapsed`: kotlin.Double
+    , 
+    var `duration`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWaveSnapshot: FfiConverterRustBuffer<WaveSnapshot> {
+    override fun read(buf: ByteBuffer): WaveSnapshot {
+        return WaveSnapshot(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WaveSnapshot) = (
+            FfiConverterBoolean.allocationSize(value.`active`) +
+            FfiConverterBoolean.allocationSize(value.`looping`) +
+            FfiConverterUInt.allocationSize(value.`index`) +
+            FfiConverterUInt.allocationSize(value.`total`) +
+            FfiConverterDouble.allocationSize(value.`strength`) +
+            FfiConverterDouble.allocationSize(value.`remaining`) +
+            FfiConverterDouble.allocationSize(value.`elapsed`) +
+            FfiConverterDouble.allocationSize(value.`duration`)
+    )
+
+    override fun write(value: WaveSnapshot, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`active`, buf)
+            FfiConverterBoolean.write(value.`looping`, buf)
+            FfiConverterUInt.write(value.`index`, buf)
+            FfiConverterUInt.write(value.`total`, buf)
+            FfiConverterDouble.write(value.`strength`, buf)
+            FfiConverterDouble.write(value.`remaining`, buf)
+            FfiConverterDouble.write(value.`elapsed`, buf)
+            FfiConverterDouble.write(value.`duration`, buf)
+    }
+}
+
+
+
+data class WaveStepInput (
+    var `strength`: kotlin.Double
+    , 
+    var `seconds`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeWaveStepInput: FfiConverterRustBuffer<WaveStepInput> {
+    override fun read(buf: ByteBuffer): WaveStepInput {
+        return WaveStepInput(
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: WaveStepInput) = (
+            FfiConverterDouble.allocationSize(value.`strength`) +
+            FfiConverterDouble.allocationSize(value.`seconds`)
+    )
+
+    override fun write(value: WaveStepInput, buf: ByteBuffer) {
+            FfiConverterDouble.write(value.`strength`, buf)
+            FfiConverterDouble.write(value.`seconds`, buf)
     }
 }
 
@@ -3365,6 +3624,34 @@ public object FfiConverterSequenceTypeBleStatus: FfiConverterRustBuffer<List<Ble
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeBleStatus.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List<WaveStepInput>> {
+    override fun read(buf: ByteBuffer): List<WaveStepInput> {
+        val len = buf.getInt()
+        return List<WaveStepInput>(len) {
+            FfiConverterTypeWaveStepInput.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<WaveStepInput>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeWaveStepInput.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<WaveStepInput>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeWaveStepInput.write(it, buf)
         }
     }
 }

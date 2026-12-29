@@ -12,17 +12,27 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.DeviceController
 import com.pulsemuse.android.ble.BlePermissions
+import com.pulsemuse.android.formatWaveSeconds
+import com.pulsemuse.android.waveProgressText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
@@ -199,6 +209,153 @@ fun ControlScreen(
                         modifier = Modifier.testTag("action-error"),
                     )
                 }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("预设模式", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "当前模式：${state.mode ?: "-"}",
+                    modifier = Modifier.testTag("mode-value"),
+                )
+                (1..10).chunked(5).forEach { rowModes ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        rowModes.forEach { mode ->
+                            OutlinedButton(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("preset-$mode"),
+                                enabled = state.connected,
+                                onClick = { controller.setMode(mode) },
+                            ) {
+                                Text(mode.toString())
+                            }
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("加热")
+                    Switch(
+                        checked = state.heating == true,
+                        onCheckedChange = { controller.setHeat(it) },
+                        enabled = state.connected,
+                        modifier = Modifier.testTag("heat-switch"),
+                    )
+                    Text(
+                        if (state.heating == true) "开" else "关",
+                        modifier = Modifier.testTag("heat-value"),
+                    )
+                }
+            }
+        }
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text("波形序列", style = MaterialTheme.typography.titleMedium)
+                var strengthText by remember { mutableStateOf("30") }
+                var secondsText by remember { mutableStateOf("5") }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = strengthText,
+                        onValueChange = { strengthText = it },
+                        label = { Text("强度") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wave-strength-input"),
+                    )
+                    OutlinedTextField(
+                        value = secondsText,
+                        onValueChange = { secondsText = it },
+                        label = { Text("秒") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("wave-seconds-input"),
+                    )
+                }
+                Button(
+                    modifier = Modifier.testTag("wave-add-step"),
+                    onClick = {
+                        controller.addWaveStep(
+                            strengthText.toDoubleOrNull() ?: Double.NaN,
+                            secondsText.toDoubleOrNull() ?: Double.NaN,
+                        )
+                    },
+                ) {
+                    Text("添加步骤")
+                }
+                if (state.waveSteps.isEmpty()) {
+                    Text(
+                        "尚未添加步骤",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("wave-empty"),
+                    )
+                }
+                state.waveSteps.forEachIndexed { index, step ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "步骤 ${index + 1}：强度 ${step.strength.roundToInt()} · " +
+                                "${formatWaveSeconds(step.seconds)}s",
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("wave-step-$index"),
+                        )
+                        TextButton(
+                            modifier = Modifier.testTag("wave-remove-$index"),
+                            onClick = { controller.removeWaveStep(index) },
+                        ) {
+                            Text("删除")
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("循环")
+                    Switch(
+                        checked = state.waveLoop,
+                        onCheckedChange = controller::setWaveLoop,
+                        modifier = Modifier.testTag("wave-loop-switch"),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        modifier = Modifier.testTag("wave-play-button"),
+                        enabled = state.connected && state.waveSteps.isNotEmpty(),
+                        onClick = { controller.playWave() },
+                    ) {
+                        Text("播放波形")
+                    }
+                    OutlinedButton(
+                        modifier = Modifier.testTag("wave-stop-button"),
+                        enabled = state.connected,
+                        onClick = { controller.stopWave() },
+                    ) {
+                        Text("停止波形")
+                    }
+                }
+                Text(
+                    waveProgressText(state.wave),
+                    modifier = Modifier.testTag("wave-progress"),
+                )
             }
         }
     }

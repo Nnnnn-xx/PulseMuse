@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use pulsemuse_core::ffi_control::{
     intensity_to_device_level, read_device_selection, save_device_selection, AndroidControl,
-    BleError, BleStatus, BleTransport, ForegroundServiceHost,
+    BleError, BleStatus, BleTransport, ForegroundServiceHost, WaveStepInput,
 };
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
@@ -27,10 +27,13 @@ struct FakeTransport {
     last_address: Mutex<Option<Option<String>>>,
     last_name: Mutex<Option<String>>,
     vibrates: Mutex<Vec<(u8, bool)>>,
+    modes: Mutex<Vec<u8>>,
+    heats: Mutex<Vec<bool>>,
     stop_calls: AtomicUsize,
     disconnect_calls: AtomicUsize,
     connected: AtomicBool,
     fail_connect: AtomicBool,
+    fail_vibrate: AtomicBool,
     status: Mutex<Option<BleStatus>>,
 }
 
@@ -52,15 +55,20 @@ impl BleTransport for FakeTransport {
     }
 
     fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError> {
+        if self.fail_vibrate.load(Ordering::SeqCst) {
+            return Err(BleError::GattFailed("写入失败".into()));
+        }
         self.vibrates.lock().unwrap().push((level, fast));
         Ok(())
     }
 
-    fn set_mode(&self, _mode: u8) -> Result<(), BleError> {
+    fn set_mode(&self, mode: u8) -> Result<(), BleError> {
+        self.modes.lock().unwrap().push(mode);
         Ok(())
     }
 
-    fn heat(&self, _on: bool) -> Result<(), BleError> {
+    fn heat(&self, on: bool) -> Result<(), BleError> {
+        self.heats.lock().unwrap().push(on);
         Ok(())
     }
 
@@ -179,6 +187,76 @@ fn android_control_reports_connect_error_and_stays_disconnected() {
     assert!(!snapshot.connected);
     assert!(snapshot.error.unwrap().contains("未找到设备"));
     assert!(!foreground.active.load(Ordering::SeqCst));
+    control.shutdown();
+}
+
+#[test]
+fn android_control_supports_presets_heat_and_wave_progress() {
+    let transport = Arc::new(FakeTransport::default());
+    let foreground = Arc::new(FakeForeground::default());
+    let control = AndroidControl::new(transport.clone(), foreground, None, "TF-ROCK".into());
+    control
+        .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
+        .unwrap();
+    wait_until(|| control.snapshot().connected);
+
+    control.set_mode(7).unwrap();
+    control.set_heat(true).unwrap();
+    wait_until(|| transport.modes.lock().unwrap().as_slice() == [7]);
+    wait_until(|| transport.heats.lock().unwrap().as_slice() == [true]);
+    assert!(control.set_mode(0).is_err());
+    assert!(control.set_mode(11).is_err());
+
+    control
+        .start_wave(
+            vec![
+                WaveStepInput { strength: 30.0, seconds: 5.0 },
+                WaveStepInput { strength: 50.0, seconds: 10.0 },
+            ],
+            true,
+        )
+        .unwrap();
+    wait_until(|| control.snapshot().wave.active);
+    let wave = control.snapshot().wave;
+    assert!(wave.looping);
+    assert_eq!(wave.index, 1);
+    assert_eq!(wave.total, 2);
+    assert_eq!(wave.strength, 30.0);
+    assert_eq!(wave.duration, 15.0);
+    wait_until(|| transport.vibrates.lock().unwrap().contains(&(15, true)));
+
+    control.stop_wave().unwrap();
+    wait_until(|| transport.stop_calls.load(Ordering::SeqCst) >= 1);
+    wait_until(|| !control.snapshot().wave.active);
+
+    assert!(control
+        .start_wave(vec![WaveStepInput { strength: 101.0, seconds: 1.0 }], false)
+        .is_err());
+    assert!(control
+        .start_wave(vec![WaveStepInput { strength: 10.0, seconds: 0.0 }], false)
+        .is_err());
+    control.shutdown();
+}
+
+#[test]
+fn android_control_auto_reconnects_after_ble_disconnect() {
+    let transport = Arc::new(FakeTransport::default());
+    let foreground = Arc::new(FakeForeground::default());
+    let control = AndroidControl::new(transport.clone(), foreground, None, "TF-ROCK".into());
+    control
+        .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
+        .unwrap();
+    wait_until(|| control.snapshot().connected);
+    assert_eq!(transport.connect_calls.load(Ordering::SeqCst), 1);
+
+    transport.fail_vibrate.store(true, Ordering::SeqCst);
+    control.set_intensity(50).unwrap();
+    wait_until(|| !control.snapshot().connected);
+    assert!(control.snapshot().error.is_some());
+
+    transport.fail_vibrate.store(false, Ordering::SeqCst);
+    wait_until(|| control.snapshot().connected);
+    assert!(transport.connect_calls.load(Ordering::SeqCst) >= 2);
     control.shutdown();
 }
 
