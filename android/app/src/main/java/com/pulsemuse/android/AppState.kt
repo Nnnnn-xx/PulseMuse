@@ -227,12 +227,16 @@ class AppState(
         heartbeatError = null
         heartbeatJob?.cancel()
         heartbeatJob = null
-        if (sendStop && heartbeatSent) {
-            heartbeatSent = false
-            if (!device.state.soundOn && !device.state.wave.active) {
-                device.stop()
-            }
+        val hadSent = heartbeatSent
+        heartbeatSent = false
+        if (sendStop && hadSent && !device.state.soundOn && !device.state.wave.active) {
+            device.stop()
         }
+    }
+
+    fun stopDevice() {
+        stopHeartbeat(sendStop = false)
+        device.stop()
     }
 
     fun saveSharedSkill(sharedSkill: String) {

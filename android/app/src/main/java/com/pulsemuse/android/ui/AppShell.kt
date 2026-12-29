@@ -67,10 +67,7 @@ fun PulseMuseApp(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .clickable {
-                                        if (tab != AppTab.AI) state.stopHeartbeat()
-                                        selected = tab
-                                    }
+                                    .clickable { selected = tab }
                                     .testTag(tab.testTag),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -91,7 +88,12 @@ fun PulseMuseApp(
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding)) {
                 when (selected) {
-                    AppTab.CONTROL -> ControlScreen(state.device, permissions, soundPermissions)
+                    AppTab.CONTROL -> ControlScreen(
+                        controller = state.device,
+                        permissions = permissions,
+                        soundPermissions = soundPermissions,
+                        onStop = { state.stopDevice() },
+                    )
                     AppTab.AI -> AiScreen(state)
                     AppTab.SETTINGS -> SettingsScreen(state)
                 }

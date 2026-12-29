@@ -93,6 +93,7 @@ fun ControlScreen(
     permissions: BluetoothPermissionUi,
     soundPermissions: SoundPermissionUi,
     polling: Boolean = true,
+    onStop: () -> Unit = { controller.stop() },
 ) {
     val state = controller.state
     if (polling) {
@@ -292,7 +293,7 @@ fun ControlScreen(
                 Button(
                     modifier = Modifier.testTag("stop-button"),
                     enabled = state.connected,
-                    onClick = { controller.stop() },
+                    onClick = onStop,
                 ) {
                     Text("停止")
                 }

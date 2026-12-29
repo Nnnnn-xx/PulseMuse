@@ -459,7 +459,10 @@
   applyBtn.addEventListener("click", () => {
     send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
   });
-  stopBtn.addEventListener("click", () => send(() => api.stop()));
+  stopBtn.addEventListener("click", () => {
+    stopHeartbeat(false);
+    send(() => api.stop());
+  });
   heatToggle.addEventListener("change", () => {
     send(() => api.set_heat(heatToggle.checked));
   });
@@ -570,7 +573,6 @@
       panels[i].hidden = !selected;
     });
     if (focus) tabs[index].focus();
-    if (index !== 2) void stopHeartbeat();
     if (index === 2) {
       requestAnimationFrame(() => scrollAiToBottom());
     }
@@ -3487,6 +3489,7 @@
     aiHudStopBtn.disabled = true;
     try {
       hideAiError();
+      stopHeartbeat(false);
       await api.stop();
       aiControlState = { action: "stop", level: 0, seconds: 0 };
       aiHudHistory = [];

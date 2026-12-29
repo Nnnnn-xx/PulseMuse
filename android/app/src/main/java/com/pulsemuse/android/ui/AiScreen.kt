@@ -314,6 +314,7 @@ fun AiScreen(state: AppState) {
                             tables = ai.deviceHudTables,
                             history = waveHistory,
                             onCollapse = { hudExpanded = false },
+                            onStop = { state.stopDevice() },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = bottomBarHeight)

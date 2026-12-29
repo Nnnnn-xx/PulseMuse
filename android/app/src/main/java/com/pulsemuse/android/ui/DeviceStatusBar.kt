@@ -268,7 +268,8 @@ fun MiniDeviceStatusBar(
                         modifier = Modifier.fillMaxWidth().testTag("device-status-time"),
                     )
                 }
-                val pillColor = if (heartbeatError != null) {
+                val pillError = heartbeatError ?: if (heartbeatOn && !device.connected) "未连接设备" else null
+                val pillColor = if (pillError != null) {
                     MaterialTheme.colorScheme.error
                 } else if (heartbeatOn) {
                     MaterialTheme.colorScheme.primary
@@ -294,7 +295,7 @@ fun MiniDeviceStatusBar(
                                 .background(pillColor, CircleShape),
                         )
                         Text(
-                            heartbeatError?.let { "未连接" } ?: if (heartbeatOn) "心跳 $heartbeatLevel" else "心跳",
+                            pillError?.let { "未连接" } ?: if (heartbeatOn) "心跳 $heartbeatLevel" else "心跳",
                             style = MaterialTheme.typography.labelSmall,
                             color = pillColor,
                         )
@@ -312,6 +313,7 @@ fun FullDeviceStatusBar(
     history: WaveHistory,
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
+    onStop: () -> Unit = { controller.stop() },
 ) {
     val device = controller.state
     val view = deriveDeviceHudView(device)
@@ -339,7 +341,7 @@ fun FullDeviceStatusBar(
                     modifier = Modifier.weight(1f),
                 )
                 Button(
-                    onClick = { controller.stop() },
+                    onClick = onStop,
                     enabled = view.active,
                     modifier = Modifier.testTag("device-status-stop"),
                 ) {
