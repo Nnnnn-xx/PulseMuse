@@ -5,16 +5,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AppState
 import com.pulsemuse.core.AppTheme
@@ -64,6 +74,9 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
             when (group.title) {
                 "通用" -> ThemeSelector(state)
                 "模型配置" -> ModelConfigSection(state.ai)
+                "WebDAV 同步" -> WebDavSettings(state)
+                "控制规则" -> SkillSettings(state)
+                "系统提示词" -> SystemPromptSettings(state)
                 "关于" -> AboutDetails(state)
             }
         }
@@ -94,6 +107,226 @@ private fun ThemeSelector(state: AppState) {
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 4.dp),
             )
+        }
+    }
+}
+
+@Composable
+private fun WebDavSettings(state: AppState) {
+    var url by remember(state.syncSettings) { mutableStateOf(state.syncSettings.url) }
+    var username by remember(state.syncSettings) { mutableStateOf(state.syncSettings.username) }
+    var appPassword by remember(state.syncSettings) { mutableStateOf(state.syncSettings.appPassword) }
+    var syncPassword by remember(state.syncPassword) { mutableStateOf(state.syncPassword) }
+    var items by remember(state.syncSettings.items) { mutableStateOf(state.syncSettings.items) }
+
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("WebDAV URL") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("webdav-url"),
+        )
+        OutlinedTextField(
+            value = username,
+            onValueChange = { username = it },
+            label = { Text("用户名") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("webdav-username"),
+        )
+        OutlinedTextField(
+            value = appPassword,
+            onValueChange = { appPassword = it },
+            label = { Text("应用密码") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().testTag("webdav-app-password"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { state.saveSyncSettings(url, username, appPassword, items) },
+                modifier = Modifier.testTag("webdav-save"),
+            ) { Text("保存配置") }
+            Button(
+                onClick = { state.testConnection(url, username, appPassword) },
+                modifier = Modifier.testTag("webdav-test"),
+            ) { Text("测试连接") }
+        }
+        state.connectionStatus?.let {
+            Text(it, modifier = Modifier.testTag("webdav-connection-status"))
+        }
+        state.connectionError?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("webdav-connection-error"),
+            )
+        }
+        OutlinedTextField(
+            value = syncPassword,
+            onValueChange = { syncPassword = it },
+            label = { Text("同步密码") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().testTag("sync-password"),
+        )
+        Button(
+            onClick = { state.saveSyncPassword(syncPassword) },
+            modifier = Modifier.testTag("sync-password-save"),
+        ) { Text("保存同步密码") }
+
+        Text("同步项", style = MaterialTheme.typography.labelLarge)
+        SyncItemRow(
+            label = "Skill（共享控制规则 + 设备控制规则）",
+            checked = items.skill,
+            enabled = true,
+            testTag = "sync-item-skill",
+        ) { items = items.copy(skill = it) }
+        SyncItemRow(
+            label = "系统提示词",
+            checked = items.systemPrompt,
+            enabled = true,
+            testTag = "sync-item-system_prompt",
+        ) { items = items.copy(systemPrompt = it) }
+        SyncItemRow(
+            label = "人设卡（后续版本）",
+            checked = items.personas,
+            enabled = false,
+            testTag = "sync-item-personas",
+        ) {}
+        SyncItemRow(
+            label = "世界书（后续版本）",
+            checked = items.worldbooks,
+            enabled = false,
+            testTag = "sync-item-worldbooks",
+        ) {}
+        SyncItemRow(
+            label = "主角卡（后续版本）",
+            checked = items.userCards,
+            enabled = false,
+            testTag = "sync-item-user_cards",
+        ) {}
+        SyncItemRow(
+            label = "会话记录（后续版本）",
+            checked = items.sessions,
+            enabled = false,
+            testTag = "sync-item-sessions",
+        ) {}
+        SyncItemRow(
+            label = "模型配置（后续版本）",
+            checked = items.modelConfig,
+            enabled = false,
+            testTag = "sync-item-model_config",
+        ) {}
+
+        Button(
+            onClick = { state.syncNow() },
+            enabled = !state.syncing,
+            modifier = Modifier.testTag("sync-now"),
+        ) { Text(if (state.syncing) "同步中…" else "立即同步") }
+        state.syncStatus?.let {
+            Text(it, modifier = Modifier.testTag("sync-status"))
+        }
+        state.syncError?.let {
+            Text(
+                it,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("sync-error"),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncItemRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    testTag: String,
+    onChange: (Boolean) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onChange,
+            enabled = enabled,
+            modifier = Modifier.testTag(testTag),
+        )
+        Text(label, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun SkillSettings(state: AppState) {
+    var sharedSkill by remember(state.promptSettings) {
+        mutableStateOf(state.promptSettings.sharedSkill)
+    }
+    var skill by remember(state.promptSettings) {
+        mutableStateOf(state.promptSettings.skill)
+    }
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = sharedSkill,
+            onValueChange = { sharedSkill = it },
+            label = { Text("共享控制规则") },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("shared-skill-input"),
+        )
+        OutlinedTextField(
+            value = skill,
+            onValueChange = { skill = it },
+            label = { Text("设备控制规则（Skill）") },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).testTag("skill-input"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { state.saveSkill(sharedSkill, skill) },
+                modifier = Modifier.testTag("save-skill"),
+            ) { Text("保存控制规则") }
+            Button(
+                onClick = {
+                    state.resetSkill()
+                    sharedSkill = state.promptSettings.sharedSkill
+                    skill = state.promptSettings.skill
+                },
+                modifier = Modifier.testTag("reset-skill"),
+            ) { Text("恢复默认") }
+        }
+    }
+}
+
+@Composable
+private fun SystemPromptSettings(state: AppState) {
+    var systemPrompt by remember(state.promptSettings) {
+        mutableStateOf(state.promptSettings.systemPrompt)
+    }
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedTextField(
+            value = systemPrompt,
+            onValueChange = { systemPrompt = it },
+            label = { Text("系统提示词") },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp).testTag("system-prompt-input"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { state.saveSystemPrompt(systemPrompt) },
+                modifier = Modifier.testTag("save-system-prompt"),
+            ) { Text("保存系统提示词") }
+            Button(
+                onClick = {
+                    state.resetSystemPrompt()
+                    systemPrompt = state.promptSettings.systemPrompt
+                },
+                modifier = Modifier.testTag("reset-system-prompt"),
+            ) { Text("恢复默认") }
         }
     }
 }

@@ -831,9 +831,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_load_config_json(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_read_prompt_settings(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_read_sync_settings(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_func_read_theme(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_save_skill(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_save_sync_settings(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_save_system_prompt(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_func_set_theme(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_sync_now(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_test_webdav_connection(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_update_config_json(
     ): Int
@@ -1067,10 +1081,24 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_load_config_json(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_read_prompt_settings(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_read_sync_settings(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_read_theme(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_save_skill(`dataDir`: RustBuffer.ByValue,`sharedSkill`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_save_sync_settings(`dataDir`: RustBuffer.ByValue,`settings`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_save_system_prompt(`dataDir`: RustBuffer.ByValue,`systemPrompt`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_func_set_theme(`dataDir`: RustBuffer.ByValue,`theme`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_sync_now(`dataDir`: RustBuffer.ByValue,`syncPassword`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_test_webdav_connection(`url`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`appPassword`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_update_config_json(`dataDir`: RustBuffer.ByValue,`patchJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_read_device_selection(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1210,10 +1238,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_load_config_json() and 0xFFFF) != 54947) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_read_prompt_settings() and 0xFFFF) != 7739) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_read_sync_settings() and 0xFFFF) != 51763) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_func_read_theme() and 0xFFFF) != 57347) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_skill() and 0xFFFF) != 27639) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_sync_settings() and 0xFFFF) != 49854) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_system_prompt() and 0xFFFF) != 37576) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_func_set_theme() and 0xFFFF) != 62686) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_sync_now() and 0xFFFF) != 62070) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_test_webdav_connection() and 0xFFFF) != 38525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_update_config_json() and 0xFFFF) != 9832) {
@@ -4498,6 +4547,67 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
 
 
 
+/**
+ * 设置页展示的 Skill 与系统提示词内容及内置默认值。
+ */
+data class PromptSettings (
+    var `sharedSkill`: kotlin.String
+    , 
+    var `skill`: kotlin.String
+    , 
+    var `systemPrompt`: kotlin.String
+    , 
+    var `defaultSharedSkill`: kotlin.String
+    , 
+    var `defaultSkill`: kotlin.String
+    , 
+    var `defaultSystemPrompt`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSettings> {
+    override fun read(buf: ByteBuffer): PromptSettings {
+        return PromptSettings(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: PromptSettings) = (
+            FfiConverterString.allocationSize(value.`sharedSkill`) +
+            FfiConverterString.allocationSize(value.`skill`) +
+            FfiConverterString.allocationSize(value.`systemPrompt`) +
+            FfiConverterString.allocationSize(value.`defaultSharedSkill`) +
+            FfiConverterString.allocationSize(value.`defaultSkill`) +
+            FfiConverterString.allocationSize(value.`defaultSystemPrompt`)
+    )
+
+    override fun write(value: PromptSettings, buf: ByteBuffer) {
+            FfiConverterString.write(value.`sharedSkill`, buf)
+            FfiConverterString.write(value.`skill`, buf)
+            FfiConverterString.write(value.`systemPrompt`, buf)
+            FfiConverterString.write(value.`defaultSharedSkill`, buf)
+            FfiConverterString.write(value.`defaultSkill`, buf)
+            FfiConverterString.write(value.`defaultSystemPrompt`, buf)
+    }
+}
+
+
+
 data class SavedDevice (
     var `address`: kotlin.String?
     , 
@@ -4584,6 +4694,184 @@ public object FfiConverterTypeSoundSnapshot: FfiConverterRustBuffer<SoundSnapsho
             FfiConverterString.write(value.`device`, buf)
             FfiConverterOptionalString.write(value.`error`, buf)
             FfiConverterBoolean.write(value.`running`, buf)
+    }
+}
+
+
+
+/**
+ * 可单独勾选的同步项；当前步骤实现 Skill 与系统提示词，其余项留给后续步骤。
+ */
+data class SyncItems (
+    var `skill`: kotlin.Boolean
+    , 
+    var `systemPrompt`: kotlin.Boolean
+    , 
+    var `personas`: kotlin.Boolean
+    , 
+    var `worldbooks`: kotlin.Boolean
+    , 
+    var `userCards`: kotlin.Boolean
+    , 
+    var `sessions`: kotlin.Boolean
+    , 
+    var `modelConfig`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncItems: FfiConverterRustBuffer<SyncItems> {
+    override fun read(buf: ByteBuffer): SyncItems {
+        return SyncItems(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncItems) = (
+            FfiConverterBoolean.allocationSize(value.`skill`) +
+            FfiConverterBoolean.allocationSize(value.`systemPrompt`) +
+            FfiConverterBoolean.allocationSize(value.`personas`) +
+            FfiConverterBoolean.allocationSize(value.`worldbooks`) +
+            FfiConverterBoolean.allocationSize(value.`userCards`) +
+            FfiConverterBoolean.allocationSize(value.`sessions`) +
+            FfiConverterBoolean.allocationSize(value.`modelConfig`)
+    )
+
+    override fun write(value: SyncItems, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`skill`, buf)
+            FfiConverterBoolean.write(value.`systemPrompt`, buf)
+            FfiConverterBoolean.write(value.`personas`, buf)
+            FfiConverterBoolean.write(value.`worldbooks`, buf)
+            FfiConverterBoolean.write(value.`userCards`, buf)
+            FfiConverterBoolean.write(value.`sessions`, buf)
+            FfiConverterBoolean.write(value.`modelConfig`, buf)
+    }
+}
+
+
+
+/**
+ * 一次同步的结果摘要，供设置页展示。
+ */
+data class SyncResult (
+    var `pushed`: List<kotlin.String>
+    , 
+    var `pulled`: List<kotlin.String>
+    , 
+    var `conflicts`: List<kotlin.String>
+    , 
+    var `deletedLocal`: List<kotlin.String>
+    , 
+    var `deletedRemote`: List<kotlin.String>
+    , 
+    var `message`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncResult: FfiConverterRustBuffer<SyncResult> {
+    override fun read(buf: ByteBuffer): SyncResult {
+        return SyncResult(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncResult) = (
+            FfiConverterSequenceString.allocationSize(value.`pushed`) +
+            FfiConverterSequenceString.allocationSize(value.`pulled`) +
+            FfiConverterSequenceString.allocationSize(value.`conflicts`) +
+            FfiConverterSequenceString.allocationSize(value.`deletedLocal`) +
+            FfiConverterSequenceString.allocationSize(value.`deletedRemote`) +
+            FfiConverterString.allocationSize(value.`message`)
+    )
+
+    override fun write(value: SyncResult, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`pushed`, buf)
+            FfiConverterSequenceString.write(value.`pulled`, buf)
+            FfiConverterSequenceString.write(value.`conflicts`, buf)
+            FfiConverterSequenceString.write(value.`deletedLocal`, buf)
+            FfiConverterSequenceString.write(value.`deletedRemote`, buf)
+            FfiConverterString.write(value.`message`, buf)
+    }
+}
+
+
+
+/**
+ * WebDAV 配置（不含同步密码；同步密码由 Android 安全存储保存）。
+ */
+data class SyncSettings (
+    var `url`: kotlin.String
+    , 
+    var `username`: kotlin.String
+    , 
+    var `appPassword`: kotlin.String
+    , 
+    var `items`: SyncItems
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeSyncSettings: FfiConverterRustBuffer<SyncSettings> {
+    override fun read(buf: ByteBuffer): SyncSettings {
+        return SyncSettings(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeSyncItems.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: SyncSettings) = (
+            FfiConverterString.allocationSize(value.`url`) +
+            FfiConverterString.allocationSize(value.`username`) +
+            FfiConverterString.allocationSize(value.`appPassword`) +
+            FfiConverterTypeSyncItems.allocationSize(value.`items`)
+    )
+
+    override fun write(value: SyncSettings, buf: ByteBuffer) {
+            FfiConverterString.write(value.`url`, buf)
+            FfiConverterString.write(value.`username`, buf)
+            FfiConverterString.write(value.`appPassword`, buf)
+            FfiConverterTypeSyncItems.write(value.`items`, buf)
     }
 }
 
@@ -4986,6 +5274,14 @@ sealed class CoreException: kotlin.Exception() {
             get() = "v1=${ v1 }"
     }
     
+    class Sync(
+        
+        val `detail`: kotlin.String
+        ) : CoreException() {
+        override val message
+            get() = "detail=${ `detail` }"
+    }
+    
 
     
 
@@ -5010,6 +5306,9 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
             3 -> CoreException.Ai(
                 FfiConverterString.read(buf),
                 )
+            4 -> CoreException.Sync(
+                FfiConverterString.read(buf),
+                )
             else -> throw RuntimeException("invalid error enum value, something is very wrong!!")
         }
     }
@@ -5029,6 +5328,11 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
                 4UL
                 + FfiConverterString.allocationSize(value.v1)
             )
+            is CoreException.Sync -> (
+                // Add the size for the Int that specifies the variant plus the size needed for all fields
+                4UL
+                + FfiConverterString.allocationSize(value.`detail`)
+            )
         }
     }
 
@@ -5045,6 +5349,11 @@ public object FfiConverterTypeCoreError : FfiConverterRustBuffer<CoreException> 
             is CoreException.Ai -> {
                 buf.putInt(3)
                 FfiConverterString.write(value.v1, buf)
+                Unit
+            }
+            is CoreException.Sync -> {
+                buf.putInt(4)
+                FfiConverterString.write(value.`detail`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }
@@ -5385,6 +5694,34 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
     
 
         /**
+         * 读取当前生效的 Skill 与系统提示词，以及内置默认值。
+         */ fun `readPromptSettings`(`dataDir`: kotlin.String): PromptSettings {
+            return FfiConverterTypePromptSettings.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_read_prompt_settings(
+    
+        
+        FfiConverterString.lower(`dataDir`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 读取 WebDAV 同步设置（不含同步密码）。
+         */ fun `readSyncSettings`(`dataDir`: kotlin.String): SyncSettings {
+            return FfiConverterTypeSyncSettings.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_read_sync_settings(
+    
+        
+        FfiConverterString.lower(`dataDir`),_status)
+}
+    )
+    }
+    
+
+        /**
          * Read the persisted interface theme; defaults to following the system.
          */ fun `readTheme`(`dataDir`: kotlin.String): AppTheme {
             return FfiConverterTypeAppTheme.lift(
@@ -5396,6 +5733,52 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
 }
     )
     }
+    
+
+        /**
+         * 保存共享控制规则与设备控制规则；两者都为空表示恢复默认（同步删除标记）。
+         */
+    @Throws(CoreException::class) fun `saveSkill`(`dataDir`: kotlin.String, `sharedSkill`: kotlin.String, `skill`: kotlin.String)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_save_skill(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`sharedSkill`),
+        FfiConverterString.lower(`skill`),_status)
+}
+    
+    
+
+        /**
+         * 保存 WebDAV 同步设置；同步密码由 Android 安全存储单独保存。
+         */
+    @Throws(CoreException::class) fun `saveSyncSettings`(`dataDir`: kotlin.String, `settings`: SyncSettings)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_save_sync_settings(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterTypeSyncSettings.lower(`settings`),_status)
+}
+    
+    
+
+        /**
+         * 保存系统提示词；空字符串表示恢复默认（同步删除标记）。
+         */
+    @Throws(CoreException::class) fun `saveSystemPrompt`(`dataDir`: kotlin.String, `systemPrompt`: kotlin.String)
+        = 
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_save_system_prompt(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`systemPrompt`),_status)
+}
+    
     
 
         /**
@@ -5411,6 +5794,39 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         FfiConverterTypeAppTheme.lower(`theme`),_status)
 }
     
+    
+
+        /**
+         * 使用配置中的 WebDAV 设置与传入的同步密码执行一次同步。
+         */
+    @Throws(CoreException::class) fun `syncNow`(`dataDir`: kotlin.String, `syncPassword`: kotlin.String): SyncResult {
+            return FfiConverterTypeSyncResult.lift(
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_sync_now(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`syncPassword`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 测试 WebDAV 地址与凭据。
+         */
+    @Throws(CoreException::class) fun `testWebdavConnection`(`url`: kotlin.String, `username`: kotlin.String, `appPassword`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_test_webdav_connection(
+    
+        
+        FfiConverterString.lower(`url`),
+        FfiConverterString.lower(`username`),
+        FfiConverterString.lower(`appPassword`),_status)
+}
+    )
+    }
     
 
         /**

@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.pulsemuse.android.ble.AndroidBleTransport
+import com.pulsemuse.android.core.KeystoreSecureStorage
 import com.pulsemuse.android.core.UniffiCoreBridge
 import com.pulsemuse.android.core.UniffiDeviceControlBridge
 import com.pulsemuse.android.service.AndroidForegroundServiceHost
@@ -16,6 +17,7 @@ import com.pulsemuse.android.ui.rememberSoundPermissionUi
 import com.pulsemuse.core.AndroidControl
 
 class MainActivity : ComponentActivity() {
+    private lateinit var state: AppState
     private lateinit var deviceController: DeviceController
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,7 +38,8 @@ class MainActivity : ComponentActivity() {
         )
         DeviceControlRuntime.stopAction = { deviceController.stop() }
         DeviceControlRuntime.statusProvider = { deviceController.statusSummary() }
-        val state = AppState(coreBridge, deviceController)
+        state = AppState(coreBridge, deviceController, KeystoreSecureStorage(this))
+        state.onAppStart()
         setContent {
             val permissions = rememberBluetoothPermissionUi()
             val soundPermissions = rememberSoundPermissionUi()
@@ -45,6 +48,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        state.onAppExit()
         if (isFinishing) {
             DeviceControlRuntime.stopAction = null
             DeviceControlRuntime.statusProvider = null
