@@ -86,6 +86,20 @@ class AiStateTest {
     }
 
     @Test
+    fun controlAppliedEventRefreshesDeviceState() {
+        val bridge = FakeCoreBridge()
+        var refreshes = 0
+        val state = AiState(bridge) { refreshes++ }
+        state.createDefaultSession()
+
+        bridge.ai.emit(
+            """{"type":"control_applied","session_id":1,"request_id":"r1","action":"vibrate","result":{"ok":true}}""",
+        )
+
+        assertEquals(1, refreshes)
+    }
+
+    @Test
     fun fetchModelsFailureShowsError() {
         val bridge = FakeCoreBridge()
         val state = AiState(bridge)

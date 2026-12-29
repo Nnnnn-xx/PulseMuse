@@ -280,8 +280,8 @@ impl AiService {
 
     /// 把模型返回的工具调用交给共享工具层执行；任何失败都转成模型可读的工具结果文本。
     ///
-    /// 会产生震动的工具（vibrate/wave/stop）只校验并排队，等最终回复显示后再由前端确认执行；
-    /// 只读记忆表工具与 get_status 仍立即执行，便于模型继续推理。
+    /// 控制工具（vibrate/wave/stop）在触发它们的剧情段之后立即执行并发出 `ControlApplied`，
+    /// 不等待整条回复结束；只读记忆表工具与 get_status 同样立即执行，便于模型继续推理。
     pub(super) fn execute_tool_call(
         &self,
         session_id: i64,

@@ -149,6 +149,7 @@ class FakeAiBridge : AiBridge {
     var stateText: String = defaultState()
     var messagesJson: String = """{"session_id":1,"messages":[]}"""
     var assistantReply: String = "你好，世界"
+    var assistantHasControl: Boolean = false
     var fetchedModels: List<String> = listOf("model-a", "model-b")
     var failFetch: Boolean = false
     var failSaveProvider: Boolean = false
@@ -621,7 +622,7 @@ class FakeAiBridge : AiBridge {
                 .put("role", "assistant")
                 .put("content", assistantReply)
                 .put("is_opening", false)
-                .put("has_control", false),
+                .put("has_control", assistantHasControl),
         )
         root.put("messages", messages)
         messagesJson = root.toString()

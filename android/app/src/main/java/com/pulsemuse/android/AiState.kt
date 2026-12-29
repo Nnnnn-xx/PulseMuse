@@ -207,7 +207,10 @@ internal fun coreErrorMessage(error: CoreException, fallback: String): String = 
 }
 
 /** AI 模型配置与单会话聊天状态；所有持久化与流式生成都经由 Rust 核心。 */
-class AiState(private val bridge: CoreBridge) {
+class AiState(
+    private val bridge: CoreBridge,
+    private val onControlApplied: () -> Unit = {},
+) {
     private val ai: AiBridge = bridge.createAi { eventJson -> handleEvent(eventJson) }
     private var requestCounter = 0L
 
@@ -580,6 +583,9 @@ class AiState(private val bridge: CoreBridge) {
                 }
                 "done" -> {
                     streamingText = event.optString("content")
+                }
+                "control_applied" -> {
+                    onControlApplied()
                 }
                 "error" -> {
                     chatError = event.optString("message").ifBlank { "生成失败" }

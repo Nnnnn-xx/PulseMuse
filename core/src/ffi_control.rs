@@ -13,7 +13,8 @@ use serde_json::Value;
 
 use crate::control::ControlCore;
 use crate::device::{
-    DeviceKind, DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport,
+    Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceLink, DeviceSelection,
+    DeviceStatus, DeviceTransport,
 };
 use crate::platform::PlatformCapabilities;
 use crate::sound::{level_from_rms, SoundCapture as CoreSoundCapture, SoundSnapshot};
@@ -448,6 +449,24 @@ impl AndroidControl {
 
     pub fn shutdown(&self) {
         self.core.shutdown();
+    }
+}
+
+impl Device for AndroidControl {
+    fn capabilities(&self) -> DeviceCapabilities {
+        self.core.capabilities()
+    }
+
+    fn is_connected(&self) -> bool {
+        self.core.is_connected()
+    }
+
+    fn execute(&self, action: DeviceAction) -> Result<(), String> {
+        self.core.execute(action)
+    }
+
+    fn status(&self) -> Result<Value, String> {
+        self.core.status()
     }
 }
 
