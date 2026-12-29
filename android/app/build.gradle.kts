@@ -1,6 +1,41 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Release signing is read from environment variables or a gitignored
+// android/keystore.properties file. Without either, release builds fall back
+// to the debug key so local sideload builds still produce an installable APK.
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.isFile) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+
+fun releaseSigningValue(envName: String, propertyName: String): String? =
+    System.getenv(envName)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(propertyName)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFile = releaseSigningValue("PULSEMUSE_KEYSTORE_FILE", "storeFile")
+val releaseStorePassword = releaseSigningValue("PULSEMUSE_KEYSTORE_PASSWORD", "storePassword")
+val releaseKeyAlias = releaseSigningValue("PULSEMUSE_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = releaseSigningValue("PULSEMUSE_KEY_PASSWORD", "keyPassword")
+val releaseSigningValues = listOf(
+    releaseStoreFile,
+    releaseStorePassword,
+    releaseKeyAlias,
+    releaseKeyPassword,
+)
+val hasReleaseSigning = releaseSigningValues.all { it != null }
+if (releaseSigningValues.any { it != null } && !hasReleaseSigning) {
+    throw GradleException(
+        "Incomplete release signing configuration. Set all of PULSEMUSE_KEYSTORE_FILE, " +
+            "PULSEMUSE_KEYSTORE_PASSWORD, PULSEMUSE_KEY_ALIAS, PULSEMUSE_KEY_PASSWORD " +
+            "or storeFile/storePassword/keyAlias/keyPassword in android/keystore.properties.",
+    )
 }
 
 android {
@@ -19,9 +54,25 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
