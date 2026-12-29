@@ -39,7 +39,7 @@ class AppState(
 
     val configPath: String = bridge.configPath()
 
-    val ai: AiState = AiState(bridge)
+    val ai: AiState = AiState(bridge) { device.refresh() }
     var syncSettings: SyncSettings by mutableStateOf(bridge.readSyncSettings())
         private set
 

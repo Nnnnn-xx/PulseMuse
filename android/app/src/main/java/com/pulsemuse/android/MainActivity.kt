@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
         val soundCapture = AndroidSoundCapture(applicationContext)
         val saved = coreBridge.readDeviceSelection()
         val control = AndroidControl(transport, host, soundCapture, saved.address, saved.name)
+        coreBridge.attachControl(control)
         deviceController = DeviceController(
             bridge = UniffiDeviceControlBridge(control),
             scanner = transport,
