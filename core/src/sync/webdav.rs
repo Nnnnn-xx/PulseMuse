@@ -15,6 +15,33 @@ pub trait WebDav {
     fn put(&self, path: &str, bytes: &[u8]) -> Result<(), String>;
     /// 创建目录；目录已存在视为成功。
     fn mkcol(&self, path: &str) -> Result<(), String>;
+    /// 列出目录下的文件名（不含子目录）；目录不存在返回空列表。
+    fn list(&self, path: &str) -> Result<Vec<String>, String>;
+}
+
+fn extract_hrefs(xml: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(pos) = rest.find('<') {
+        rest = &rest[pos + 1..];
+        let Some(end) = rest.find('>') else {
+            break;
+        };
+        let tag = rest[..end].trim().to_ascii_lowercase();
+        if tag == "href" || tag == "d:href" {
+            let after = &rest[end + 1..];
+            if let Some(close) = after.find('<') {
+                let value = after[..close].trim();
+                if !value.is_empty() {
+                    out.push(value.to_string());
+                }
+                rest = &after[close..];
+                continue;
+            }
+        }
+        rest = &rest[end + 1..];
+    }
+    out
 }
 
 fn run<F, T>(future: F) -> Result<T, String>
@@ -169,6 +196,45 @@ impl WebDav for HttpWebDavClient {
             } else {
                 Err(status_error(status))
             }
+        })
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<String>, String> {
+        run(async {
+            let propfind = Method::from_bytes(b"PROPFIND")
+                .map_err(|e| format!("WebDAV 方法无效：{e}"))?;
+            let response = self
+                .request(propfind, path)
+                .header("Depth", "1")
+                .send()
+                .await
+                .map_err(|e| format!("WebDAV 请求失败：{e}"))?;
+            let status = response.status();
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Ok(Vec::new());
+            }
+            if !status.is_success() {
+                return Err(status_error(status));
+            }
+            let body = response
+                .text()
+                .await
+                .map_err(|e| format!("读取 WebDAV 目录失败：{e}"))?;
+            let dir_name = path.trim_matches('/');
+            let mut names = Vec::new();
+            for href in extract_hrefs(&body) {
+                let trimmed = href.trim_end_matches('/');
+                let Some(name) = trimmed.rsplit('/').next() else {
+                    continue;
+                };
+                if name.is_empty() || name == dir_name || !name.ends_with(".enc") {
+                    continue;
+                }
+                if !names.iter().any(|existing| existing == name) {
+                    names.push(name.to_string());
+                }
+            }
+            Ok(names)
         })
     }
 }

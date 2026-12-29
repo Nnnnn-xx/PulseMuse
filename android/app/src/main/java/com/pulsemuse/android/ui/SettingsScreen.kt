@@ -194,23 +194,23 @@ private fun WebDavSettings(state: AppState) {
             testTag = "sync-item-system_prompt",
         ) { items = items.copy(systemPrompt = it) }
         SyncItemRow(
-            label = "人设卡（后续版本）",
+            label = "人设卡",
             checked = items.personas,
-            enabled = false,
+            enabled = true,
             testTag = "sync-item-personas",
-        ) {}
+        ) { items = items.copy(personas = it) }
         SyncItemRow(
-            label = "世界书（后续版本）",
+            label = "世界书",
             checked = items.worldbooks,
-            enabled = false,
+            enabled = true,
             testTag = "sync-item-worldbooks",
-        ) {}
+        ) { items = items.copy(worldbooks = it) }
         SyncItemRow(
-            label = "主角卡（后续版本）",
+            label = "主角卡",
             checked = items.userCards,
-            enabled = false,
+            enabled = true,
             testTag = "sync-item-user_cards",
-        ) {}
+        ) { items = items.copy(userCards = it) }
         SyncItemRow(
             label = "会话记录（后续版本）",
             checked = items.sessions,
@@ -218,11 +218,11 @@ private fun WebDavSettings(state: AppState) {
             testTag = "sync-item-sessions",
         ) {}
         SyncItemRow(
-            label = "模型配置（后续版本）",
+            label = "模型配置",
             checked = items.modelConfig,
-            enabled = false,
+            enabled = true,
             testTag = "sync-item-model_config",
-        ) {}
+        ) { items = items.copy(modelConfig = it) }
 
         Button(
             onClick = { state.syncNow() },
