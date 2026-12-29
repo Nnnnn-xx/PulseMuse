@@ -1,8 +1,6 @@
 package com.pulsemuse.android.ui
 
-import android.widget.Toast
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -27,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AppState
@@ -44,7 +41,6 @@ private fun AppTab.icon(): ImageVector = when (this) {
     AppTab.SETTINGS -> Icons.Outlined.Settings
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PulseMuseApp(
     state: AppState,
@@ -55,7 +51,6 @@ fun PulseMuseApp(
         var selected by rememberSaveable { mutableStateOf(AppTab.CONTROL) }
         Scaffold(
             bottomBar = {
-                val context = LocalContext.current
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -72,12 +67,7 @@ fun PulseMuseApp(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxHeight()
-                                    .combinedClickable(
-                                        onClick = { selected = tab },
-                                        onLongClick = {
-                                            Toast.makeText(context, tab.label, Toast.LENGTH_SHORT).show()
-                                        },
-                                    )
+                                    .clickable { selected = tab }
                                     .testTag(tab.testTag),
                                 contentAlignment = Alignment.Center,
                             ) {
