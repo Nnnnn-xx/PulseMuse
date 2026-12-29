@@ -1,0 +1,320 @@
+package com.pulsemuse.android.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.pulsemuse.android.AiSnapshot
+import com.pulsemuse.android.AiState
+import com.pulsemuse.android.ProviderConfig
+import kotlinx.coroutines.launch
+
+private val EFFORT_OPTIONS = listOf(
+    "none" to "无",
+    "low" to "低",
+    "medium" to "中",
+    "high" to "高",
+)
+
+@Composable
+fun ModelConfigSection(ai: AiState) {
+    val snapshot = ai.snapshot
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingProvider by remember { mutableStateOf<ProviderConfig?>(null) }
+
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        ai.configError?.let { error ->
+            Text(
+                error,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("model-config-error"),
+            )
+        }
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "供应商",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { showAddDialog = true },
+                modifier = Modifier.testTag("provider-add"),
+            ) {
+                Text("添加供应商")
+            }
+        }
+        if (snapshot.providers.isEmpty()) {
+            Text("尚未添加供应商", style = MaterialTheme.typography.bodySmall)
+        }
+        snapshot.providers.forEach { provider ->
+            Card(modifier = Modifier.fillMaxWidth().testTag("provider-${provider.id}")) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(provider.name, style = MaterialTheme.typography.titleSmall)
+                    Text(provider.baseUrl, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = { editingProvider = provider },
+                            modifier = Modifier.testTag("provider-edit-${provider.id}"),
+                        ) {
+                            Text("编辑")
+                        }
+                        TextButton(
+                            onClick = { ai.deleteProvider(provider.id) },
+                            modifier = Modifier.testTag("provider-delete-${provider.id}"),
+                        ) {
+                            Text("删除")
+                        }
+                    }
+                }
+            }
+        }
+
+        Text("模型列表", style = MaterialTheme.typography.labelLarge)
+        if (snapshot.models.isEmpty()) {
+            Text("尚未勾选模型", style = MaterialTheme.typography.bodySmall)
+        }
+        snapshot.models.forEach { model ->
+            Row(
+                modifier = Modifier.fillMaxWidth().testTag("model-${model.id}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(model.model, style = MaterialTheme.typography.bodyMedium)
+                    Text(model.providerName, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton(
+                    onClick = { ai.removeModel(model.id) },
+                    modifier = Modifier.testTag("model-remove-${model.id}"),
+                ) {
+                    Text("移除")
+                }
+            }
+        }
+
+        Text("角色模型", style = MaterialTheme.typography.labelLarge)
+        RoleRow(ai, "chat", "主对话", snapshot)
+        RoleRow(ai, "memory", "记忆整理", snapshot)
+        RoleRow(ai, "assist", "辅助写卡", snapshot)
+    }
+
+    if (showAddDialog) {
+        ProviderEditor(ai, provider = null, onDismiss = { showAddDialog = false })
+    }
+    editingProvider?.let { provider ->
+        ProviderEditor(ai, provider = provider, onDismiss = { editingProvider = null })
+    }
+}
+
+@Composable
+private fun RoleRow(ai: AiState, key: String, label: String, snapshot: AiSnapshot) {
+    val selection = snapshot.roles.role(key)
+    val selectedModel = snapshot.models.firstOrNull { it.id == selection.modelId }
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag("role-$key"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                modifier = Modifier.testTag("role-model-$key"),
+            ) {
+                Text(selectedModel?.model ?: "未选择模型")
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuItem(
+                    text = { Text("未选择模型") },
+                    onClick = {
+                        expanded = false
+                        ai.setRole(key, null, selection.reasoningEffort)
+                    },
+                    modifier = Modifier.testTag("role-model-option-$key-none"),
+                )
+                snapshot.models.forEach { model ->
+                    DropdownMenuItem(
+                        text = { Text(model.model) },
+                        onClick = {
+                            expanded = false
+                            ai.setRole(key, model.id, selection.reasoningEffort)
+                        },
+                        modifier = Modifier.testTag("role-model-option-$key-${model.id}"),
+                    )
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            EFFORT_OPTIONS.forEach { (effort, effortLabel) ->
+                FilterChip(
+                    selected = selection.reasoningEffort == effort,
+                    onClick = { ai.setRole(key, selection.modelId, effort) },
+                    label = { Text(effortLabel) },
+                    modifier = Modifier.testTag("role-effort-$key-$effort"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: () -> Unit) {
+    var name by remember(provider) { mutableStateOf(provider?.name ?: "") }
+    var baseUrl by remember(provider) { mutableStateOf(provider?.baseUrl ?: "") }
+    var apiKey by remember(provider) { mutableStateOf(provider?.apiKey ?: "") }
+    var fetchedModels by remember(provider) { mutableStateOf<List<String>>(emptyList()) }
+    var checkedModels by remember(provider) { mutableStateOf<Set<String>>(emptySet()) }
+    var fetching by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val existingModels = remember(provider, ai.snapshot.models) {
+        ai.snapshot.models
+            .filter { it.providerId == provider?.id }
+            .map { it.model }
+            .toSet()
+    }
+
+    Card(modifier = Modifier.fillMaxWidth().testTag("provider-editor")) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                if (provider == null) "添加供应商" else "编辑供应商",
+                style = MaterialTheme.typography.titleSmall,
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = { Text("名称") },
+                modifier = Modifier.fillMaxWidth().testTag("provider-name"),
+            )
+            OutlinedTextField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                label = { Text("Base URL") },
+                modifier = Modifier.fillMaxWidth().testTag("provider-base-url"),
+            )
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = { Text("API Key") },
+                modifier = Modifier.fillMaxWidth().testTag("provider-api-key"),
+            )
+            Button(
+                onClick = {
+                    fetching = true
+                    scope.launch {
+                        val models = ai.fetchModels(baseUrl.trim(), apiKey.trim())
+                        fetching = false
+                        if (models != null) {
+                            fetchedModels = models
+                            checkedModels = existingModels.intersect(models.toSet())
+                        }
+                    }
+                },
+                enabled = !fetching && baseUrl.isNotBlank(),
+                modifier = Modifier.testTag("provider-fetch-models"),
+            ) {
+                Text(if (fetching) "获取中…" else "获取模型")
+            }
+            ai.fetchError?.let { error ->
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("provider-fetch-error"),
+                )
+            }
+            if (fetchedModels.isNotEmpty()) {
+                Text("勾选要加入模型列表的模型", style = MaterialTheme.typography.labelMedium)
+                Column {
+                    fetchedModels.forEach { model ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = model in checkedModels,
+                                onCheckedChange = { checked ->
+                                    checkedModels = if (checked) {
+                                        checkedModels + model
+                                    } else {
+                                        checkedModels - model
+                                    }
+                                },
+                                modifier = Modifier.testTag("provider-model-$model"),
+                            )
+                            Text(model, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+            ai.configError?.let { error ->
+                Text(
+                    error,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("provider-save-error"),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        val saved = ai.saveProvider(
+                            provider?.id,
+                            name.trim(),
+                            baseUrl.trim(),
+                            apiKey.trim(),
+                            checkedModels.toList(),
+                        )
+                        if (saved) {
+                            if (fetchedModels.isNotEmpty() && provider != null) {
+                                ai.snapshot.models
+                                    .filter {
+                                        it.providerId == provider.id &&
+                                            it.model !in checkedModels
+                                    }
+                                    .forEach { ai.removeModel(it.id) }
+                            }
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.testTag("provider-save"),
+                ) {
+                    Text("保存")
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("provider-cancel"),
+                ) {
+                    Text("取消")
+                }
+            }
+        }
+    }
+}

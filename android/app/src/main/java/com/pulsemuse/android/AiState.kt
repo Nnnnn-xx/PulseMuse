@@ -1,0 +1,405 @@
+package com.pulsemuse.android
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.pulsemuse.android.core.AiBridge
+import com.pulsemuse.android.core.CoreBridge
+import com.pulsemuse.core.CoreException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class ProviderConfig(
+    val id: Long,
+    val name: String,
+    val baseUrl: String,
+    val apiKey: String,
+)
+
+data class ModelConfigEntry(
+    val id: Long,
+    val providerId: Long,
+    val model: String,
+    val providerName: String,
+)
+
+data class RoleConfig(
+    val modelId: Long?,
+    val reasoningEffort: String,
+)
+
+data class RoleAssignments(
+    val chat: RoleConfig,
+    val memory: RoleConfig,
+    val assist: RoleConfig,
+) {
+    fun role(key: String): RoleConfig = when (key) {
+        "chat" -> chat
+        "memory" -> memory
+        else -> assist
+    }
+}
+
+data class PersonaSummary(
+    val id: Long,
+    val name: String,
+    val content: String,
+    val opening: String,
+)
+
+data class UserCardSummary(
+    val id: Long,
+    val name: String,
+    val content: String,
+)
+
+data class SessionSummary(
+    val id: Long,
+    val name: String,
+)
+
+data class AiSnapshot(
+    val providers: List<ProviderConfig> = emptyList(),
+    val models: List<ModelConfigEntry> = emptyList(),
+    val roles: RoleAssignments = RoleAssignments(
+        chat = RoleConfig(null, "low"),
+        memory = RoleConfig(null, "none"),
+        assist = RoleConfig(null, "low"),
+    ),
+    val personas: List<PersonaSummary> = emptyList(),
+    val userCards: List<UserCardSummary> = emptyList(),
+    val sessions: List<SessionSummary> = emptyList(),
+)
+
+data class ChatMessage(
+    val id: Long,
+    val role: String,
+    val content: String,
+    val isOpening: Boolean,
+    val hasControl: Boolean,
+)
+
+private fun JSONArray?.objects(): List<JSONObject> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { optJSONObject(it) }
+}
+
+private fun JSONObject.optLongOrNull(key: String): Long? =
+    if (isNull(key)) null else optLong(key)
+
+private fun JSONObject.optStringOrEmpty(key: String): String =
+    if (isNull(key)) "" else optString(key)
+
+private fun parseRole(obj: JSONObject?): RoleConfig {
+    if (obj == null) return RoleConfig(null, "low")
+    return RoleConfig(
+        modelId = obj.optLongOrNull("model_id"),
+        reasoningEffort = obj.optString("reasoning_effort", "low"),
+    )
+}
+
+internal fun parseAiSnapshot(json: String): AiSnapshot {
+    val root = JSONObject(json)
+    val providers = root.optJSONArray("providers").objects().map { obj ->
+        ProviderConfig(
+            id = obj.getLong("id"),
+            name = obj.optStringOrEmpty("name"),
+            baseUrl = obj.optStringOrEmpty("base_url"),
+            apiKey = obj.optStringOrEmpty("api_key"),
+        )
+    }
+    val models = root.optJSONArray("models").objects().map { obj ->
+        ModelConfigEntry(
+            id = obj.getLong("id"),
+            providerId = obj.getLong("provider_id"),
+            model = obj.optStringOrEmpty("model"),
+            providerName = obj.optStringOrEmpty("provider_name"),
+        )
+    }
+    val rolesObj = root.optJSONObject("roles")
+    val roles = RoleAssignments(
+        chat = parseRole(rolesObj?.optJSONObject("chat")),
+        memory = parseRole(rolesObj?.optJSONObject("memory")),
+        assist = parseRole(rolesObj?.optJSONObject("assist")),
+    )
+    val personas = root.optJSONArray("personas").objects().map { obj ->
+        PersonaSummary(
+            id = obj.getLong("id"),
+            name = obj.optStringOrEmpty("name"),
+            content = obj.optStringOrEmpty("content"),
+            opening = obj.optStringOrEmpty("opening"),
+        )
+    }
+    val userCards = root.optJSONArray("user_cards").objects().map { obj ->
+        UserCardSummary(
+            id = obj.getLong("id"),
+            name = obj.optStringOrEmpty("name"),
+            content = obj.optStringOrEmpty("content"),
+        )
+    }
+    val sessions = root.optJSONArray("sessions").objects().map { obj ->
+        SessionSummary(
+            id = obj.getLong("id"),
+            name = obj.optStringOrEmpty("name"),
+        )
+    }
+    return AiSnapshot(
+        providers = providers,
+        models = models,
+        roles = roles,
+        personas = personas,
+        userCards = userCards,
+        sessions = sessions,
+    )
+}
+
+internal fun parseMessages(json: String): List<ChatMessage> {
+    val root = JSONObject(json)
+    return root.optJSONArray("messages").objects().map { obj ->
+        ChatMessage(
+            id = obj.getLong("id"),
+            role = obj.optStringOrEmpty("role"),
+            content = obj.optStringOrEmpty("content"),
+            isOpening = obj.optBoolean("is_opening", false),
+            hasControl = obj.optBoolean("has_control", false),
+        )
+    }
+}
+
+internal fun coreErrorMessage(error: CoreException, fallback: String): String = when (error) {
+    is CoreException.Ai -> error.v1.trim().ifEmpty { fallback }
+    else -> error.message?.trim().orEmpty().ifEmpty { fallback }
+}
+
+/** AI 模型配置与单会话聊天状态；所有持久化与流式生成都经由 Rust 核心。 */
+class AiState(private val bridge: CoreBridge) {
+    private val ai: AiBridge = bridge.createAi { eventJson -> handleEvent(eventJson) }
+    private var requestCounter = 0L
+
+    var snapshot by mutableStateOf(AiSnapshot())
+        private set
+    var configError by mutableStateOf<String?>(null)
+        private set
+    var fetchError by mutableStateOf<String?>(null)
+        private set
+    var activeSessionId by mutableStateOf<Long?>(null)
+        private set
+    var messages by mutableStateOf<List<ChatMessage>>(emptyList())
+        private set
+    var streamingText by mutableStateOf<String?>(null)
+        private set
+    var isStreaming by mutableStateOf(false)
+        private set
+    var chatError by mutableStateOf<String?>(null)
+        private set
+
+    init {
+        refresh()
+    }
+
+    fun refresh() {
+        try {
+            snapshot = parseAiSnapshot(ai.getStateJson())
+            configError = null
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "读取模型配置失败")
+        }
+    }
+
+    fun saveProvider(
+        id: Long?,
+        name: String,
+        baseUrl: String,
+        apiKey: String,
+        models: List<String>,
+    ): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(ai.saveProvider(id, name, baseUrl, apiKey, models))
+            configError = null
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "保存供应商失败")
+            false
+        }
+    }
+
+    fun deleteProvider(id: Long): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(ai.deleteProvider(id))
+            configError = null
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "删除供应商失败")
+            false
+        }
+    }
+
+    fun removeModel(id: Long): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(ai.removeModel(id))
+            configError = null
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "移除模型失败")
+            false
+        }
+    }
+
+    suspend fun fetchModels(baseUrl: String, apiKey: String): List<String>? {
+        return try {
+            val models = withContext(Dispatchers.IO) { ai.fetchModels(baseUrl, apiKey) }
+            fetchError = null
+            models
+        } catch (error: CoreException) {
+            fetchError = coreErrorMessage(error, "获取模型列表失败")
+            null
+        }
+    }
+
+    fun setRole(roleKey: String, modelId: Long?, effort: String): Boolean {
+        val role = JSONObject()
+            .put("model_id", modelId ?: JSONObject.NULL)
+            .put("reasoning_effort", effort)
+        val rolesJson = JSONObject().put(roleKey, role).toString()
+        return try {
+            snapshot = parseAiSnapshot(ai.setRolesJson(rolesJson))
+            configError = null
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "保存角色模型失败")
+            false
+        }
+    }
+
+    fun setReasoningEffort(effort: String): Boolean {
+        return try {
+            snapshot = parseAiSnapshot(ai.setReasoningEffort(effort))
+            configError = null
+            true
+        } catch (error: CoreException) {
+            configError = coreErrorMessage(error, "保存思考强度失败")
+            false
+        }
+    }
+
+    fun ensureSession() {
+        refresh()
+        if (snapshot.sessions.isNotEmpty() && activeSessionId == null) {
+            selectSession(snapshot.sessions.last().id)
+        }
+    }
+
+    fun createDefaultSession() {
+        try {
+            var current = snapshot
+            val userCardId = current.userCards.firstOrNull()?.id ?: run {
+                current = parseAiSnapshot(ai.createUserCard("我", "普通用户"))
+                current.userCards.first().id
+            }
+            val personaId = current.personas.firstOrNull()?.id ?: run {
+                chatError = "没有可用的人设"
+                return
+            }
+            val updated = parseAiSnapshot(
+                ai.createSession("新会话", personaId, null, userCardId),
+            )
+            snapshot = updated
+            val sessionId = updated.sessions.last().id
+            activeSessionId = sessionId
+            messages = parseMessages(ai.messagesJson(sessionId))
+            chatError = null
+        } catch (error: CoreException) {
+            chatError = coreErrorMessage(error, "创建会话失败")
+        }
+    }
+
+    fun selectSession(sessionId: Long) {
+        activeSessionId = sessionId
+        try {
+            messages = parseMessages(ai.messagesJson(sessionId))
+            chatError = null
+        } catch (error: CoreException) {
+            chatError = coreErrorMessage(error, "读取消息失败")
+        }
+    }
+
+    suspend fun sendMessage(text: String) {
+        val sessionId = activeSessionId ?: return
+        val content = text.trim()
+        if (content.isEmpty() || isStreaming) return
+        isStreaming = true
+        streamingText = ""
+        chatError = null
+        val requestId = "android-${System.currentTimeMillis()}-${requestCounter++}"
+        try {
+            val result = withContext(Dispatchers.IO) {
+                ai.sendMessage(sessionId, content, requestId)
+            }
+            messages = parseMessages(result)
+            streamingText = null
+        } catch (error: CoreException) {
+            chatError = coreErrorMessage(error, "发送消息失败")
+            streamingText = null
+            try {
+                messages = parseMessages(ai.messagesJson(sessionId))
+            } catch (_: CoreException) {
+                // 保留已有消息快照
+            }
+        } finally {
+            isStreaming = false
+        }
+    }
+
+    suspend fun regenerateLast() {
+        val sessionId = activeSessionId ?: return
+        if (isStreaming) return
+        isStreaming = true
+        streamingText = ""
+        chatError = null
+        val requestId = "android-${System.currentTimeMillis()}-${requestCounter++}"
+        try {
+            val result = withContext(Dispatchers.IO) {
+                ai.regenerateLast(sessionId, requestId)
+            }
+            messages = parseMessages(result)
+            streamingText = null
+        } catch (error: CoreException) {
+            chatError = coreErrorMessage(error, "重新生成失败")
+            streamingText = null
+        } finally {
+            isStreaming = false
+        }
+    }
+
+    suspend fun stopGeneration() {
+        val sessionId = activeSessionId ?: return
+        try {
+            withContext(Dispatchers.IO) { ai.stopGeneration(sessionId) }
+        } catch (error: CoreException) {
+            chatError = coreErrorMessage(error, "停止生成失败")
+        }
+    }
+
+    private fun handleEvent(eventJson: String) {
+        try {
+            val event = JSONObject(eventJson)
+            when (event.optString("type")) {
+                "delta" -> {
+                    streamingText = (streamingText ?: "") + event.optString("content")
+                }
+                "done" -> {
+                    streamingText = event.optString("content")
+                }
+                "error" -> {
+                    chatError = event.optString("message").ifBlank { "生成失败" }
+                    streamingText = null
+                    isStreaming = false
+                }
+            }
+        } catch (_: Exception) {
+            // 忽略无法解析的事件
+        }
+    }
+}

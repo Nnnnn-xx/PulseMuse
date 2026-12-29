@@ -24,16 +24,3 @@ fun ControlScreen() {
     }
 }
 
-@Composable
-fun AiScreen() {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp).testTag("screen-ai"),
-    ) {
-        Text("AI", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            "会话、角色库与设备状态栏将在后续步骤接入。",
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
-}
