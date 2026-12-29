@@ -1,3 +1,4 @@
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -94,6 +95,35 @@ pub trait Device: Send + Sync {
     fn status(&self) -> Result<Value, String>;
 }
 
+/// 与具体设备协议无关的状态快照，由平台传输层解析后上报。
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeviceStatus {
+    pub battery: Option<u8>,
+    pub state: Option<u8>,
+    pub mode: Option<u8>,
+    pub heating: Option<bool>,
+}
+
+/// 已连接设备的异步控制接缝：桌面端由 BLE 适配器实现，移动端由平台 BLE 实现。
+pub trait DeviceLink: Send {
+    fn vibrate<'a>(&'a mut self, level: u8, fast: bool) -> BoxFuture<'a, Result<(), String>>;
+    fn set_mode<'a>(&'a mut self, mode: u8) -> BoxFuture<'a, Result<(), String>>;
+    fn heat<'a>(&'a mut self, on: bool) -> BoxFuture<'a, Result<(), String>>;
+    fn stop<'a>(&'a mut self) -> BoxFuture<'a, Result<(), String>>;
+    fn is_connected<'a>(&'a mut self) -> BoxFuture<'a, Result<bool, String>>;
+    fn disconnect<'a>(&'a mut self) -> BoxFuture<'a, ()>;
+    fn drain_statuses(&mut self) -> Vec<DeviceStatus>;
+}
+
+/// 设备传输接缝：负责按选择信息发现并连接设备，返回可控制的连接。
+pub trait DeviceTransport: Send + Sync {
+    fn connect<'a>(
+        &'a self,
+        selection: &'a DeviceSelection,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<(Box<dyn DeviceLink>, Option<DeviceStatus>), String>>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +134,18 @@ mod tests {
         assert_eq!(DeviceKind::parse(" TF-ROCK ").unwrap(), DeviceKind::TfRock);
         assert!(DeviceKind::parse("unknown").is_err());
         assert_eq!(DeviceSelection::default().kind, DeviceKind::TfRock);
+    }
+
+    #[test]
+    fn device_status_round_trips_through_json() {
+        let status = DeviceStatus {
+            battery: Some(55),
+            state: Some(1),
+            mode: Some(3),
+            heating: Some(true),
+        };
+        let raw = serde_json::to_value(&status).unwrap();
+        assert_eq!(raw["battery"], 55);
+        assert_eq!(serde_json::from_value::<DeviceStatus>(raw).unwrap(), status);
     }
 }

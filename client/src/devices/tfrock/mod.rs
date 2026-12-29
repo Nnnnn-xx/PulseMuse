@@ -1,5 +1,5 @@
 pub mod ble;
 pub mod protocol;
 
-pub use ble::Toy;
+pub use ble::{TfRockLink, TfRockTransport, Toy};
 pub use protocol::Status;

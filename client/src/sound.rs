@@ -11,29 +11,8 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 
-#[derive(Clone, Default)]
-pub struct SoundSnapshot {
-    pub level: i32,
-    pub db: f64,
-    pub device: String,
-    pub error: Option<String>,
-    pub running: bool,
-}
-
-/// 系统音频 RMS（0..1）按敏感度映射到 0..50 的震动强度。
-pub fn level_from_rms(rms: f64, sensitivity: f64) -> i32 {
-    if rms <= 0.0 {
-        return 0;
-    }
-    let db = 20.0 * rms.log10() + (sensitivity - 50.0) * 0.4;
-    if db <= -50.0 {
-        return 0;
-    }
-    if db >= 0.0 {
-        return 50;
-    }
-    ((db + 50.0) / 50.0 * 50.0).round() as i32
-}
+pub use pulsemuse_core::sound::{level_from_rms, SoundSnapshot};
+use pulsemuse_core::sound::SoundCapture;
 
 pub struct SoundMonitor {
     sensitivity: Arc<Mutex<f64>>,
@@ -56,10 +35,6 @@ impl SoundMonitor {
             stop: Arc::new(AtomicBool::new(false)),
             thread: Mutex::new(None),
         }
-    }
-
-    pub fn snapshot(&self) -> SoundSnapshot {
-        self.snapshot.lock().unwrap().clone()
     }
 
     pub fn set_sensitivity(&self, value: f64) {
@@ -108,6 +83,24 @@ impl SoundMonitor {
         s.db = -120.0;
         s.device.clear();
         s.running = false;
+    }
+}
+
+impl SoundCapture for SoundMonitor {
+    fn snapshot(&self) -> SoundSnapshot {
+        self.snapshot.lock().unwrap().clone()
+    }
+
+    fn set_sensitivity(&self, value: f64) {
+        SoundMonitor::set_sensitivity(self, value);
+    }
+
+    fn start(&self) {
+        SoundMonitor::start(self);
+    }
+
+    fn stop(&self) {
+        SoundMonitor::stop(self);
     }
 }
 

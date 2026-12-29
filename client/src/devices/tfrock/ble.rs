@@ -6,12 +6,15 @@ use btleplug::api::{
     Central, Characteristic, Manager as _, Peripheral as _, ScanFilter, ValueNotification, WriteType,
 };
 use btleplug::platform::{Adapter, Manager, Peripheral};
+use futures::future::BoxFuture;
 use futures::stream::Stream;
 use futures::{FutureExt, StreamExt};
 use uuid::Uuid;
 
 use super::protocol::{self, Status};
-use pulsemuse_core::device::DiscoveredDevice;
+use pulsemuse_core::device::{
+    DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport, DiscoveredDevice,
+};
 
 pub struct Toy {
     peripheral: Peripheral,
@@ -194,11 +197,11 @@ impl Toy {
         ))
     }
 
-    pub async fn is_connected(&self) -> Result<bool, String> {
+    pub async fn is_connected(&mut self) -> Result<bool, String> {
         self.peripheral.is_connected().await.map_err(err)
     }
 
-    pub async fn disconnect(&self) {
+    pub async fn disconnect(&mut self) {
         let _ = self.peripheral.disconnect().await;
     }
 
@@ -226,7 +229,7 @@ impl Toy {
         protocol::build_command(cmd, arg, self.seq)
     }
 
-    async fn write(&self, frame: [u8; 7], fast: bool) -> Result<(), String> {
+    async fn write(&mut self, frame: [u8; 7], fast: bool) -> Result<(), String> {
         if fast {
             self.peripheral
                 .write(&self.stream_char, &frame, WriteType::WithoutResponse)
@@ -262,5 +265,74 @@ impl Toy {
     pub async fn heat(&mut self, on: bool) -> Result<(), String> {
         let frame = self.next_frame(protocol::CMD_HEAT, if on { 1 } else { 0 });
         self.write(frame, false).await
+    }
+}
+
+impl From<Status> for DeviceStatus {
+    fn from(status: Status) -> Self {
+        DeviceStatus {
+            battery: status.battery,
+            state: status.state,
+            mode: status.mode,
+            heating: status.heating,
+        }
+    }
+}
+
+/// 桌面端 BLE 传输适配器：把 btleplug 的 TF-ROCK 连接注入核心控制状态机。
+pub struct TfRockTransport;
+
+impl DeviceTransport for TfRockTransport {
+    fn connect<'a>(
+        &'a self,
+        selection: &'a DeviceSelection,
+        timeout_secs: u64,
+    ) -> BoxFuture<'a, Result<(Box<dyn DeviceLink>, Option<DeviceStatus>), String>> {
+        Box::pin(async move {
+            let (toy, status) = Toy::connect(
+                selection.address.as_deref(),
+                &selection.name,
+                timeout_secs,
+            )
+            .await?;
+            let link: Box<dyn DeviceLink> = Box::new(TfRockLink(toy));
+            Ok((link, status.map(DeviceStatus::from)))
+        })
+    }
+}
+
+pub struct TfRockLink(Toy);
+
+impl DeviceLink for TfRockLink {
+    fn vibrate<'a>(&'a mut self, level: u8, fast: bool) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(self.0.vibrate(level, fast))
+    }
+
+    fn set_mode<'a>(&'a mut self, mode: u8) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(self.0.set_mode(mode))
+    }
+
+    fn heat<'a>(&'a mut self, on: bool) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(self.0.heat(on))
+    }
+
+    fn stop<'a>(&'a mut self) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(self.0.stop())
+    }
+
+    fn is_connected<'a>(&'a mut self) -> BoxFuture<'a, Result<bool, String>> {
+        Box::pin(self.0.is_connected())
+    }
+
+    fn disconnect<'a>(&'a mut self) -> BoxFuture<'a, ()> {
+        Box::pin(self.0.disconnect())
+    }
+
+    fn drain_statuses(&mut self) -> Vec<DeviceStatus> {
+        self.0
+            .drain_statuses()
+            .into_iter()
+            .map(DeviceStatus::from)
+            .collect()
     }
 }
