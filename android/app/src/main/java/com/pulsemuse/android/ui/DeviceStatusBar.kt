@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.ControlUiState
 import com.pulsemuse.android.DeviceController
@@ -159,52 +160,79 @@ fun MiniDeviceStatusBar(
                     )
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            DeviceWaveform(
-                wave = device.wave,
-                steps = device.waveSteps,
-                strength = view.strength / 100.0,
-                active = view.active,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .testTag("device-status-waveform"),
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    "强度 ${view.strength} / 100",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("device-status-intensity"),
+                DeviceWaveform(
+                    wave = device.wave,
+                    steps = device.waveSteps,
+                    strength = view.strength / 100.0,
+                    active = view.active,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(30.dp)
+                        .testTag("device-status-waveform"),
                 )
-                Text(
-                    view.countdown,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.testTag("device-status-countdown"),
-                )
-                Text(
-                    view.mode,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.testTag("device-status-mode"),
-                )
+                Column(horizontalAlignment = Alignment.End) {
+                    Row(
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            "强度",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            "${view.strength}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.testTag("device-status-intensity"),
+                        )
+                    }
+                    Text(
+                        view.countdown,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("device-status-countdown"),
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                Text(
+                    view.mode,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .background(
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                            RoundedCornerShape(6.dp),
+                        )
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("device-status-mode"),
+                )
                 Text(
                     "地点 $location",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("device-status-location"),
                 )
                 Text(
                     "时间 $time",
                     style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("device-status-time"),
                 )
             }
