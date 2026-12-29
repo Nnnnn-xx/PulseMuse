@@ -26,3 +26,7 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 futures = "0.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uniffi = "0.32.2"
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
+ring = "0.17"

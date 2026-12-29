@@ -8,9 +8,12 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use crate::ai::AiService;
+use crate::config;
 use crate::events::{AiEvent, EventSink};
 use crate::model_client::{self, HttpModelClient};
+use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL, SHARED_CONTROL_SKILL};
 use crate::settings::{self, Theme};
+use crate::sync::{self, SyncResult, SyncSettings};
 use crate::tools::UnavailableDevice;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Enum)]
@@ -52,6 +55,11 @@ pub enum CoreError {
     InvalidJson,
     Io,
     Ai(String),
+    Sync { detail: String },
+}
+
+fn sync_error(detail: String) -> CoreError {
+    CoreError::Sync { detail }
 }
 
 impl fmt::Display for CoreError {
@@ -60,6 +68,7 @@ impl fmt::Display for CoreError {
             Self::InvalidJson => write!(f, "配置不是有效的 JSON 对象"),
             Self::Io => write!(f, "读写配置失败"),
             Self::Ai(message) => write!(f, "{message}"),
+            Self::Sync { detail } => write!(f, "{detail}"),
         }
     }
 }
@@ -370,4 +379,82 @@ impl AiCore {
 #[uniffi::export]
 pub fn fetch_models(base_url: String, api_key: String) -> Result<Vec<String>, CoreError> {
     model_client::fetch_models(&base_url, &api_key).map_err(ai_error)
+}
+
+/// 设置页展示的 Skill 与系统提示词内容及内置默认值。
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct PromptSettings {
+    pub shared_skill: String,
+    pub skill: String,
+    pub system_prompt: String,
+    pub default_shared_skill: String,
+    pub default_skill: String,
+    pub default_system_prompt: String,
+}
+
+/// 读取 WebDAV 同步设置（不含同步密码）。
+#[uniffi::export]
+pub fn read_sync_settings(data_dir: String) -> SyncSettings {
+    sync::read_sync_settings(&config_file(&data_dir))
+}
+
+/// 保存 WebDAV 同步设置；同步密码由 Android 安全存储单独保存。
+#[uniffi::export]
+pub fn save_sync_settings(data_dir: String, settings: SyncSettings) -> Result<(), CoreError> {
+    sync::write_sync_settings(&config_file(&data_dir), &settings).map_err(sync_error)
+}
+
+/// 测试 WebDAV 地址与凭据。
+#[uniffi::export]
+pub fn test_webdav_connection(
+    url: String,
+    username: String,
+    app_password: String,
+) -> Result<String, CoreError> {
+    sync::test_connection(&url, &username, &app_password).map_err(sync_error)
+}
+
+/// 使用配置中的 WebDAV 设置与传入的同步密码执行一次同步。
+#[uniffi::export]
+pub fn sync_now(data_dir: String, sync_password: String) -> Result<SyncResult, CoreError> {
+    let report =
+        sync::sync_now(&PathBuf::from(&data_dir), &sync_password).map_err(sync_error)?;
+    Ok(report.into_result())
+}
+
+/// 读取当前生效的 Skill 与系统提示词，以及内置默认值。
+#[uniffi::export]
+pub fn read_prompt_settings(data_dir: String) -> PromptSettings {
+    let path = config_file(&data_dir);
+    PromptSettings {
+        shared_skill: config::read_shared_skill(&path),
+        skill: config::read_skill(&path),
+        system_prompt: config::read_system_prompt(&path),
+        default_shared_skill: SHARED_CONTROL_SKILL.to_string(),
+        default_skill: DEFAULT_SKILL.to_string(),
+        default_system_prompt: BASE_ROLEPLAY_PROMPT.to_string(),
+    }
+}
+
+/// 保存共享控制规则与设备控制规则；两者都为空表示恢复默认（同步删除标记）。
+#[uniffi::export]
+pub fn save_skill(
+    data_dir: String,
+    shared_skill: String,
+    skill: String,
+) -> Result<(), CoreError> {
+    let patch = serde_json::json!({
+        "ai": {
+            "shared_skill": shared_skill.trim(),
+            "skill": skill.trim(),
+        }
+    });
+    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+}
+
+/// 保存系统提示词；空字符串表示恢复默认（同步删除标记）。
+#[uniffi::export]
+pub fn save_system_prompt(data_dir: String, system_prompt: String) -> Result<(), CoreError> {
+    let patch = serde_json::json!({ "ai": { "system_prompt": system_prompt.trim() } });
+    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
 }
