@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::ai::AiService;
 use crate::config;
 use crate::events::{AiEvent, EventSink};
+use crate::ffi_control::AndroidControl;
 use crate::memory::MemoryWriteMode;
 use crate::model_client::{self, HttpModelClient};
 use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL, SHARED_CONTROL_SKILL};
@@ -173,6 +174,27 @@ impl AiCore {
             Arc::new(HttpModelClient::new()),
             Arc::new(CallbackEventSink { listener }),
             Arc::new(UnavailableDevice),
+        )
+        .map_err(ai_error)?;
+        Ok(Arc::new(Self { service }))
+    }
+
+    /// 与 [`AiCore::new`] 相同，但把 Android 设备控制接入内置 AI 工具层，
+    /// 使主对话的 vibrate/wave/stop/get_status 直接操作同一台已连接设备。
+    #[uniffi::constructor]
+    pub fn new_with_control(
+        data_dir: String,
+        listener: Arc<dyn AiEventListener>,
+        control: Arc<AndroidControl>,
+    ) -> Result<Arc<Self>, CoreError> {
+        let dir = PathBuf::from(&data_dir);
+        std::fs::create_dir_all(&dir).map_err(|_| CoreError::Io)?;
+        let service = AiService::with_deps(
+            dir.join("ai.db"),
+            config_file(&data_dir),
+            Arc::new(HttpModelClient::new()),
+            Arc::new(CallbackEventSink { listener }),
+            control,
         )
         .map_err(ai_error)?;
         Ok(Arc::new(Self { service }))

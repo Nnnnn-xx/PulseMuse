@@ -983,6 +983,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_constructor_aicore_new(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_constructor_aicore_new_with_control(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new(
     ): Int
     external fun ffi_pulsemuse_core_uniffi_contract_version(
@@ -1014,6 +1016,8 @@ internal object UniffiLib {
     external fun uniffi_pulsemuse_core_fn_free_aicore(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_constructor_aicore_new(`dataDir`: RustBuffer.ByValue,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Long
+    external fun uniffi_pulsemuse_core_fn_constructor_aicore_new_with_control(`dataDir`: RustBuffer.ByValue,`listener`: Long,`control`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_pulsemuse_core_fn_method_aicore_assist_write(`ptr`: Long,`kind`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`content`: RustBuffer.ByValue,`request`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -1560,6 +1564,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_constructor_aicore_new() and 0xFFFF) != 2413) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_constructor_aicore_new_with_control() and 0xFFFF) != 52736) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_constructor_androidcontrol_new() and 0xFFFF) != 28390) {
@@ -2879,11 +2886,28 @@ open class AiCore: Disposable, AutoCloseable, AiCoreInterface
 
 
     
-    
+    companion object {
+        
     /**
-     * @suppress
+     * 与 [`AiCore::new`] 相同，但把 Android 设备控制接入内置 AI 工具层，
+     * 使主对话的 vibrate/wave/stop/get_status 直接操作同一台已连接设备。
      */
-    companion object
+    @Throws(CoreException::class) fun `newWithControl`(`dataDir`: kotlin.String, `listener`: AiEventListener, `control`: AndroidControl): AiCore {
+            return FfiConverterTypeAiCore.lift(
+    uniffiRustCallWithError(CoreException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_constructor_aicore_new_with_control(
+    
+        
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterTypeAiEventListener.lower(`listener`),
+        FfiConverterTypeAndroidControl.lower(`control`),_status)
+}
+    )
+    }
+    
+
+        
+    }
     
 }
 

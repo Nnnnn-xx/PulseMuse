@@ -4,10 +4,18 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use pulsemuse_core::ffi::{fetch_models, AiCore, AiEventListener, CoreError};
+use pulsemuse_core::ffi::{
+    fetch_models, read_prompt_settings, save_skill, AiCore, AiEventListener, CoreError,
+};
+use pulsemuse_core::ffi_control::{
+    AndroidControl, BleError, BleStatus, BleTransport, ForegroundServiceHost, SoundCapture,
+};
+use pulsemuse_core::sound::SoundSnapshot;
 use serde_json::{json, Value};
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -524,5 +532,266 @@ fn ffi_ai_manages_cards_and_sessions() {
     let state = parse(&core.delete_user_card(user_card_id).unwrap());
     assert!(state["user_cards"].as_array().unwrap().is_empty());
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[derive(Default)]
+struct FakeBle {
+    connected: AtomicBool,
+    vibrates: Mutex<Vec<(u8, bool)>>,
+    stop_calls: AtomicUsize,
+}
+
+impl BleTransport for FakeBle {
+    fn connect(
+        &self,
+        _address: Option<String>,
+        _name: String,
+        _timeout_secs: u64,
+    ) -> Result<Option<BleStatus>, BleError> {
+        self.connected.store(true, Ordering::SeqCst);
+        Ok(Some(BleStatus {
+            battery: Some(80),
+            state: Some(1),
+            mode: Some(1),
+            heating: Some(false),
+        }))
+    }
+
+    fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError> {
+        self.vibrates.lock().unwrap().push((level, fast));
+        Ok(())
+    }
+
+    fn set_mode(&self, _mode: u8) -> Result<(), BleError> {
+        Ok(())
+    }
+
+    fn heat(&self, _on: bool) -> Result<(), BleError> {
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), BleError> {
+        self.stop_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn is_connected(&self) -> Result<bool, BleError> {
+        Ok(self.connected.load(Ordering::SeqCst))
+    }
+
+    fn disconnect(&self) {
+        self.connected.store(false, Ordering::SeqCst);
+    }
+
+    fn drain_statuses(&self) -> Vec<BleStatus> {
+        Vec::new()
+    }
+}
+
+struct FakeForeground;
+
+impl ForegroundServiceHost for FakeForeground {
+    fn set_foreground_service(&self, _active: bool) {}
+}
+
+#[derive(Default)]
+struct FakeSound;
+
+impl SoundCapture for FakeSound {
+    fn snapshot(&self) -> SoundSnapshot {
+        SoundSnapshot::default()
+    }
+
+    fn set_sensitivity(&self, _value: f64) {}
+
+    fn start(&self) {}
+
+    fn stop(&self) {}
+}
+
+fn wait_until(mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if condition() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("condition not met before timeout");
+}
+
+#[test]
+fn ffi_ai_control_tools_execute_immediately_on_android_device_and_mark_bubble() {
+    let dir = temp_dir("control-tools");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let transport = Arc::new(FakeBle::default());
+    let control = Arc::new(AndroidControl::new(
+        transport.clone(),
+        Arc::new(FakeForeground),
+        Arc::new(FakeSound),
+        None,
+        "TF-ROCK".into(),
+    ));
+    control
+        .connect_device(Some("AA:BB".into()), "TF-ROCK".into())
+        .unwrap();
+    wait_until(|| control.snapshot().connected);
+
+    let server = FakeServer::start(2, |request| {
+        if request.contains("\"role\":\"tool\"") {
+            let sse = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"结束\"},\"finish_reason\":\"stop\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            ("text/event-stream".into(), sse.into())
+        } else {
+            let sse = concat!(
+                "data: {\"choices\":[{\"delta\":{\"content\":\"剧情\"},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"vibrate\",\"arguments\":\"{\\\"level\\\":20}\"}}]},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"get_status\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":2,\"id\":\"c3\",\"type\":\"function\",\"function\":{\"name\":\"stop\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":3,\"id\":\"c4\",\"type\":\"function\",\"function\":{\"name\":\"wave\",\"arguments\":\"{\\\"steps\\\":[{\\\"strength\\\":30,\\\"seconds\\\":1}],\\\"loop\\\":false}\"}}]},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+                "data: [DONE]\n\n"
+            );
+            ("text/event-stream".into(), sse.into())
+        }
+    });
+
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new_with_control(data_dir.clone(), listener.clone(), control.clone()).unwrap();
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "本地假模型".into(),
+                server.base_url.clone(),
+                "sk-control".into(),
+                vec!["test-model".into()],
+            )
+            .unwrap(),
+    );
+    let model_id = state["models"][0]["id"].as_i64().unwrap();
+    core.set_roles_json(
+        json!({"chat": {"model_id": model_id, "reasoning_effort": "low"}}).to_string(),
+    )
+    .unwrap();
+    let state = parse(&core.create_user_card("我".into(), "普通用户".into()).unwrap());
+    let user_card_id = state["user_cards"][0]["id"].as_i64().unwrap();
+    let persona_id = state["personas"][0]["id"].as_i64().unwrap();
+    let state = parse(
+        &core
+            .create_session(None, persona_id, None, Some(user_card_id))
+            .unwrap(),
+    );
+    let session_id = state["sessions"][0]["id"].as_i64().unwrap();
+
+    let result = parse(
+        &core
+            .send_message(session_id, "开始".into(), "req-control".into())
+            .unwrap(),
+    );
+    let messages = result["messages"].as_array().unwrap();
+    let assistant = messages.last().unwrap();
+    assert_eq!(assistant["role"], "assistant");
+    assert_eq!(assistant["content"], "剧情结束");
+    assert_eq!(assistant["has_control"], true);
+
+    wait_until(|| transport.vibrates.lock().unwrap().contains(&(15, true)));
+    let vibrates = transport.vibrates.lock().unwrap().clone();
+    assert!(
+        vibrates.contains(&(20, false)),
+        "vibrate tool must reach the Android device: {vibrates:?}"
+    );
+    assert!(
+        vibrates.contains(&(15, true)),
+        "wave tool must reach the Android device: {vibrates:?}"
+    );
+    assert!(transport.stop_calls.load(Ordering::SeqCst) >= 1);
+
+    let events = listener.events();
+    let position = |predicate: &dyn Fn(&Value) -> bool| -> usize {
+        events
+            .iter()
+            .position(predicate)
+            .unwrap_or_else(|| panic!("event not found in {events:?}"))
+    };
+    let narrative = position(&|event| event["type"] == "delta" && event["content"] == "剧情");
+    let applied = position(&|event| event["type"] == "control_applied" && event["action"] == "vibrate");
+    let final_delta = position(&|event| event["type"] == "delta" && event["content"] == "结束");
+    let done = position(&|event| event["type"] == "done");
+    assert!(
+        narrative < applied && applied < final_delta && final_delta < done,
+        "control must execute right after the triggering narrative segment: {events:?}"
+    );
+
+    let requests = server.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].contains("\"role\":\"tool\""), "{}", requests[1]);
+    assert!(requests[1].contains("vibrate"), "{}", requests[1]);
+
+    server.join();
+    control.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ffi_ai_injects_edited_shared_and_device_control_rules_into_system_prompt() {
+    let dir = temp_dir("control-rules");
+    let data_dir = dir.to_string_lossy().into_owned();
+    let server = FakeServer::start(1, |_request| {
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"好的\"},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+        ("text/event-stream".into(), sse.into())
+    });
+    let listener = Arc::new(RecordingListener::default());
+    let core = AiCore::new(data_dir.clone(), listener).unwrap();
+    let state = parse(
+        &core
+            .save_provider(
+                None,
+                "本地假模型".into(),
+                server.base_url.clone(),
+                "sk-rules".into(),
+                vec!["test-model".into()],
+            )
+            .unwrap(),
+    );
+    let model_id = state["models"][0]["id"].as_i64().unwrap();
+    core.set_roles_json(
+        json!({"chat": {"model_id": model_id, "reasoning_effort": "low"}}).to_string(),
+    )
+    .unwrap();
+    let state = parse(&core.create_user_card("我".into(), "普通用户".into()).unwrap());
+    let user_card_id = state["user_cards"][0]["id"].as_i64().unwrap();
+    let persona_id = state["personas"][0]["id"].as_i64().unwrap();
+    let state = parse(
+        &core
+            .create_session(None, persona_id, None, Some(user_card_id))
+            .unwrap(),
+    );
+    let session_id = state["sessions"][0]["id"].as_i64().unwrap();
+
+    save_skill(
+        data_dir.clone(),
+        "共享规则：只在雨夜控制".into(),
+        "设备规则：强度不超过 20".into(),
+    )
+    .unwrap();
+    let prompts = read_prompt_settings(data_dir.clone());
+    assert_eq!(prompts.shared_skill, "共享规则：只在雨夜控制");
+    assert_eq!(prompts.skill, "设备规则：强度不超过 20");
+
+    core.send_message(session_id, "你好".into(), "req-rules".into())
+        .unwrap();
+    let request = &server.requests()[0];
+    assert!(request.contains("共享规则：只在雨夜控制"), "{request}");
+    assert!(request.contains("设备规则：强度不超过 20"), "{request}");
+    assert!(!request.contains("TF-ROCK 控制规则"), "{request}");
+
+    server.join();
     let _ = std::fs::remove_dir_all(&dir);
 }

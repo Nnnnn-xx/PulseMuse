@@ -2,6 +2,7 @@ package com.pulsemuse.android.core
 
 import com.pulsemuse.core.AiCore
 import com.pulsemuse.core.AiEventListener
+import com.pulsemuse.core.AndroidControl
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.PromptSettings
 import com.pulsemuse.core.SavedDevice
@@ -98,6 +99,12 @@ interface CoreBridge {
 
 /** Production bridge backed by the UniFFI-generated `pulsemuse_core` bindings. */
 class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
+    private var control: AndroidControl? = null
+
+    /** Attach the shared Android device control so built-in AI tools drive the same connection. */
+    fun attachControl(control: AndroidControl) {
+        this.control = control
+    }
     override fun coreVersion(): String = ffiCoreVersion()
 
     override fun configPath(): String = ffiConfigPath(dataDir)
@@ -116,7 +123,9 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
                 listener(eventJson)
             }
         }
-        return UniffiAiBridge(AiCore(dataDir, eventListener))
+        val core = control?.let { AiCore.newWithControl(dataDir, eventListener, it) }
+            ?: AiCore(dataDir, eventListener)
+        return UniffiAiBridge(core)
     }
 
     override fun readDeviceSelection(): SavedDevice = ffiReadDeviceSelection(dataDir)

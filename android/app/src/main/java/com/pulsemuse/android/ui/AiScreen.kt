@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -661,34 +663,57 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
             },
         ) {
             Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                if (streaming && message.content.isEmpty()) {
-                    Text(
-                        "正在生成…",
-                        color = contentColor.copy(alpha = 0.7f),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                } else {
-                    MarkdownContent(
-                        text = message.content,
-                        contentColor = contentColor,
-                        dialogueColor = if (isUser) contentColor else MaterialTheme.colorScheme.primary,
-                        actionColor = if (isUser) {
-                            contentColor.copy(alpha = 0.85f)
-                        } else {
-                            MaterialTheme.colorScheme.tertiary
-                        },
-                        linkColor = if (isUser) contentColor else MaterialTheme.colorScheme.primary,
-                        codeBackground = if (isUser) {
-                            contentColor.copy(alpha = 0.2f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        highlightColor = if (isUser) {
-                            contentColor.copy(alpha = 0.25f)
-                        } else {
-                            Color(0x47FACC15)
-                        },
-                    )
+                Column {
+                    if (!isUser && message.hasControl) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(bottom = 4.dp)
+                                .testTag("bubble-control-marker"),
+                        ) {
+                            Icon(
+                                Icons.Default.Vibration,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                "已触发设备控制",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.padding(start = 4.dp),
+                            )
+                        }
+                    }
+                    if (streaming && message.content.isEmpty()) {
+                        Text(
+                            "正在生成…",
+                            color = contentColor.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    } else {
+                        MarkdownContent(
+                            text = message.content,
+                            contentColor = contentColor,
+                            dialogueColor = if (isUser) contentColor else MaterialTheme.colorScheme.primary,
+                            actionColor = if (isUser) {
+                                contentColor.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
+                            linkColor = if (isUser) contentColor else MaterialTheme.colorScheme.primary,
+                            codeBackground = if (isUser) {
+                                contentColor.copy(alpha = 0.2f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            highlightColor = if (isUser) {
+                                contentColor.copy(alpha = 0.25f)
+                            } else {
+                                Color(0x47FACC15)
+                            },
+                        )
+                    }
                 }
             }
         }
