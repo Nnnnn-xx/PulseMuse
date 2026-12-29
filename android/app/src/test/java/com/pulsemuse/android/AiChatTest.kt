@@ -108,6 +108,7 @@ class AiChatTest {
         composeRule.onNodeWithTag("ai-send").performClick()
 
         composeRule.waitUntil(5_000) { state.ai.isStreaming }
+        composeRule.onNodeWithTag("ai-message-user").assertIsDisplayed()
         composeRule.onNodeWithText("正在生成…").assertIsDisplayed()
         composeRule.onNodeWithTag("ai-stop").assertIsDisplayed()
 

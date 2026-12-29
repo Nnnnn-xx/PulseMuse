@@ -942,10 +942,20 @@ class AiState(
 
     private suspend fun runGeneration(
         fallback: String,
+        userText: String? = null,
         call: suspend (sessionId: Long, requestId: String) -> String,
     ) {
         val sessionId = activeSessionId ?: return
         if (isStreaming || memoryBusy) return
+        if (userText != null) {
+            messages = messages + ChatMessage(
+                id = -2,
+                role = "user",
+                content = userText,
+                isOpening = false,
+                hasControl = false,
+            )
+        }
         isStreaming = true
         streamingText = ""
         chatError = null
@@ -971,7 +981,7 @@ class AiState(
     suspend fun sendMessage(text: String) {
         val content = text.trim()
         if (content.isEmpty()) return
-        runGeneration("发送消息失败") { sessionId, requestId ->
+        runGeneration("发送消息失败", userText = content) { sessionId, requestId ->
             ai.sendMessage(sessionId, content, requestId)
         }
     }
