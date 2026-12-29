@@ -3,6 +3,7 @@ package com.pulsemuse.android.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AiState
@@ -218,6 +220,7 @@ fun AiScreen(state: AppState) {
                     .fillMaxHeight()
                     .width(300.dp)
                     .align(Alignment.CenterStart)
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .testTag("session-drawer-sheet"),
                 tonalElevation = 3.dp,
             ) {
@@ -281,7 +284,10 @@ private fun ModalOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit)
         contentAlignment = Alignment.Center,
     ) {
         Surface(
-            modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 360.dp)
+                .pointerInput(Unit) { detectTapGestures { } },
             shape = RoundedCornerShape(16.dp),
             tonalElevation = 6.dp,
         ) {
@@ -298,7 +304,7 @@ private fun SessionDrawerContent(
     onRename: (SessionSummary) -> Unit,
     onDelete: (SessionSummary) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(16.dp).testTag("session-drawer")) {
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp).testTag("session-drawer")) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 "会话",
@@ -320,7 +326,7 @@ private fun SessionDrawerContent(
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
-        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+        Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             ai.snapshot.sessions.forEach { session ->
                 val selected = session.id == ai.activeSessionId
                 Surface(
