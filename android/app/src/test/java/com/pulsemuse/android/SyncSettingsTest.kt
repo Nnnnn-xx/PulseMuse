@@ -35,7 +35,13 @@ class SyncSettingsTest {
     private fun state(
         bridge: FakeCoreBridge,
         storage: InMemorySecureStorage = InMemorySecureStorage(),
-    ) = AppState(bridge, storage, Dispatchers.Unconfined, Dispatchers.Unconfined)
+    ) = AppState(
+        bridge,
+        testDeviceController(coreBridge = bridge),
+        storage,
+        Dispatchers.Unconfined,
+        Dispatchers.Unconfined,
+    )
 
     private fun defaultItems() = SyncItems(
         skill = true,
@@ -78,7 +84,7 @@ class SyncSettingsTest {
     fun webDavSettingsSaveAndTestConnection() {
         val bridge = FakeCoreBridge()
         val state = state(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
         type("webdav-url", "https://dav.example/root")
@@ -103,7 +109,7 @@ class SyncSettingsTest {
         val bridge = FakeCoreBridge()
         val storage = InMemorySecureStorage()
         val state = state(bridge, storage)
-        composeRule.setContent { PulseMuseApp(state) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
         type("sync-password", "sync-secret")
@@ -127,7 +133,7 @@ class SyncSettingsTest {
             )
         }
         val state = state(bridge, InMemorySecureStorage("sync-secret"))
-        composeRule.setContent { PulseMuseApp(state) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
         click("sync-now")
@@ -143,7 +149,7 @@ class SyncSettingsTest {
             syncError = CoreException.Sync("同步密码错误或远端文件已损坏")
         }
         val state = state(bridge, InMemorySecureStorage("wrong"))
-        composeRule.setContent { PulseMuseApp(state) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
         click("sync-now")
@@ -189,7 +195,7 @@ class SyncSettingsTest {
     fun skillAndSystemPromptEditorsSaveAndReset() {
         val bridge = FakeCoreBridge()
         val state = state(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         openSettingsGroup("控制规则")
         replace("shared-skill-input", "新的共享规则")
@@ -213,7 +219,7 @@ class SyncSettingsTest {
     fun syncItemCheckboxesPersistAndFutureItemsAreDisabled() {
         val bridge = FakeCoreBridge()
         val state = state(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         openSettingsGroup("WebDAV 同步")
         click("sync-item-skill")

@@ -27,7 +27,12 @@ class AppShellTest {
 
     @Test
     fun bottomNavigationShowsOnlyControlAiSettings() {
-        composeRule.setContent { PulseMuseApp(AppState(FakeCoreBridge())) }
+        composeRule.setContent {
+            PulseMuseApp(
+                AppState(FakeCoreBridge(), testDeviceController()),
+                FakeBluetoothPermissionUi(),
+            )
+        }
 
         composeRule.onNodeWithTag("tab-control").assertIsDisplayed()
         composeRule.onNodeWithTag("tab-ai").assertIsDisplayed()
@@ -38,8 +43,8 @@ class AppShellTest {
     @Test
     fun settingsPageShowsBasicGroupsAndPersistsTheme() {
         val bridge = FakeCoreBridge()
-        val state = AppState(bridge)
-        composeRule.setContent { PulseMuseApp(state) }
+        val state = AppState(bridge, testDeviceController(coreBridge = bridge))
+        composeRule.setContent { PulseMuseApp(state, FakeBluetoothPermissionUi()) }
 
         composeRule.onNodeWithTag("tab-settings").performClick()
         composeRule.onNodeWithTag("theme-深色").performClick()
@@ -53,14 +58,14 @@ class AppShellTest {
             composeRule.onNodeWithTag("settings-group-$group").assertIsDisplayed()
         }
 
-        val restored = AppState(bridge)
+        val restored = AppState(bridge, testDeviceController(coreBridge = bridge))
         assertEquals(AppTheme.DARK, restored.theme)
     }
 
     @Test
     fun themeSaveFailureKeepsPreviousThemeAndShowsError() {
         val bridge = FakeCoreBridge(AppTheme.LIGHT)
-        val state = AppState(bridge)
+        val state = AppState(bridge, testDeviceController(coreBridge = bridge))
         bridge.failSave = true
 
         state.selectTheme(AppTheme.DARK)
@@ -72,7 +77,7 @@ class AppShellTest {
     @Test
     fun themeSaveSuccessClearsPreviousError() {
         val bridge = FakeCoreBridge(AppTheme.LIGHT)
-        val state = AppState(bridge)
+        val state = AppState(bridge, testDeviceController(coreBridge = bridge))
         bridge.failSave = true
         state.selectTheme(AppTheme.DARK)
         bridge.failSave = false

@@ -4,28 +4,51 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.pulsemuse.android.ble.AndroidBleTransport
 import com.pulsemuse.android.core.KeystoreSecureStorage
 import com.pulsemuse.android.core.UniffiCoreBridge
+import com.pulsemuse.android.core.UniffiDeviceControlBridge
+import com.pulsemuse.android.service.AndroidForegroundServiceHost
+import com.pulsemuse.android.service.DeviceControlRuntime
 import com.pulsemuse.android.ui.PulseMuseApp
+import com.pulsemuse.android.ui.rememberBluetoothPermissionUi
+import com.pulsemuse.core.AndroidControl
 
 class MainActivity : ComponentActivity() {
     private lateinit var state: AppState
+    private lateinit var deviceController: DeviceController
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        state = AppState(
-            UniffiCoreBridge(filesDir.absolutePath),
-            KeystoreSecureStorage(this),
+        val dataDir = filesDir.absolutePath
+        val coreBridge = UniffiCoreBridge(dataDir)
+        val transport = AndroidBleTransport(applicationContext)
+        val host = AndroidForegroundServiceHost(applicationContext)
+        val saved = coreBridge.readDeviceSelection()
+        val control = AndroidControl(transport, host, saved.address, saved.name)
+        deviceController = DeviceController(
+            bridge = UniffiDeviceControlBridge(control),
+            scanner = transport,
+            coreBridge = coreBridge,
         )
+        DeviceControlRuntime.stopAction = { deviceController.stop() }
+        DeviceControlRuntime.statusProvider = { deviceController.statusSummary() }
+        state = AppState(coreBridge, deviceController, KeystoreSecureStorage(this))
         state.onAppStart()
         setContent {
-            PulseMuseApp(state)
+            val permissions = rememberBluetoothPermissionUi()
+            PulseMuseApp(state, permissions)
         }
     }
 
     override fun onDestroy() {
         state.onAppExit()
+        if (isFinishing) {
+            DeviceControlRuntime.stopAction = null
+            DeviceControlRuntime.statusProvider = null
+            deviceController.shutdown()
+        }
         super.onDestroy()
     }
 }

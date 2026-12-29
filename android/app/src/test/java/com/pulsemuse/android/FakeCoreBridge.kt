@@ -4,6 +4,7 @@ import com.pulsemuse.android.core.CoreBridge
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.CoreException
 import com.pulsemuse.core.PromptSettings
+import com.pulsemuse.core.SavedDevice
 import com.pulsemuse.core.SyncItems
 import com.pulsemuse.core.SyncResult
 import com.pulsemuse.core.SyncSettings
@@ -12,6 +13,7 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
     var savedTheme: AppTheme = initialTheme
     var configJson: String = "{}"
     var failSave: Boolean = false
+    var savedDevice: SavedDevice = SavedDevice(null, "TF-ROCK")
 
     var syncSettings: SyncSettings = SyncSettings(
         url = "",
@@ -67,6 +69,12 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         if (failSave) throw CoreException.Io()
         savedTheme = theme
         configJson = """{"appearance":{"theme":"${theme.name.lowercase()}"}}"""
+    }
+
+    override fun readDeviceSelection(): SavedDevice = savedDevice
+
+    override fun saveDeviceSelection(address: String?, name: String) {
+        savedDevice = SavedDevice(address, name)
     }
 
     override fun readSyncSettings(): SyncSettings = syncSettings

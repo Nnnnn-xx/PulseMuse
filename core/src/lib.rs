@@ -12,6 +12,7 @@ pub mod control;
 pub mod device;
 pub mod events;
 pub mod ffi;
+pub mod ffi_control;
 pub mod memory;
 pub mod model_client;
 pub mod platform;

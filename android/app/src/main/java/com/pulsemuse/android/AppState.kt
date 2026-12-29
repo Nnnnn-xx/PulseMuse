@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 /** Shell state loaded from the Rust core on startup and persisted back on change. */
 class AppState(
     private val bridge: CoreBridge,
+    val device: DeviceController,
     private val secureStorage: SecureStorage = InMemorySecureStorage(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,

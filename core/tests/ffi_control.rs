@@ -1,0 +1,211 @@
+//! Android control FFI seam tests: fake BLE transport and foreground host
+//! drive the shared Rust ControlCore without any Android runtime.
+
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use pulsemuse_core::ffi_control::{
+    intensity_to_device_level, read_device_selection, save_device_selection, AndroidControl,
+    BleError, BleStatus, BleTransport, ForegroundServiceHost,
+};
+
+fn wait_until(mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if condition() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("condition not met before timeout");
+}
+
+#[derive(Default)]
+struct FakeTransport {
+    connect_calls: AtomicUsize,
+    last_address: Mutex<Option<Option<String>>>,
+    last_name: Mutex<Option<String>>,
+    vibrates: Mutex<Vec<(u8, bool)>>,
+    stop_calls: AtomicUsize,
+    disconnect_calls: AtomicUsize,
+    connected: AtomicBool,
+    fail_connect: AtomicBool,
+    status: Mutex<Option<BleStatus>>,
+}
+
+impl BleTransport for FakeTransport {
+    fn connect(
+        &self,
+        address: Option<String>,
+        name: String,
+        _timeout_secs: u64,
+    ) -> Result<Option<BleStatus>, BleError> {
+        self.connect_calls.fetch_add(1, Ordering::SeqCst);
+        *self.last_address.lock().unwrap() = Some(address);
+        *self.last_name.lock().unwrap() = Some(name);
+        if self.fail_connect.load(Ordering::SeqCst) {
+            return Err(BleError::NotFound);
+        }
+        self.connected.store(true, Ordering::SeqCst);
+        Ok(self.status.lock().unwrap().clone())
+    }
+
+    fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError> {
+        self.vibrates.lock().unwrap().push((level, fast));
+        Ok(())
+    }
+
+    fn set_mode(&self, _mode: u8) -> Result<(), BleError> {
+        Ok(())
+    }
+
+    fn heat(&self, _on: bool) -> Result<(), BleError> {
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), BleError> {
+        self.stop_calls.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn is_connected(&self) -> Result<bool, BleError> {
+        Ok(self.connected.load(Ordering::SeqCst))
+    }
+
+    fn disconnect(&self) {
+        self.disconnect_calls.fetch_add(1, Ordering::SeqCst);
+        self.connected.store(false, Ordering::SeqCst);
+    }
+
+    fn drain_statuses(&self) -> Vec<BleStatus> {
+        Vec::new()
+    }
+}
+
+#[derive(Default)]
+struct FakeForeground {
+    active: AtomicBool,
+    transitions: Mutex<Vec<bool>>,
+}
+
+impl ForegroundServiceHost for FakeForeground {
+    fn set_foreground_service(&self, active: bool) {
+        self.active.store(active, Ordering::SeqCst);
+        self.transitions.lock().unwrap().push(active);
+    }
+}
+
+#[test]
+fn intensity_mapping_matches_desktop_rounding() {
+    assert_eq!(intensity_to_device_level(0), 0);
+    assert_eq!(intensity_to_device_level(1), 1);
+    assert_eq!(intensity_to_device_level(2), 1);
+    assert_eq!(intensity_to_device_level(3), 2);
+    assert_eq!(intensity_to_device_level(50), 25);
+    assert_eq!(intensity_to_device_level(99), 50);
+    assert_eq!(intensity_to_device_level(100), 50);
+    assert_eq!(intensity_to_device_level(200), 50);
+}
+
+#[test]
+fn android_control_waits_for_explicit_connect_and_controls_device() {
+    let transport = Arc::new(FakeTransport::default());
+    *transport.status.lock().unwrap() = Some(BleStatus {
+        battery: Some(80),
+        state: Some(1),
+        mode: Some(2),
+        heating: Some(false),
+    });
+    let foreground = Arc::new(FakeForeground::default());
+    let control = AndroidControl::new(transport.clone(), foreground.clone(), None, "TF-ROCK".into());
+
+    std::thread::sleep(Duration::from_millis(120));
+    assert_eq!(transport.connect_calls.load(Ordering::SeqCst), 0);
+    let initial = control.snapshot();
+    assert_eq!(initial.phase, "disconnected");
+    assert!(!initial.connected);
+    assert!(!foreground.active.load(Ordering::SeqCst));
+
+    control
+        .connect_device(Some("AA:BB:CC:DD:EE:FF".into()), "TF-ROCK".into())
+        .unwrap();
+    wait_until(|| control.snapshot().connected);
+    assert_eq!(transport.connect_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        transport.last_address.lock().unwrap().clone(),
+        Some(Some("AA:BB:CC:DD:EE:FF".into()))
+    );
+    assert_eq!(
+        transport.last_name.lock().unwrap().clone(),
+        Some("TF-ROCK".into())
+    );
+    assert!(foreground.active.load(Ordering::SeqCst));
+    let connected = control.snapshot();
+    assert_eq!(connected.phase, "connected");
+    assert_eq!(connected.battery, Some(80));
+    assert_eq!(connected.running, Some(true));
+    assert_eq!(connected.selected_address.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
+
+    control.set_intensity(50).unwrap();
+    control.set_intensity(100).unwrap();
+    control.set_intensity(1).unwrap();
+    control.set_intensity(0).unwrap();
+    wait_until(|| transport.vibrates.lock().unwrap().len() == 4);
+    assert_eq!(
+        transport.vibrates.lock().unwrap().clone(),
+        vec![(25, false), (50, false), (1, false), (0, false)]
+    );
+
+    control.stop().unwrap();
+    wait_until(|| transport.stop_calls.load(Ordering::SeqCst) == 1);
+
+    control.shutdown();
+    wait_until(|| transport.disconnect_calls.load(Ordering::SeqCst) >= 1);
+    assert!(!foreground.active.load(Ordering::SeqCst));
+}
+
+#[test]
+fn android_control_reports_connect_error_and_stays_disconnected() {
+    let transport = Arc::new(FakeTransport::default());
+    transport.fail_connect.store(true, Ordering::SeqCst);
+    let foreground = Arc::new(FakeForeground::default());
+    let control = AndroidControl::new(transport.clone(), foreground.clone(), None, "TF-ROCK".into());
+
+    control.connect_device(None, "TF-ROCK".into()).unwrap();
+    wait_until(|| control.snapshot().error.is_some());
+    let snapshot = control.snapshot();
+    assert_eq!(snapshot.phase, "disconnected");
+    assert!(!snapshot.connected);
+    assert!(snapshot.error.unwrap().contains("未找到设备"));
+    assert!(!foreground.active.load(Ordering::SeqCst));
+    control.shutdown();
+}
+
+#[test]
+fn device_selection_persists_in_config_json() {
+    let dir = std::env::temp_dir().join(format!(
+        "pulsemuse-ffi-device-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let data_dir = dir.to_string_lossy().into_owned();
+
+    let initial = read_device_selection(data_dir.clone());
+    assert_eq!(initial.address, None);
+    assert_eq!(initial.name, "TF-ROCK");
+
+    save_device_selection(data_dir.clone(), Some("AA:BB".into()), "TF-ROCK".into()).unwrap();
+    let saved = read_device_selection(data_dir.clone());
+    assert_eq!(saved.address.as_deref(), Some("AA:BB"));
+    assert_eq!(saved.name, "TF-ROCK");
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
+    assert_eq!(json["device"]["address"], "AA:BB");
+    assert_eq!(json["device"]["kind"], "tfrock");
+    let _ = std::fs::remove_dir_all(&dir);
+}

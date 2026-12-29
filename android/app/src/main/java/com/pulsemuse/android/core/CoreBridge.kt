@@ -2,14 +2,17 @@ package com.pulsemuse.android.core
 
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.PromptSettings
+import com.pulsemuse.core.SavedDevice
 import com.pulsemuse.core.SyncResult
 import com.pulsemuse.core.SyncSettings
 import com.pulsemuse.core.configPath as ffiConfigPath
 import com.pulsemuse.core.coreVersion as ffiCoreVersion
 import com.pulsemuse.core.loadConfigJson as ffiLoadConfigJson
+import com.pulsemuse.core.readDeviceSelection as ffiReadDeviceSelection
 import com.pulsemuse.core.readPromptSettings as ffiReadPromptSettings
 import com.pulsemuse.core.readSyncSettings as ffiReadSyncSettings
 import com.pulsemuse.core.readTheme as ffiReadTheme
+import com.pulsemuse.core.saveDeviceSelection as ffiSaveDeviceSelection
 import com.pulsemuse.core.saveSkill as ffiSaveSkill
 import com.pulsemuse.core.saveSyncSettings as ffiSaveSyncSettings
 import com.pulsemuse.core.saveSystemPrompt as ffiSaveSystemPrompt
@@ -26,6 +29,8 @@ interface CoreBridge {
     fun updateConfigJson(patchJson: String)
     fun readTheme(): AppTheme
     fun setTheme(theme: AppTheme)
+    fun readDeviceSelection(): SavedDevice
+    fun saveDeviceSelection(address: String?, name: String)
     fun readSyncSettings(): SyncSettings
     fun saveSyncSettings(settings: SyncSettings)
     fun testWebdavConnection(url: String, username: String, appPassword: String): String
@@ -48,6 +53,11 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
     override fun readTheme(): AppTheme = ffiReadTheme(dataDir)
 
     override fun setTheme(theme: AppTheme) = ffiSetTheme(dataDir, theme)
+
+    override fun readDeviceSelection(): SavedDevice = ffiReadDeviceSelection(dataDir)
+
+    override fun saveDeviceSelection(address: String?, name: String) =
+        ffiSaveDeviceSelection(dataDir, address, name)
 
     override fun readSyncSettings(): SyncSettings = ffiReadSyncSettings(dataDir)
 
