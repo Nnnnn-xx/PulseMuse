@@ -629,11 +629,7 @@ pub fn read_skill(config_path: &Path) -> String {
 
 /// 当前生效的共享控制规则：配置中存储的值；缺失或空白时回退到内置默认内容。
 pub fn read_shared_skill(config_path: &Path) -> String {
-    let saved = read_text_or_default(config_path, "shared_skill", SHARED_CONTROL_SKILL);
-    if saved.contains("工具调用会在本轮回复正文显示后才执行") && !saved.contains("输出前自检") {
-        return SHARED_CONTROL_SKILL.to_string();
-    }
-    saved
+    read_text_or_default(config_path, "shared_skill", SHARED_CONTROL_SKILL)
 }
 
 /// 当前生效的系统提示词：配置中存储的值；缺失或空白时回退到内置默认内容。

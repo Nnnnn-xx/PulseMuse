@@ -196,12 +196,16 @@ class SyncSettingsTest {
 
         openSettingsGroup("对话与记忆")
         replace("shared-skill-input", "新的共享规则")
+        click("save-shared-skill")
+        assertEquals("新的共享规则" to "默认设备控制规则", bridge.savedSkill)
         replace("skill-input", "新的设备规则")
-        click("save-skill")
+        click("save-device-skill")
         assertEquals("新的共享规则" to "新的设备规则", bridge.savedSkill)
 
-        click("reset-skill")
-        assertEquals("" to "", bridge.savedSkill)
+        click("reset-shared-skill")
+        assertEquals("" to "新的设备规则", bridge.savedSkill)
+        click("reset-device-skill")
+        assertEquals("默认共享控制规则" to "", bridge.savedSkill)
 
         replace("system-prompt-input", "新的系统提示")
         click("save-system-prompt")

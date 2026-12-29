@@ -17,7 +17,11 @@ import com.pulsemuse.core.readPromptSettings as ffiReadPromptSettings
 import com.pulsemuse.core.readSyncSettings as ffiReadSyncSettings
 import com.pulsemuse.core.readTheme as ffiReadTheme
 import com.pulsemuse.core.saveDeviceSelection as ffiSaveDeviceSelection
+import com.pulsemuse.core.resetDeviceSkill as ffiResetDeviceSkill
+import com.pulsemuse.core.resetSharedSkill as ffiResetSharedSkill
 import com.pulsemuse.core.saveControlLimits as ffiSaveControlLimits
+import com.pulsemuse.core.saveDeviceSkill as ffiSaveDeviceSkill
+import com.pulsemuse.core.saveSharedSkill as ffiSaveSharedSkill
 import com.pulsemuse.core.saveSkill as ffiSaveSkill
 import com.pulsemuse.core.saveSyncSettings as ffiSaveSyncSettings
 import com.pulsemuse.core.saveSystemPrompt as ffiSaveSystemPrompt
@@ -99,6 +103,10 @@ interface CoreBridge {
     fun syncDownload(syncPassword: String): SyncResult
     fun readPromptSettings(): PromptSettings
     fun saveSkill(sharedSkill: String, skill: String)
+    fun saveSharedSkill(sharedSkill: String)
+    fun saveDeviceSkill(skill: String)
+    fun resetSharedSkill()
+    fun resetDeviceSkill()
     fun saveControlLimits(minLevel: Long, minSeconds: Double)
     fun saveSystemPrompt(systemPrompt: String)
 }
@@ -156,6 +164,16 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
 
     override fun saveSkill(sharedSkill: String, skill: String) =
         ffiSaveSkill(dataDir, sharedSkill, skill)
+
+    override fun saveSharedSkill(sharedSkill: String) =
+        ffiSaveSharedSkill(dataDir, sharedSkill)
+
+    override fun saveDeviceSkill(skill: String) =
+        ffiSaveDeviceSkill(dataDir, skill)
+
+    override fun resetSharedSkill() = ffiResetSharedSkill(dataDir)
+
+    override fun resetDeviceSkill() = ffiResetDeviceSkill(dataDir)
 
     override fun saveControlLimits(minLevel: Long, minSeconds: Double) =
         ffiSaveControlLimits(dataDir, minLevel, minSeconds)

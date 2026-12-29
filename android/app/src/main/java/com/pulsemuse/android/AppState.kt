@@ -187,6 +187,46 @@ class AppState(
         }
     }
 
+    fun saveSharedSkill(sharedSkill: String) {
+        try {
+            bridge.saveSharedSkill(sharedSkill)
+            promptSettings = bridge.readPromptSettings()
+            syncError = null
+        } catch (error: CoreException) {
+            syncError = syncErrorMessage(error)
+        }
+    }
+
+    fun saveDeviceSkill(skill: String) {
+        try {
+            bridge.saveDeviceSkill(skill)
+            promptSettings = bridge.readPromptSettings()
+            syncError = null
+        } catch (error: CoreException) {
+            syncError = syncErrorMessage(error)
+        }
+    }
+
+    fun resetSharedSkill() {
+        try {
+            bridge.resetSharedSkill()
+            promptSettings = bridge.readPromptSettings()
+            syncError = null
+        } catch (error: CoreException) {
+            syncError = syncErrorMessage(error)
+        }
+    }
+
+    fun resetDeviceSkill() {
+        try {
+            bridge.resetDeviceSkill()
+            promptSettings = bridge.readPromptSettings()
+            syncError = null
+        } catch (error: CoreException) {
+            syncError = syncErrorMessage(error)
+        }
+    }
+
     fun saveSkill(sharedSkill: String, skill: String) {
         try {
             bridge.saveSkill(sharedSkill, skill)

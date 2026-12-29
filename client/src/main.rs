@@ -162,6 +162,16 @@ fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String
 }
 
 #[tauri::command]
+fn ai_reset_shared_skill(ai: State<'_, AiService>) -> Result<Value, String> {
+    ai.reset_shared_skill()
+}
+
+#[tauri::command]
+fn ai_reset_skill(ai: State<'_, AiService>) -> Result<Value, String> {
+    ai.reset_skill()
+}
+
+#[tauri::command]
 fn ai_set_system_prompt(
     ai: State<'_, AiService>,
     system_prompt: String,
@@ -715,6 +725,8 @@ fn main() {
             ai_set_roles,
             ai_set_shared_skill,
             ai_set_skill,
+            ai_reset_shared_skill,
+            ai_reset_skill,
             ai_set_system_prompt,
             ai_reset_system_prompt,
             ai_set_control_limits,

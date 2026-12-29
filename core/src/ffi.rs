@@ -660,6 +660,30 @@ pub fn save_skill(
     settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
 }
 
+#[uniffi::export]
+pub fn save_shared_skill(data_dir: String, shared_skill: String) -> Result<(), CoreError> {
+    let patch = serde_json::json!({ "ai": { "shared_skill": shared_skill.trim() } });
+    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+}
+
+#[uniffi::export]
+pub fn save_device_skill(data_dir: String, skill: String) -> Result<(), CoreError> {
+    let patch = serde_json::json!({ "ai": { "skill": skill.trim() } });
+    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+}
+
+#[uniffi::export]
+pub fn reset_shared_skill(data_dir: String) -> Result<(), CoreError> {
+    let patch = serde_json::json!({ "ai": { "shared_skill": "" } });
+    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+}
+
+#[uniffi::export]
+pub fn reset_device_skill(data_dir: String) -> Result<(), CoreError> {
+    let patch = serde_json::json!({ "ai": { "skill": "" } });
+    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+}
+
 /// 保存系统提示词；空字符串表示恢复默认（同步删除标记）。
 #[uniffi::export]
 pub fn save_system_prompt(data_dir: String, system_prompt: String) -> Result<(), CoreError> {

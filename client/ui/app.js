@@ -200,9 +200,11 @@
   const aiSystemPromptSaved = $("aiSystemPromptSaved");
   const aiSharedSkill = $("aiSharedSkill");
   const aiSharedSkillSaveBtn = $("aiSharedSkillSaveBtn");
+  const aiSharedSkillResetBtn = $("aiSharedSkillResetBtn");
   const aiSharedSkillSaved = $("aiSharedSkillSaved");
   const aiSkill = $("aiSkill");
   const aiSkillSaveBtn = $("aiSkillSaveBtn");
+  const aiSkillResetBtn = $("aiSkillResetBtn");
   const aiSkillSaved = $("aiSkillSaved");
   const aiMinVibrateLevel = $("aiMinVibrateLevel");
   const aiMinVibrateSeconds = $("aiMinVibrateSeconds");
@@ -3844,6 +3846,38 @@
     }
   });
 
+  aiSharedSkillResetBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    aiSharedSkillResetBtn.disabled = true;
+    try {
+      const next = await api.ai_reset_shared_skill();
+      if (next) applyAiState(next);
+      aiSharedSkill.value = aiState.shared_skill || "";
+      aiSharedSkillSaved.hidden = false;
+      hideAiSettingsError();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiSharedSkillResetBtn.disabled = false;
+    }
+  });
+
+  aiSkillResetBtn.addEventListener("click", async () => {
+    if (!api || aiBusy) return;
+    aiSkillResetBtn.disabled = true;
+    try {
+      const next = await api.ai_reset_skill();
+      if (next) applyAiState(next);
+      aiSkill.value = aiState.skill || "";
+      aiSkillSaved.hidden = false;
+      hideAiSettingsError();
+    } catch (err) {
+      showAiSettingsError(errText(err));
+    } finally {
+      aiSkillResetBtn.disabled = false;
+    }
+  });
+
   aiSkillSaveBtn.addEventListener("click", async () => {
     if (!api || aiBusy) return;
     const skill = aiSkill.value.trim();
@@ -4539,6 +4573,8 @@
       ai_set_roles: (roles) => invoke("ai_set_roles", { roles }),
       ai_set_shared_skill: (skill) => invoke("ai_set_shared_skill", { skill }),
       ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
+      ai_reset_shared_skill: () => invoke("ai_reset_shared_skill"),
+      ai_reset_skill: () => invoke("ai_reset_skill"),
       ai_set_control_limits: (minLevel, minSeconds) =>
         invoke("ai_set_control_limits", { minLevel, minSeconds }),
       ai_set_system_prompt: (systemPrompt) =>

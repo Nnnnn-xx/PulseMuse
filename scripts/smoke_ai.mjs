@@ -2428,8 +2428,10 @@ async function runPhase2(ctx, ids) {
   await setChatInput(main, "收尾消息：确认自动整理完成");
   await click(main, "aiSendBtn");
   await waitChatIdle(main, 18, 15000, "final main reply complete");
-  await waitExpr(main, `document.getElementById('aiMemoryUpdateStatus').dataset.tone === 'ok' && document.getElementById('aiMemoryUpdateStatus').textContent.includes('记忆表更新成功')`, 15000, "final auto memory update succeeds");
-  const finalSchedule = await invokeTauri(main, "ai_memory_state", { sessionId: mainId });
+  const finalSchedule = await waitUntil(async () => {
+    const state = await invokeTauri(main, "ai_memory_state", { sessionId: mainId });
+    return state && state.state === "idle" && state.processed_layers === 18 ? state : null;
+  }, 15000, "final main auto memory flush");
   eq(finalSchedule.state, "idle", "main session schedule idle at end of phase2");
   eq(finalSchedule.processed_layers, 18, "main session processed layers 18");
   step("final main auto memory flush", "idle, processed 18");

@@ -657,6 +657,16 @@ impl AiService {
         self.get_state()
     }
 
+    pub fn reset_shared_skill(&self) -> Result<Value, String> {
+        update_config(&self.inner.config_path, &json!({ "ai": { "shared_skill": "" } }))?;
+        self.get_state()
+    }
+
+    pub fn reset_skill(&self) -> Result<Value, String> {
+        update_config(&self.inner.config_path, &json!({ "ai": { "skill": "" } }))?;
+        self.get_state()
+    }
+
     /// 保存自动记忆整理调度参数：间隔层数（默认 2）与参考层数（默认 3），均须 >= 1。
     pub fn set_memory_schedule(
         &self,

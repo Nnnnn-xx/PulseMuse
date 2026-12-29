@@ -165,6 +165,22 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         )
     }
 
+    override fun saveSharedSkill(sharedSkill: String) {
+        saveSkill(sharedSkill, promptSettings.skill)
+    }
+
+    override fun saveDeviceSkill(skill: String) {
+        saveSkill(promptSettings.sharedSkill, skill)
+    }
+
+    override fun resetSharedSkill() {
+        saveSkill("", promptSettings.skill)
+    }
+
+    override fun resetDeviceSkill() {
+        saveSkill(promptSettings.sharedSkill, "")
+    }
+
     override fun saveSystemPrompt(systemPrompt: String) {
         savedSystemPrompt = systemPrompt
         promptSettings = promptSettings.copy(

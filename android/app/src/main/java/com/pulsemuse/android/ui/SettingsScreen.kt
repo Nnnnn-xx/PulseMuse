@@ -408,6 +408,19 @@ private fun SkillSettings(state: AppState) {
             label = { Text("共享控制规则") },
             modifier = Modifier.fillMaxWidth().height(140.dp).testTag("shared-skill-input"),
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { state.saveSharedSkill(sharedSkill) },
+                modifier = Modifier.testTag("save-shared-skill"),
+            ) { Text("保存共享控制规则") }
+            Button(
+                onClick = {
+                    state.resetSharedSkill()
+                    sharedSkill = state.promptSettings.sharedSkill
+                },
+                modifier = Modifier.testTag("reset-shared-skill"),
+            ) { Text("恢复默认") }
+        }
         OutlinedTextField(
             value = skill,
             onValueChange = { skill = it },
@@ -416,16 +429,15 @@ private fun SkillSettings(state: AppState) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { state.saveSkill(sharedSkill, skill) },
-                modifier = Modifier.testTag("save-skill"),
-            ) { Text("保存控制规则") }
+                onClick = { state.saveDeviceSkill(skill) },
+                modifier = Modifier.testTag("save-device-skill"),
+            ) { Text("保存设备控制规则") }
             Button(
                 onClick = {
-                    state.resetSkill()
-                    sharedSkill = state.promptSettings.sharedSkill
+                    state.resetDeviceSkill()
                     skill = state.promptSettings.skill
                 },
-                modifier = Modifier.testTag("reset-skill"),
+                modifier = Modifier.testTag("reset-device-skill"),
             ) { Text("恢复默认") }
         }
     }
