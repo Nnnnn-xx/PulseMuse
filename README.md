@@ -1,6 +1,6 @@
-<p align="center">
+<h1 align="center">
   <img src="./assets/readme/hero.svg" width="100%" alt="PulseMuse：让 AI 的剧情落在真实的震动上，支持 TF-ROCK 蓝牙设备控制与 AI 角色扮演">
-</p>
+</h1>
 
 PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows 与安卓。你可以直接掌控每一次震动，也可以接入 AI，让触感随故事而来。
 
@@ -33,8 +33,8 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 
 ## 快速开始
 
-- **桌面端**：运行 `dist\PulseMuse.exe`（或从源码构建：`cd client && cargo build --release`）。
-- **安卓端**：安装 `dist\PulseMuse-android.apk`（或从源码构建：`cd android && gradlew.bat :app:assembleRelease`）。
+- **桌面端**：从 [Releases](https://github.com/Nnnnn-xx/PulseMuse/releases) 下载 `PulseMuse.exe` 运行（或从源码构建：`cd client && cargo build --release`，产物在 `client/target/release/PulseMuse.exe`）。
+- **安卓端**：从 [Releases](https://github.com/Nnnnn-xx/PulseMuse/releases) 下载 `PulseMuse-android.apk` 安装（或从源码构建：`cd android && gradlew.bat :app:assembleRelease`，产物在 `android/app/build/outputs/apk/release/app-release.apk`）。
 - 使用前请确保设备未被其他设备连接（例如手机 App），否则可能无法扫描或连接。设备无配对、无加密。
 
 ## 功能
