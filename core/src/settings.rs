@@ -102,6 +102,47 @@ pub fn set_theme(path: &Path, theme: Theme) -> Result<(), String> {
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accent {
+    Pink,
+    Blue,
+}
+
+impl Accent {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw {
+            "pink" => Ok(Self::Pink),
+            "blue" => Ok(Self::Blue),
+            _ => Err("主题色只能是 pink 或 blue".to_string()),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pink => "pink",
+            Self::Blue => "blue",
+        }
+    }
+}
+
+/// 读取主题色偏好，默认粉色。
+pub fn read_accent(path: &Path) -> Accent {
+    load_config(path)
+        .get("appearance")
+        .and_then(|value| value.get("accent"))
+        .and_then(Value::as_str)
+        .and_then(|value| Accent::parse(value).ok())
+        .unwrap_or(Accent::Pink)
+}
+
+/// 保存主题色偏好。
+pub fn set_accent(path: &Path, accent: Accent) -> Result<(), String> {
+    update_config(
+        path,
+        &json!({ "appearance": { "accent": accent.as_str() } }),
+    )
+}
+
 /// 读取现有配置，把 patch 递归合并进去后写回，保留不相关的配置字段。
 pub fn update_config(path: &Path, patch: &Value) -> Result<(), String> {
     let mut current = load_config(path);
@@ -150,6 +191,29 @@ mod tests {
         assert_eq!(cfg["port"], 8766);
         assert_eq!(cfg["api_key"], "service-key-123");
         assert_eq!(cfg["ai"]["main_model"]["model"], "m");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accent_defaults_to_pink_and_validates() {
+        let dir = std::env::temp_dir().join(format!(
+            "tfrock-accent-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        assert_eq!(read_accent(&path), Accent::Pink);
+        set_accent(&path, Accent::Blue).unwrap();
+        assert_eq!(read_accent(&path), Accent::Blue);
+        set_theme(&path, Theme::Dark).unwrap();
+        assert_eq!(read_accent(&path), Accent::Blue);
+        set_accent(&path, Accent::Pink).unwrap();
+        assert_eq!(read_accent(&path), Accent::Pink);
+        assert!(Accent::parse("green").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

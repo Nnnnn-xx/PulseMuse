@@ -88,6 +88,7 @@
   const aiInput = $("aiInput");
   const aiReasoningEffort = $("aiReasoningEffort");
   const aiThemeSelect = $("aiThemeSelect");
+  const aiAccentSelect = $("aiAccentSelect");
   const aiSendBtn = $("aiSendBtn");
   const aiStopBtn = $("aiStopBtn");
   const aiRegenerateBtn = $("aiRegenerateBtn");
@@ -314,6 +315,7 @@
     default_system_prompt: "",
     reasoning_effort: "low",
     theme: "system",
+    accent: "pink",
     shared_skill: "",
     skill: "",
     auto_interval_layers: 2,
@@ -329,12 +331,18 @@
   };
   let aiState = EMPTY_AI_STATE;
   let currentThemePreference = "system";
+  let currentAccentPreference = "pink";
 
   function applyTheme(theme) {
     currentThemePreference = window.PulseMuseTheme.apply(theme);
   }
 
+  function applyAccent(accent) {
+    currentAccentPreference = window.PulseMuseTheme.applyAccent(accent);
+  }
+
   applyTheme("system");
+  applyAccent("pink");
   window.PulseMuseTheme.onChange(() => {
     if (aiHudCanvas) renderAiControlStatus(state);
   });
@@ -897,6 +905,10 @@
         typeof (raw && raw.theme) === "string" && ["light", "dark", "system"].includes(raw.theme)
           ? raw.theme
           : "system",
+      accent:
+        typeof (raw && raw.accent) === "string" && ["pink", "blue"].includes(raw.accent)
+          ? raw.accent
+          : "pink",
       shared_skill: typeof (raw && raw.shared_skill) === "string" ? raw.shared_skill : "",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
@@ -2921,6 +2933,8 @@
     aiReasoningEffort.value = aiState.reasoning_effort || "low";
     aiThemeSelect.value = aiState.theme || "system";
     applyTheme(aiState.theme || "system");
+    if (aiAccentSelect) aiAccentSelect.value = aiState.accent || "pink";
+    applyAccent(aiState.accent || "pink");
     const sessions = aiState.sessions;
     const preferred =
       options.preferSessionId != null
@@ -4343,6 +4357,21 @@
       showAiError(errText(err));
     }
   });
+  aiAccentSelect.addEventListener("change", async () => {
+    if (!api) return;
+    const previous = aiState.accent || "pink";
+    const value = aiAccentSelect.value;
+    applyAccent(value);
+    try {
+      const next = await api.ai_set_accent(value);
+      if (next) applyAiState(next);
+      hideAiError();
+    } catch (err) {
+      aiAccentSelect.value = previous;
+      applyAccent(previous);
+      showAiError(errText(err));
+    }
+  });
   aiUsageToggle.addEventListener("click", () => {
     aiUsageExpanded = !aiUsageExpanded;
     aiUsageDetail.hidden = !aiUsageExpanded;
@@ -4664,6 +4693,7 @@
         invoke("ai_set_system_prompt", { systemPrompt }),
       ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),
       ai_set_theme: (theme) => invoke("ai_set_theme", { theme }),
+      ai_set_accent: (accent) => invoke("ai_set_accent", { accent }),
       ai_set_reasoning_effort: (effort) =>
         invoke("ai_set_reasoning_effort", { effort }),
       ai_assist_write: (kind, name, content, request) =>

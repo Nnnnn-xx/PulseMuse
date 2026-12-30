@@ -335,6 +335,7 @@ impl AiService {
             "reasoning_effort": read_reasoning_effort(&self.inner.config_path)
                 .unwrap_or_else(|| "none".to_string()),
             "theme": self.get_theme(),
+            "accent": self.get_accent(),
             "shared_skill": read_shared_skill(&self.inner.config_path),
             "skill": read_skill(&self.inner.config_path),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
@@ -642,6 +643,19 @@ impl AiService {
     pub fn set_theme(&self, theme: &str) -> Result<Value, String> {
         let theme = settings::Theme::parse(theme)?;
         settings::set_theme(&self.inner.config_path, theme)?;
+        self.get_state()
+    }
+
+    pub fn get_accent(&self) -> String {
+        settings::read_accent(&self.inner.config_path)
+            .as_str()
+            .to_string()
+    }
+
+    /// 保存主题色偏好（pink / blue）。
+    pub fn set_accent(&self, accent: &str) -> Result<Value, String> {
+        let accent = settings::Accent::parse(accent)?;
+        settings::set_accent(&self.inner.config_path, accent)?;
         self.get_state()
     }
 

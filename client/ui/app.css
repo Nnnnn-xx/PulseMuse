@@ -84,12 +84,12 @@
   --border-strong: #443d4e;
   --fg: #f6f2f8;
   --muted: #a79fb0;
-  --accent: #ff6fa5;
-  --accent-hover: #ff8ab6;
-  --accent-rgb: 255 111 165;
-  --accent-soft: rgba(255, 111, 165, 0.14);
-  --accent-soft-border: rgba(255, 111, 165, 0.42);
-  --accent-ring: rgba(255, 111, 165, 0.28);
+  --accent: #de7ea5;
+  --accent-hover: #e996b6;
+  --accent-rgb: 222 126 165;
+  --accent-soft: rgba(222, 126, 165, 0.16);
+  --accent-soft-border: rgba(222, 126, 165, 0.4);
+  --accent-ring: rgba(222, 126, 165, 0.28);
   --on-accent: #1a0610;
   --ok: #7fd1a8;
   --ok-soft: rgba(127, 209, 168, 0.14);
@@ -108,17 +108,55 @@
   --code-fg: #f6f2f8;
   --code-inline-bg: rgba(246, 242, 248, 0.08);
   --hover-bg: rgba(246, 242, 248, 0.06);
-  --glow: rgba(255, 111, 165, 0.45);
-  --hero-glow: rgba(255, 111, 165, 0.16);
-  --hud-wave-fill: rgba(255, 111, 165, 0.22);
-  --hud-wave-fill-end: rgba(255, 111, 165, 0);
-  --hud-grid: rgba(255, 111, 165, 0.16);
+  --glow: rgba(222, 126, 165, 0.42);
+  --hero-glow: rgba(222, 126, 165, 0.15);
+  --hud-wave-fill: rgba(222, 126, 165, 0.22);
+  --hud-wave-fill-end: rgba(222, 126, 165, 0);
+  --hud-grid: rgba(222, 126, 165, 0.16);
   --chat-dialogue: #ffd0e0;
   --chat-action: #ffb0cb;
   --chat-control: #ff9a9a;
   --chat-control-soft: rgba(255, 107, 107, 0.16);
   --chat-user-dialogue: var(--on-accent);
   --chat-user-action: rgba(26, 6, 16, 0.8);
+}
+
+/* Accent choice: blue (light) */
+[data-accent="blue"] {
+  --accent: #2563eb;
+  --accent-hover: #1d4ed8;
+  --accent-rgb: 37 99 235;
+  --accent-soft: rgba(37, 99, 235, 0.08);
+  --accent-soft-border: rgba(37, 99, 235, 0.3);
+  --accent-ring: rgba(37, 99, 235, 0.2);
+  --on-accent: #ffffff;
+  --glow: rgba(37, 99, 235, 0.28);
+  --hero-glow: rgba(37, 99, 235, 0.1);
+  --hud-wave-fill: rgba(37, 99, 235, 0.2);
+  --hud-wave-fill-end: rgba(37, 99, 235, 0);
+  --hud-grid: rgba(37, 99, 235, 0.16);
+  --chat-dialogue: #1e3a8a;
+  --chat-action: #3b5bdb;
+  --chat-user-action: rgba(255, 255, 255, 0.86);
+}
+
+/* Accent choice: blue (dark) */
+[data-theme="dark"][data-accent="blue"] {
+  --accent: #6ea8ff;
+  --accent-hover: #8bc0ff;
+  --accent-rgb: 110 168 255;
+  --accent-soft: rgba(110, 168, 255, 0.14);
+  --accent-soft-border: rgba(110, 168, 255, 0.42);
+  --accent-ring: rgba(110, 168, 255, 0.28);
+  --on-accent: #0a1424;
+  --glow: rgba(110, 168, 255, 0.42);
+  --hero-glow: rgba(110, 168, 255, 0.16);
+  --hud-wave-fill: rgba(110, 168, 255, 0.22);
+  --hud-wave-fill-end: rgba(110, 168, 255, 0);
+  --hud-grid: rgba(110, 168, 255, 0.16);
+  --chat-dialogue: #cfe0ff;
+  --chat-action: #a9c7ff;
+  --chat-user-action: rgba(10, 20, 36, 0.82);
 }
 
 * {

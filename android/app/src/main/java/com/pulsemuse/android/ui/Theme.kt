@@ -161,8 +161,30 @@ private fun NightstandPalette.toColorScheme(dark: Boolean) = if (dark) {
     )
 }
 
-private val DarkColors = DarkPalette.toColorScheme(dark = true)
-private val LightColors = LightPalette.toColorScheme(dark = false)
+enum class AccentChoice(val label: String, val value: String) {
+    PINK("粉色", "pink"),
+    BLUE("浅蓝", "blue");
+
+    companion object {
+        fun parse(raw: String?): AccentChoice = if (raw == BLUE.value) BLUE else PINK
+    }
+}
+
+private val DarkBluePalette = DarkPalette.copy(
+    accent = Color(0xFF6EA8FF),
+    accentHover = Color(0xFF8BC0FF),
+    accentSoft = Color(0xFF6EA8FF).copy(alpha = 0.14f),
+    accentBorder = Color(0xFF6EA8FF).copy(alpha = 0.42f),
+    onAccent = Color(0xFF0A1424),
+)
+
+private val LightBluePalette = LightPalette.copy(
+    accent = Color(0xFF2563EB),
+    accentHover = Color(0xFF1D4ED8),
+    accentSoft = Color(0xFF2563EB).copy(alpha = 0.08f),
+    accentBorder = Color(0xFF2563EB).copy(alpha = 0.30f),
+    onAccent = Color(0xFFFFFFFF),
+)
 
 val LocalNightstandPalette = staticCompositionLocalOf { LightPalette }
 
@@ -223,12 +245,22 @@ fun resolveDarkTheme(theme: AppTheme, systemDark: Boolean): Boolean = when (them
 }
 
 @Composable
-fun PulseMuseTheme(theme: AppTheme, content: @Composable () -> Unit) {
+fun PulseMuseTheme(
+    theme: AppTheme,
+    accent: AccentChoice = AccentChoice.PINK,
+    content: @Composable () -> Unit,
+) {
     val dark = resolveDarkTheme(theme, isSystemInDarkTheme())
-    val palette = if (dark) DarkPalette else LightPalette
+    val palette = when {
+        dark && accent == AccentChoice.BLUE -> DarkBluePalette
+        dark -> DarkPalette
+        accent == AccentChoice.BLUE -> LightBluePalette
+        else -> LightPalette
+    }
+    val scheme = palette.toColorScheme(dark)
     CompositionLocalProvider(LocalNightstandPalette provides palette) {
         MaterialTheme(
-            colorScheme = if (dark) DarkColors else LightColors,
+            colorScheme = scheme,
             typography = NightstandTypography,
             shapes = NightstandShapes,
             content = content,

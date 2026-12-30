@@ -51,16 +51,28 @@
     window.PulseMuseTheme.apply(theme);
   }
 
+  function applyAccent(accent) {
+    window.PulseMuseTheme.applyAccent(accent);
+  }
+
   async function setupTheme() {
     try {
       applyTheme(await api.ai_get_theme());
     } catch (err) {
       applyTheme("system");
     }
+    try {
+      applyAccent(await api.ai_get_accent());
+    } catch (err) {
+      applyAccent("pink");
+    }
     if (window.__TAURI__ && window.__TAURI__.event && window.__TAURI__.event.listen) {
       try {
         await window.__TAURI__.event.listen("theme_changed", (event) => {
           applyTheme(event && event.payload);
+        });
+        await window.__TAURI__.event.listen("accent_changed", (event) => {
+          applyAccent(event && event.payload);
         });
       } catch (err) {
         console.error(err);
@@ -90,6 +102,7 @@
     return {
       ai_get_state: () => invoke("ai_get_state"),
       ai_get_theme: () => invoke("ai_get_theme"),
+      ai_get_accent: () => invoke("ai_get_accent"),
       memory_list_tables: (sessionIdArg) =>
         invoke("memory_list_tables", { sessionId: sessionIdArg }),
       memory_reorder_tables: (order) => invoke("memory_reorder_tables", { order }),

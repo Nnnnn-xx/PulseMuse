@@ -47,7 +47,7 @@ fun PulseMuseApp(
     permissions: BluetoothPermissionUi,
     soundPermissions: SoundPermissionUi,
 ) {
-    PulseMuseTheme(state.theme) {
+    PulseMuseTheme(state.theme, state.accent) {
         val colors = pulseColors
         var selected by rememberSaveable { mutableStateOf(AppTab.CONTROL) }
         Scaffold(

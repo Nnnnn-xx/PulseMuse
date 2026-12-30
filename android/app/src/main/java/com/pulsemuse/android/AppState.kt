@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import com.pulsemuse.android.core.CoreBridge
 import com.pulsemuse.android.core.InMemorySecureStorage
 import com.pulsemuse.android.core.SecureStorage
+import com.pulsemuse.android.ui.AccentChoice
+import org.json.JSONObject
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.CoreException
 import com.pulsemuse.core.PromptSettings
@@ -20,6 +22,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private fun readAccent(bridge: CoreBridge): AccentChoice {
+    return try {
+        val root = JSONObject(bridge.loadConfigJson())
+        AccentChoice.parse(root.optJSONObject("appearance")?.optString("accent"))
+    } catch (_: Exception) {
+        AccentChoice.PINK
+    }
+}
 
 /** Shell state loaded from the Rust core on startup and persisted back on change. */
 class AppState(
@@ -36,6 +47,9 @@ class AppState(
     var theme: AppTheme by mutableStateOf(bridge.readTheme())
         private set
 
+    var accent: AccentChoice by mutableStateOf(readAccent(bridge))
+        private set
+
     var aiDraftInput: String by mutableStateOf("")
 
     var heartbeatOn: Boolean by mutableStateOf(false)
@@ -48,6 +62,9 @@ class AppState(
     private var heartbeatSent = false
 
     var themeError: String? by mutableStateOf(null)
+        private set
+
+    var accentError: String? by mutableStateOf(null)
         private set
 
     val coreVersion: String = bridge.coreVersion()
@@ -90,6 +107,19 @@ class AppState(
             themeError = null
         } catch (_: CoreException) {
             themeError = "保存主题失败"
+        }
+    }
+
+    fun selectAccent(next: AccentChoice) {
+        try {
+            val patch = JSONObject()
+                .put("appearance", JSONObject().put("accent", next.value))
+                .toString()
+            bridge.updateConfigJson(patch)
+            accent = next
+            accentError = null
+        } catch (_: Exception) {
+            accentError = "保存主题色失败"
         }
     }
 

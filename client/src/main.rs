@@ -211,6 +211,22 @@ fn ai_get_theme(ai: State<'_, AiService>) -> String {
 }
 
 #[tauri::command]
+fn ai_set_accent(
+    app: tauri::AppHandle,
+    ai: State<'_, AiService>,
+    accent: String,
+) -> Result<Value, String> {
+    let state = ai.set_accent(&accent)?;
+    let _ = app.emit("accent_changed", &accent);
+    Ok(state)
+}
+
+#[tauri::command]
+fn ai_get_accent(ai: State<'_, AiService>) -> String {
+    ai.get_accent()
+}
+
+#[tauri::command]
 fn ai_set_reasoning_effort(ai: State<'_, AiService>, effort: String) -> Result<Value, String> {
     ai.set_reasoning_effort(&effort)
 }
@@ -733,6 +749,8 @@ fn main() {
             ai_set_control_limits,
             ai_set_theme,
             ai_get_theme,
+            ai_set_accent,
+            ai_get_accent,
             ai_set_reasoning_effort,
             user_card_create,
             user_card_update,

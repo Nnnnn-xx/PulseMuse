@@ -20,6 +20,16 @@
     return preference;
   }
 
+  function applyAccent(accent) {
+    const value = accent === "blue" ? "blue" : "pink";
+    document.documentElement.dataset.accent = value;
+    return value;
+  }
+
+  function currentAccent() {
+    return document.documentElement.dataset.accent || "pink";
+  }
+
   function onChange(callback) {
     darkQuery.addEventListener("change", () => {
       if (preference === "system") {
@@ -29,5 +39,12 @@
     });
   }
 
-  window.PulseMuseTheme = { apply, current, onChange, normalize };
+  window.PulseMuseTheme = {
+    apply,
+    current,
+    onChange,
+    normalize,
+    applyAccent,
+    currentAccent,
+  };
 })();

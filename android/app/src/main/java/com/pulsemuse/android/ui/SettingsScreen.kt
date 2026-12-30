@@ -201,6 +201,37 @@ private fun ThemeSelector(state: AppState) {
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
+        Text(
+            "主题色",
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        Text(
+            "浅色与深色模式下都可选粉色或浅蓝。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.muted,
+        )
+        Row(
+            modifier = Modifier.padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AccentChoice.entries.forEach { choice ->
+                FilterChip(
+                    modifier = Modifier.testTag("accent-${choice.value}"),
+                    selected = state.accent == choice,
+                    onClick = { state.selectAccent(choice) },
+                    label = { Text(choice.label) },
+                )
+            }
+        }
+        state.accentError?.let { message ->
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
 

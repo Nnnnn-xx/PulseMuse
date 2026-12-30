@@ -1,6 +1,6 @@
 # PulseMuse Design System — Noir Rose
 
-方向：**Noir Rose · 墨玫**。私密、安静、有质感的成人玩具控制 + AI 角色扮演客户端。浅色是白底画廊，深色是墨黑底配玫瑰粉主色。不借用音乐、香水、酒吧等别的品类比喻，也不使用通用后台模板的蓝白卡片外观。
+方向：**Noir Rose · 墨玫**。私密、安静、有质感的成人玩具控制 + AI 角色扮演客户端。浅色是白底画廊，深色是墨黑底配柔和玫瑰粉主色；主题色可在粉色与浅蓝之间切换。不借用音乐、香水、酒吧等别的品类比喻，也不使用通用后台模板的蓝白卡片外观。
 
 ## Color tokens
 
@@ -17,16 +17,29 @@
 | borderStrong | `#d2cad8` | `#443d4e` | 强边框 |
 | fg | `#151217` | `#f6f2f8` | 主文字 |
 | muted | `#6f6878` | `#a79fb0` | 次文字 |
-| accent | `#c2185b` | `#ff6fa5`（桌面）/ `#de7ea5`（安卓） | 玫瑰主色：主操作、选中、进度、焦点 |
-| accentHover | `#a8144f` | `#ff8ab6`（桌面）/ `#e996b6`（安卓） | 主按钮 hover |
-| accentSoft | `rgba(194,24,91,.08)` | `rgba(255,111,165,.14)`（桌面）/ `rgba(222,126,165,.16)`（安卓） | 选中底 |
-| accentBorder | `rgba(194,24,91,.30)` | `rgba(255,111,165,.42)`（桌面）/ `rgba(222,126,165,.40)`（安卓） | 选中描边 |
+| accent | `#c2185b` | `#de7ea5` | 玫瑰主色：主操作、选中、进度、焦点 |
+| accentHover | `#a8144f` | `#e996b6` | 主按钮 hover |
+| accentSoft | `rgba(194,24,91,.08)` | `rgba(222,126,165,.16)` | 选中底 |
+| accentBorder | `rgba(194,24,91,.30)` | `rgba(222,126,165,.40)` | 选中描边 |
 | onAccent | `#ffffff` | `#1a0610` | 玫瑰底上的文字 |
 | ok | `#2e7d5b` | `#7fd1a8` | 已连接/成功 |
 | warn | `#a66a12` | `#f0c36a` | 警告 |
 | err | `#c0392b` | `#ff6b6b` | 错误/停止 |
 | track | `#efe9f1` | `#2c2632` | 滑轨/进度底 |
 | overlay | `rgba(21,18,23,.35)` | `rgba(5,4,6,.70)` | 弹窗遮罩 |
+
+### 主题色可选（粉 / 浅蓝）
+
+外观设置里可单独选择主题色，与浅色 / 深色模式互不影响；持久化在 `config.json` 的 `appearance.accent`（`pink` 默认 / `blue`）。桌面通过 `data-accent="blue"` 覆盖 CSS 变量，安卓通过 `AccentChoice` 切换 `NightstandPalette` 的 accent 系列字段。
+
+| token | Light 蓝 | Dark 蓝 |
+|---|---|---|
+| accent | `#2563eb` | `#6ea8ff` |
+| accentHover | `#1d4ed8` | `#8bc0ff` |
+| accentSoft | `rgba(37,99,235,.08)` | `rgba(110,168,255,.14)` |
+| accentBorder | `rgba(37,99,235,.30)` | `rgba(110,168,255,.42)` |
+| onAccent | `#ffffff` | `#0a1424` |
+| glow / hero-glow | `rgba(37,99,235,.28/.10)` | `rgba(110,168,255,.42/.16)` |
 
 ## Typography
 
