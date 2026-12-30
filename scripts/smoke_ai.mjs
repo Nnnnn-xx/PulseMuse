@@ -1538,9 +1538,9 @@ async function runPhase1(ctx) {
   await setField(main, "servicePort", String(servicePort));
   await setField(main, "serviceKey", "abc");
   await click(main, "serviceToggle");
-  await waitExpr(main, `!document.getElementById('serviceAlert').hidden && document.getElementById('serviceError').textContent.includes('至少需要 8 个字符')`, 4000, "short key validation");
+  await waitExpr(main, `!document.getElementById('serviceAlert').hidden && document.getElementById('serviceError').textContent.includes('至少需要 16 个字符')`, 4000, "short key validation");
   assert((await main.evaluate("document.getElementById('serviceToggle').checked")) === false, "invalid key restores service switch");
-  await setField(main, "serviceKey", "abc def gh");
+  await setField(main, "serviceKey", "abc def gh ij klm");
   await click(main, "serviceToggle");
   await waitExpr(main, `!document.getElementById('serviceAlert').hidden && document.getElementById('serviceError').textContent.includes('不能包含空白')`, 4000, "whitespace key validation");
   assert((await main.evaluate("document.getElementById('serviceToggle').checked")) === false, "whitespace key restores switch");
@@ -1573,7 +1573,7 @@ async function runPhase1(ctx) {
   await waitExpr(main, `!document.getElementById('servicePromptCopied').hidden`, 4000, "service prompt copied");
   cfg = readJsonFile(configPath);
   eq(cfg.port, servicePort, "service port persisted");
-  eq(cfg.api_key, serviceKey, "service key persisted");
+  eq(cfg.api_key, "", "service key kept out of plaintext config");
   assert(cfg.enabled === undefined, "switch state not persisted to config");
 
   // External: ordinary and MCP endpoints on the same port/key.
@@ -1660,7 +1660,7 @@ async function runPhase1(ctx) {
   );
   cfg = readJsonFile(configPath);
   eq(cfg.port, servicePort, "service port still persisted");
-  eq(cfg.api_key, serviceKey, "service key still persisted");
+  eq(cfg.api_key, "", "service key still kept out of plaintext config");
 
   assert(main.errors.length === 0, `phase1 main console/page errors: ${JSON.stringify(main.errors)}`);
   step("phase 1 complete: no console/page errors", "0 errors");
@@ -2514,10 +2514,10 @@ async function runPhase3(ctx, ids, expected) {
   eq(cfg.ai.providers.length, 2, "final config provider count");
   eq(cfg.ai.providers[0].name, "主供应商", "final config main provider name");
   eq(cfg.ai.providers[0].base_url, ctx.mainBaseUrl, "final config main provider base_url");
-  eq(cfg.ai.providers[0].api_key, "sk-main", "final config main provider key");
+  eq(cfg.ai.providers[0].api_key, "", "final config main provider key kept out of plaintext");
   eq(cfg.ai.providers[1].name, "记忆供应商", "final config memory provider name");
   eq(cfg.ai.providers[1].base_url, ctx.memBaseUrl, "final config memory provider base_url");
-  eq(cfg.ai.providers[1].api_key, "sk-mem", "final config memory provider key");
+  eq(cfg.ai.providers[1].api_key, "", "final config memory provider key kept out of plaintext");
   eq(cfg.ai.models.length, 2, "final config model count");
   const modelName = (id) => cfg.ai.models.find((model) => model.id === id)?.model;
   eq(modelName(cfg.ai.roles.chat.model_id), "main-model", "final config chat role model");
@@ -2530,7 +2530,7 @@ async function runPhase3(ctx, ids, expected) {
   assert(cfg.ai.context_budget === 500000, "final config budget 500000");
   assert(cfg.ai.auto_interval_layers === 2 && cfg.ai.auto_ref_layers === 3, "final config schedule 2/3");
   eq(cfg.port, servicePort, "final config service port");
-  eq(cfg.api_key, serviceKey, "final config service key");
+  eq(cfg.api_key, "", "final config service key kept out of plaintext");
   assert(cfg.enabled === undefined, "final config has no persisted switch");
 
   await openTab(main, "tab-service");

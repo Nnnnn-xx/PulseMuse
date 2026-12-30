@@ -17,8 +17,10 @@
   const memoryRulesBtn = $("memoryRulesBtn");
   const memoryAddRowBtn = $("memoryAddRowBtn");
   const memoryGridWrap = $("memoryGridWrap");
+  const memoryGrid = $("memoryGrid");
   const memoryGridHead = $("memoryGridHead");
   const memoryGridBody = $("memoryGridBody");
+  const memoryForm = $("memoryForm");
   const memoryRowsEmpty = $("memoryRowsEmpty");
   const rulesModal = $("rulesModal");
   const rulesTitle = $("rulesTitle");
@@ -405,9 +407,58 @@
     return tr;
   }
 
+  function autoGrow(el) {
+    if (el.tagName !== "TEXTAREA") return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, 320)}px`;
+  }
+
+  function renderSingleRowForm(row, def) {
+    memoryForm.replaceChildren();
+    def.columns.forEach((col) => {
+      const field = document.createElement("div");
+      field.className = col.type === "text" ? "memory-field is-wide" : "memory-field";
+      const label = document.createElement("label");
+      label.className = "memory-field-label";
+      label.textContent = col.name;
+      label.title = columnHint(col);
+      const el = createCellInput(col, row[col.name]);
+      const id = `memory-field-${def.id}-${col.name}`;
+      el.id = id;
+      label.htmlFor = id;
+      const original = cellText(row[col.name]);
+      el.dataset.original = original;
+      el.addEventListener("blur", () => {
+        void commitCell(el, row.row_id, col, original);
+      });
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
+        event.preventDefault();
+        el.blur();
+      });
+      field.append(label, el);
+      memoryForm.appendChild(field);
+      if (el.tagName === "TEXTAREA") {
+        el.rows = 2;
+        autoGrow(el);
+        el.addEventListener("input", () => autoGrow(el));
+      }
+    });
+  }
+
   function renderGrid() {
     const def = tableDef;
     if (!def) return;
+    const useForm = Boolean(def.single_row) && rows.length > 0 && !draft;
+    memoryGrid.hidden = useForm;
+    memoryForm.hidden = !useForm;
+    if (useForm) {
+      renderSingleRowForm(rows[0], def);
+      memoryRowsEmpty.hidden = true;
+      return;
+    }
+    memoryForm.replaceChildren();
     memoryGridHead.replaceChildren();
     const headRow = document.createElement("tr");
     def.columns.forEach((col) => {

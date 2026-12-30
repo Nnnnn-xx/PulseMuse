@@ -3129,6 +3129,26 @@ html[data-mica="on"] body {
   background: rgba(20, 18, 23, 0.4);
 }
 
+/* Dialogs sit above the backdrop: keep them nearly opaque so Mica does not
+   bleed through settings text and controls. */
+[data-mica="on"] .modal {
+  --surface: rgba(255, 255, 255, 0.97);
+  --surface-2: rgba(246, 244, 247, 0.95);
+  --surface-3: rgba(236, 232, 239, 0.97);
+  --surface-4: rgba(225, 219, 229, 0.97);
+  --bg: rgba(255, 255, 255, 0.95);
+  background: var(--surface);
+}
+
+[data-theme="dark"][data-mica="on"] .modal {
+  --surface: rgba(20, 18, 23, 0.97);
+  --surface-2: rgba(28, 25, 32, 0.95);
+  --surface-3: rgba(38, 34, 44, 0.97);
+  --surface-4: rgba(49, 43, 57, 0.97);
+  --bg: rgba(11, 10, 13, 0.95);
+  background: var(--surface);
+}
+
 /* Accent picker: one full circle swatch per accent */
 .accent-picker {
   display: inline-flex;
