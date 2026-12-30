@@ -2,8 +2,8 @@ package com.pulsemuse.android.ui
 
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -39,12 +38,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pulsemuse.android.ControlUiState
 import com.pulsemuse.android.DeviceController
 import com.pulsemuse.android.DeviceHudTable
@@ -172,21 +172,24 @@ fun MiniDeviceStatusBar(
     val globalRow = globalDataRow(tables)
     val location = globalRow?.fields?.get("当前详细地点").orEmpty().ifBlank { "--" }
     val time = globalRow?.fields?.get("当前时间").orEmpty().ifBlank { "--" }
-
     val colors = pulseColors
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
             .clickable(onClick = onClick)
             .testTag("device-status-mini"),
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-        color = colors.surface2,
-        border = BorderStroke(1.dp, colors.border),
+        shape = RoundedCornerShape(22.dp),
+        color = colors.surface,
+        border = BorderStroke(
+            1.dp,
+            if (view.active) colors.accentBorder else colors.border,
+        ),
         tonalElevation = 0.dp,
     ) {
         Column(
-            modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
@@ -194,6 +197,17 @@ fun MiniDeviceStatusBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                Text(
+                    "${view.strength}",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 22.sp,
+                    lineHeight = 24.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = if (view.active) colors.accent else colors.fg,
+                    modifier = Modifier.testTag("device-status-intensity"),
+                )
                 DeviceWaveform(
                     wave = device.wave,
                     steps = device.waveSteps,
@@ -204,48 +218,30 @@ fun MiniDeviceStatusBar(
                     dynamic = true,
                     history = history,
                     modifier = Modifier
-                        .weight(0.34f)
+                        .weight(1f)
                         .height(26.dp)
                         .testTag("device-status-waveform"),
                 )
-                Column(modifier = Modifier.weight(0.66f)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                "强度",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "${view.strength}",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
-                                ),
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.accent,
-                                modifier = Modifier.testTag("device-status-intensity"),
-                            )
-                        }
-                        if (view.countdown != "--" && view.countdown.isNotBlank()) {
-                            Text(
-                                view.countdown,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.testTag("device-status-countdown"),
-                            )
-                        }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (view.countdown != "--" && view.countdown.isNotBlank()) {
+                        Text(
+                            view.countdown,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("device-status-countdown"),
+                        )
                     }
                     Text(
                         "${view.mode} · 循环 ${view.loop}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = colors.accent,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.testTag("device-status-mode"),
                     )
                 }
@@ -255,44 +251,46 @@ fun MiniDeviceStatusBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        "地点 $location",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().testTag("device-status-location"),
-                    )
-                    Text(
-                        "时间 $time",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.fillMaxWidth().testTag("device-status-time"),
-                    )
-                }
+                Text(
+                    "地点 $location",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("device-status-location"),
+                )
+                Text(
+                    "时间 $time",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1.4f)
+                        .testTag("device-status-time"),
+                )
                 val pillError = heartbeatError ?: if (heartbeatOn && !device.connected) "未连接设备" else null
                 val pillColor = if (pillError != null) {
-                    MaterialTheme.colorScheme.error
+                    colors.err
                 } else if (heartbeatOn) {
-                    MaterialTheme.colorScheme.primary
+                    colors.accent
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    colors.muted
                 }
                 Surface(
                     modifier = Modifier
                         .clickable(onClick = onToggleHeartbeat)
                         .testTag("heartbeat-btn"),
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(999.dp),
                     color = pillColor.copy(alpha = if (heartbeatOn) 0.14f else 0.06f),
                     border = BorderStroke(1.dp, pillColor.copy(alpha = if (heartbeatOn) 0.45f else 0.22f)),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -323,14 +321,17 @@ fun FullDeviceStatusBar(
     val device = controller.state
     val view = deriveDeviceHudView(device)
     var expandedTables by remember { mutableStateOf(setOf<String>()) }
-
     val colors = pulseColors
+
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(24.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
+        shadowElevation = 8.dp,
     ) {
         Column(
             modifier = Modifier
@@ -339,64 +340,130 @@ fun FullDeviceStatusBar(
                 .verticalScroll(rememberScrollState())
                 .padding(12.dp)
                 .testTag("device-status-full"),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "设备状态",
-                    style = MaterialTheme.typography.titleMedium,
+                Row(
                     modifier = Modifier.weight(1f),
-                )
-                Button(
-                    onClick = onStop,
-                    enabled = view.active,
-                    modifier = Modifier.testTag("device-status-stop"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("停止")
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(
+                                if (view.active) colors.accent else colors.muted,
+                                CircleShape,
+                            ),
+                    )
+                    Text(
+                        "设备状态",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
-                TextButton(
-                    onClick = onCollapse,
-                    modifier = Modifier.testTag("device-status-collapse"),
+                Surface(
+                    modifier = Modifier
+                        .clickable(enabled = view.active, onClick = onStop)
+                        .testTag("device-status-stop"),
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (view.active) colors.accent else colors.surface2,
+                    border = BorderStroke(
+                        1.dp,
+                        if (view.active) colors.accent else colors.border,
+                    ),
                 ) {
-                    Text("收起")
+                    Text(
+                        "停止",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (view.active) colors.onAccent else colors.muted,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
+                }
+                Surface(
+                    modifier = Modifier
+                        .clickable(onClick = onCollapse)
+                        .testTag("device-status-collapse"),
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.border),
+                ) {
+                    Text(
+                        "收起",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.fg,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    )
                 }
             }
 
             Text(
                 "震动",
                 style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("device-status-section-vibration"),
             )
-            DeviceWaveform(
-                wave = device.wave,
-                steps = device.waveSteps,
-                strength = view.strength / 100.0,
-                active = view.active,
-                dynamic = true,
-                history = history,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp)
-                    .testTag("device-status-full-waveform"),
-            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                color = colors.surface2,
+                border = BorderStroke(1.dp, colors.borderSoft),
+            ) {
+                DeviceWaveform(
+                    wave = device.wave,
+                    steps = device.waveSteps,
+                    strength = view.strength / 100.0,
+                    active = view.active,
+                    showGrid = true,
+                    showFrame = false,
+                    dynamic = true,
+                    history = history,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(68.dp)
+                        .padding(8.dp)
+                        .testTag("device-status-full-waveform"),
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("强度 ${view.strength} / 100", style = MaterialTheme.typography.bodySmall)
-                Text("倒计时 ${view.countdown}", style = MaterialTheme.typography.bodySmall)
-                Text("模式 ${view.mode}", style = MaterialTheme.typography.bodySmall)
-                Text("循环 ${view.loop}", style = MaterialTheme.typography.bodySmall)
+                HudStatTile("强度", "${view.strength} / 100", Modifier.weight(1f), accent = true)
+                HudStatTile("倒计时", view.countdown, Modifier.weight(1f))
+                HudStatTile("模式", view.mode, Modifier.weight(1f))
+                HudStatTile("循环", view.loop, Modifier.weight(1f))
             }
             HorizontalDivider(color = colors.borderSoft)
 
-            Text(
-                "记忆表",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.testTag("device-status-section-memory"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "记忆表",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("device-status-section-memory"),
+                )
+                if (tables.isNotEmpty()) {
+                    Text(
+                        "${tables.size} 张",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                    )
+                }
+            }
             if (tables.isEmpty()) {
-                Text("当前会话暂无记忆表", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "当前会话暂无记忆表",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted,
+                )
             } else {
                 orderedHudTables(tables).forEach { table ->
                     val expanded = table.summary.id in expandedTables
@@ -404,13 +471,13 @@ fun FullDeviceStatusBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("device-status-table-${table.summary.id}"),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = colors.surface2,
                         border = BorderStroke(1.dp, colors.borderSoft),
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Row(
                                 modifier = Modifier
@@ -425,16 +492,17 @@ fun FullDeviceStatusBar(
                                     .padding(vertical = 2.dp)
                                     .testTag("device-status-table-toggle-${table.summary.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
                                     if (expanded) "▾" else "▸",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = colors.accent,
                                 )
                                 Text(
                                     table.summary.name,
                                     style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Medium,
                                     modifier = Modifier.weight(1f),
                                 )
                                 Surface(
@@ -445,7 +513,7 @@ fun FullDeviceStatusBar(
                                     Text(
                                         "${table.rows.size} 行",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = colors.accent,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     )
                                 }
@@ -455,7 +523,7 @@ fun FullDeviceStatusBar(
                                     Text(
                                         "这张表还没有数据",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = colors.muted,
                                     )
                                 } else {
                                     table.rows.forEach { row ->
@@ -464,13 +532,13 @@ fun FullDeviceStatusBar(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("device-status-row-${table.summary.id}-${row.rowId}"),
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = RoundedCornerShape(12.dp),
                                             color = colors.surface,
                                             border = BorderStroke(1.dp, colors.borderSoft),
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
                                                 if (entries.isEmpty()) {
                                                     Text("（空行）", style = MaterialTheme.typography.bodySmall)
@@ -478,7 +546,7 @@ fun FullDeviceStatusBar(
                                                     entries.chunked(2).forEach { pair ->
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
-                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                                         ) {
                                                             pair.forEach { (name, value) ->
                                                                 Column(
@@ -492,13 +560,12 @@ fun FullDeviceStatusBar(
                                                                     Text(
                                                                         name,
                                                                         style = MaterialTheme.typography.labelSmall,
-                                                                        color = MaterialTheme.colorScheme.primary,
-                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = colors.muted,
                                                                     )
                                                                     Text(
                                                                         value,
                                                                         style = MaterialTheme.typography.bodySmall,
-                                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                                        color = colors.fg,
                                                                     )
                                                                 }
                                                             }
@@ -519,6 +586,42 @@ fun FullDeviceStatusBar(
 }
 
 @Composable
+private fun HudStatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+) {
+    val colors = pulseColors
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surface2,
+        border = BorderStroke(1.dp, colors.borderSoft),
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.muted,
+            )
+            Text(
+                value,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = if (accent) FontFamily.Serif else FontFamily.Default,
+                color = if (accent) colors.accent else colors.fg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
 private fun DeviceWaveform(
     wave: WaveProgress,
     steps: List<WaveStepSpec>,
@@ -533,7 +636,7 @@ private fun DeviceWaveform(
     val colors = pulseColors
     val lineColor = if (active) colors.accent else colors.borderStrong
     val gridColor = if (active) {
-        colors.accent.copy(alpha = 0.20f)
+        colors.accent.copy(alpha = 0.16f)
     } else {
         colors.borderSoft
     }
@@ -543,13 +646,13 @@ private fun DeviceWaveform(
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
         if (showFrame) {
-            val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
+            val corner = CornerRadius(12.dp.toPx(), 12.dp.toPx())
             drawRoundRect(
-                color = colors.surface,
+                color = colors.surface2,
                 cornerRadius = corner,
             )
             drawRoundRect(
-                color = colors.border,
+                color = if (active) colors.accent.copy(alpha = 0.35f) else colors.borderSoft,
                 cornerRadius = corner,
                 style = Stroke(width = 1f),
             )
@@ -575,27 +678,38 @@ private fun DeviceWaveform(
             dynamic,
         )
         if (points.isEmpty() || !active) return@Canvas
+
         val line = Path()
         val fill = Path()
         line.moveTo(points.first().x, points.first().y)
         fill.moveTo(points.first().x, height)
         fill.lineTo(points.first().x, points.first().y)
-        points.drop(1).forEach { point ->
-            line.lineTo(point.x, point.y)
-            fill.lineTo(point.x, point.y)
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val current = points[i]
+            val controlX = (prev.x + current.x) / 2f
+            line.cubicTo(controlX, prev.y, controlX, current.y, current.x, current.y)
+            fill.cubicTo(controlX, prev.y, controlX, current.y, current.x, current.y)
         }
         fill.lineTo(points.last().x, height)
         fill.close()
         drawPath(
             fill,
             brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.24f), Color.Transparent),
+                colors = listOf(lineColor.copy(alpha = 0.26f), Color.Transparent),
                 startY = 0f,
                 endY = height,
             ),
         )
+        drawPath(
+            line,
+            color = lineColor.copy(alpha = 0.18f),
+            style = Stroke(width = 7f),
+        )
         drawPath(line, lineColor, style = Stroke(width = 2.5f))
-        drawCircle(lineColor, radius = 3f, center = points.last())
+        val last = points.last()
+        drawCircle(lineColor.copy(alpha = 0.22f), radius = 8f, center = last)
+        drawCircle(lineColor, radius = 3.5f, center = last)
     }
 }
 

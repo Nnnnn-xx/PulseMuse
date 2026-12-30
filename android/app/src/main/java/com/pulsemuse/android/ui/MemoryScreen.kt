@@ -1,16 +1,21 @@
 package com.pulsemuse.android.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AiState
 import com.pulsemuse.android.AppState
@@ -41,6 +47,7 @@ private val INJECTION_MODES = listOf(
 fun MemoryScreen(state: AppState, onBack: () -> Unit) {
     val ai = state.ai
     val scope = rememberCoroutineScope()
+    val colors = pulseColors
 
     LaunchedEffect(ai.activeSessionId, ai.memoryRevision) {
         if (ai.activeSessionId != null) ai.loadMemoryTables()
@@ -48,38 +55,101 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp).testTag("screen-memory"),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
+                Surface(
                     onClick = onBack,
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.border),
                     modifier = Modifier.testTag("memory-back"),
-                ) { Text("返回") }
+                ) {
+                    Text(
+                        "‹ 返回",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.fg,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
                 Text(
                     "记忆表",
                     style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.weight(1f),
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
                 )
-                TextButton(
+                Surface(
                     onClick = { ai.refreshMemory() },
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.border),
                     modifier = Modifier.testTag("memory-refresh"),
-                ) { Text("刷新") }
+                ) {
+                    Text(
+                        "刷新",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.fg,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
+                }
             }
         }
 
         if (ai.activeSessionId == null) {
             item {
-                Text("请先创建或选择会话", style = MaterialTheme.typography.bodyMedium)
+                PulseCard(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "请先创建或选择会话",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.muted,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
         } else {
             ai.memorySchedule?.let { schedule ->
                 item {
-                    Text(
-                        "已整理 ${schedule.processedLayers} / ${schedule.totalLayers} 层 · 间隔 ${schedule.autoIntervalLayers} 层 · 参考 ${schedule.autoRefLayers} 层",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("memory-schedule-state"),
-                    )
+                    val fraction = if (schedule.totalLayers > 0) {
+                        (schedule.processedLayers.toFloat() / schedule.totalLayers)
+                            .coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "已整理 ${schedule.processedLayers} / ${schedule.totalLayers} 层 · 间隔 ${schedule.autoIntervalLayers} 层 · 参考 ${schedule.autoRefLayers} 层",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("memory-schedule-state"),
+                            )
+                            Text(
+                                "每 ${schedule.autoIntervalLayers} 层整理",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.accent,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .background(colors.track, RoundedCornerShape(999.dp)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction)
+                                    .height(4.dp)
+                                    .background(colors.accent, RoundedCornerShape(999.dp)),
+                            )
+                        }
+                    }
                 }
             }
             item {
@@ -105,6 +175,7 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
                     Text(
                         status,
                         style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
                         modifier = Modifier.testTag("memory-status"),
                     )
                 }
@@ -122,12 +193,25 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ai.memoryTables, key = { it.id }) { table ->
-                        FilterChip(
-                            selected = ai.selectedMemoryTableId == table.id,
+                        val selected = ai.selectedMemoryTableId == table.id
+                        Surface(
                             onClick = { ai.selectMemoryTable(table.id) },
-                            label = { Text("${table.name} ${table.rowCount}") },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (selected) colors.accent else colors.surface2,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) colors.accent else colors.border,
+                            ),
                             modifier = Modifier.testTag("memory-table-${table.id}"),
-                        )
+                        ) {
+                            Text(
+                                "${table.name} ${table.rowCount}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) colors.onAccent else colors.fg,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -135,23 +219,40 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
             val detail = ai.memoryTableDetail
             if (detail == null) {
                 item {
-                    Text("当前会话暂无记忆表", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "当前会话暂无记忆表",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                    )
                 }
             } else {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            detail.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.testTag("memory-table-name"),
-                        )
-                        Text("${ai.memoryRows.size} 行", style = MaterialTheme.typography.bodySmall)
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                detail.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("memory-table-name"),
+                            )
+                            Text(
+                                "${ai.memoryRows.size} 行",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                            )
+                        }
                         InjectionModeRow(ai, detail)
                     }
                 }
                 if (ai.memoryRows.isEmpty()) {
                     item {
-                        Text("这张表还没有数据", style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "这张表还没有数据",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.muted,
+                        )
                     }
                 }
                 items(ai.memoryRows, key = { it.rowId }) { row ->
@@ -173,10 +274,12 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
                             onCancel = { adding = false },
                         )
                     } else {
-                        PulseButton(
+                        PulseOutlinedButton(
                             onClick = { adding = true },
                             enabled = !(detail.singleRow && ai.memoryRows.isNotEmpty()),
-                            modifier = Modifier.testTag("memory-add-row"),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("memory-add-row"),
                         ) { Text("新增行") }
                     }
                 }
@@ -186,15 +289,46 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
 }
 
 @Composable
+private fun InfoChip(text: String) {
+    val colors = pulseColors
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = colors.surface2,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.muted,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
 private fun InjectionModeRow(ai: AiState, detail: MemoryTableDetail) {
+    val colors = pulseColors
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         INJECTION_MODES.forEach { (mode, label) ->
-            FilterChip(
-                selected = detail.injectionMode == mode,
+            val selected = detail.injectionMode == mode
+            Surface(
                 onClick = { ai.setMemoryInjectionMode(mode) },
-                label = { Text(label) },
+                shape = RoundedCornerShape(999.dp),
+                color = if (selected) colors.accentSoft else colors.surface2,
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) colors.accentBorder else colors.border,
+                ),
                 modifier = Modifier.testTag("memory-injection-$mode"),
-            )
+            ) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) colors.accent else colors.muted,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
         }
     }
 }
@@ -206,14 +340,28 @@ private fun MemoryRowEditor(
     onSave: (Map<String, String>) -> Boolean,
     onDelete: () -> Unit,
 ) {
+    val colors = pulseColors
     var values by remember(row.rowId, row.fields) {
         mutableStateOf(columns.associate { it.name to (row.fields[it.name] ?: "") })
     }
     PulseCard(modifier = Modifier.fillMaxWidth().testTag("memory-row-${row.rowId}")) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "第 ${row.rowId} 行",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.accent,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("memory-delete-${row.rowId}"),
+                ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            }
             columns.forEach { column ->
                 OutlinedTextField(
                     value = values[column.name].orEmpty(),
@@ -225,16 +373,10 @@ private fun MemoryRowEditor(
                     maxLines = if (column.type == "text") 4 else 1,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PulseButton(
-                    onClick = { onSave(values) },
-                    modifier = Modifier.testTag("memory-save-${row.rowId}"),
-                ) { Text("保存") }
-                TextButton(
-                    onClick = onDelete,
-                    modifier = Modifier.testTag("memory-delete-${row.rowId}"),
-                ) { Text("删除") }
-            }
+            PulseButton(
+                onClick = { onSave(values) },
+                modifier = Modifier.testTag("memory-save-${row.rowId}"),
+            ) { Text("保存") }
         }
     }
 }
@@ -245,14 +387,21 @@ private fun MemoryDraftEditor(
     onSave: (Map<String, String>) -> Unit,
     onCancel: () -> Unit,
 ) {
+    val colors = pulseColors
     var values by remember(columns) {
         mutableStateOf(columns.associate { it.name to it.defaultValue })
     }
     PulseCard(modifier = Modifier.fillMaxWidth().testTag("memory-draft-row")) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Text(
+                "新增一行",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accent,
+                fontWeight = FontWeight.SemiBold,
+            )
             columns.forEach { column ->
                 OutlinedTextField(
                     value = values[column.name].orEmpty(),

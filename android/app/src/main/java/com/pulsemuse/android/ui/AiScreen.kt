@@ -198,7 +198,7 @@ fun AiScreen(state: AppState) {
                 }
             } else {
                 BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    val fullPanelMaxHeight = maxHeight.coerceAtLeast(120.dp)
+                    val fullPanelMaxHeight = (maxHeight - bottomBarHeight).coerceAtLeast(120.dp)
                     Column(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = messageListState,
@@ -766,7 +766,7 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
     val bubbleColor = if (isUser) {
         colors.accent
     } else {
-        colors.surface2
+        colors.surface
     }
     val contentColor = if (isUser) {
         colors.onAccent
@@ -774,10 +774,10 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
         colors.fg
     }
     val shape = RoundedCornerShape(
-        topStart = if (isUser) 16.dp else 4.dp,
-        topEnd = if (isUser) 4.dp else 16.dp,
-        bottomStart = 16.dp,
-        bottomEnd = 16.dp,
+        topStart = if (isUser) 20.dp else 6.dp,
+        topEnd = if (isUser) 6.dp else 20.dp,
+        bottomStart = 20.dp,
+        bottomEnd = 20.dp,
     )
     Row(
         modifier = Modifier
@@ -805,7 +805,7 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                 )
             },
         ) {
-            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 Column {
                     if (!isUser && message.hasControl) {
                         Row(

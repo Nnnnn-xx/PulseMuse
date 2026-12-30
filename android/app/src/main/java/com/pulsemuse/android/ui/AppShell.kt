@@ -1,21 +1,21 @@
 package com.pulsemuse.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.WindowInsets
 import com.pulsemuse.android.AppState
 
 enum class AppTab(val label: String, val testTag: String) {
@@ -52,35 +53,48 @@ fun PulseMuseApp(
         Scaffold(
             containerColor = colors.bg,
             bottomBar = {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(thickness = 1.dp, color = colors.border)
-                    NavigationBar(
-                        containerColor = colors.surface,
-                        contentColor = colors.fg,
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(28.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.border),
+                        shadowElevation = if (colors.dark) 0.dp else 6.dp,
                         tonalElevation = 0.dp,
                     ) {
-                        AppTab.entries.forEach { tab ->
-                            val active = selected == tab
-                            NavigationBarItem(
-                                selected = active,
-                                onClick = { selected = tab },
-                                icon = {
-                                    Icon(
-                                        imageVector = tab.icon(),
-                                        contentDescription = tab.label,
-                                    )
-                                },
-                                label = { Text(tab.label) },
-                                alwaysShowLabel = true,
-                                modifier = Modifier.testTag(tab.testTag),
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = colors.accent,
-                                    selectedTextColor = colors.accent,
-                                    indicatorColor = colors.accentSoft,
-                                    unselectedIconColor = colors.muted,
-                                    unselectedTextColor = colors.muted,
-                                ),
-                            )
+                        NavigationBar(
+                            containerColor = colors.surface,
+                            contentColor = colors.fg,
+                            tonalElevation = 0.dp,
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                        ) {
+                            AppTab.entries.forEach { tab ->
+                                val active = selected == tab
+                                NavigationBarItem(
+                                    selected = active,
+                                    onClick = { selected = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = tab.icon(),
+                                            contentDescription = tab.label,
+                                        )
+                                    },
+                                    label = { Text(tab.label) },
+                                    alwaysShowLabel = true,
+                                    modifier = Modifier.testTag(tab.testTag),
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = colors.accent,
+                                        selectedTextColor = colors.accent,
+                                        indicatorColor = colors.accentSoft,
+                                        unselectedIconColor = colors.muted,
+                                        unselectedTextColor = colors.muted,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }

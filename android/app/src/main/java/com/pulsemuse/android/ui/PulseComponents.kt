@@ -2,7 +2,9 @@ package com.pulsemuse.android.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -25,9 +27,12 @@ fun PulseCard(
     val colors = pulseColors
     Card(
         modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = colors.surface),
         border = BorderStroke(1.dp, colors.border),
+        elevation = CardDefaults.cardElevation(
+            defaultElevation = if (colors.dark) 0.dp else 1.dp,
+        ),
         content = content,
     )
 }
@@ -44,7 +49,8 @@ fun PulseButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(999.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = colors.accent,
             contentColor = colors.onAccent,
@@ -68,16 +74,17 @@ fun PulseOutlinedButton(
         onClick = onClick,
         modifier = modifier,
         enabled = enabled,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(999.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (highlighted) colors.accentSoft else colors.surface2,
-            contentColor = if (highlighted) colors.accent else colors.fg,
+            containerColor = if (highlighted) colors.accent else colors.surface2,
+            contentColor = if (highlighted) colors.onAccent else colors.fg,
             disabledContainerColor = colors.surface2.copy(alpha = 0.5f),
             disabledContentColor = colors.muted.copy(alpha = 0.65f),
         ),
         border = BorderStroke(
             1.dp,
-            if (highlighted) colors.accentBorder else colors.border,
+            if (highlighted) colors.accent else colors.border,
         ),
         content = content,
     )
@@ -108,7 +115,7 @@ fun OutlinedTextField(
         maxLines = maxLines,
         minLines = minLines,
         visualTransformation = visualTransformation,
-        shape = MaterialTheme.shapes.small,
+        shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = colors.fg,
             unfocusedTextColor = colors.fg,

@@ -1,5 +1,6 @@
 package com.pulsemuse.android.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.DeviceController
 import com.pulsemuse.android.ble.BlePermissions
@@ -234,29 +237,48 @@ fun ControlScreen(
 
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        "当前强度",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "强度 ${state.intensity} / 100",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted,
-                        modifier = Modifier.testTag("intensity-value"),
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "当前强度",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "强度 ${state.intensity} / 100",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("intensity-value"),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                        Switch(
+                            checked = state.heating == true,
+                            onCheckedChange = { controller.setHeat(it) },
+                            enabled = state.connected,
+                            modifier = Modifier.testTag("heat-switch"),
+                        )
+                        Text(
+                            if (state.heating == true) "开" else "关",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("heat-value"),
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
                         "${state.intensity}",
@@ -269,19 +291,6 @@ fun ControlScreen(
                         onValueChange = { controller.setIntensity(it.roundToInt()) },
                         enabled = state.connected,
                         modifier = Modifier.weight(1f).testTag("intensity-slider"),
-                    )
-                    Text("加热", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-                    Switch(
-                        checked = state.heating == true,
-                        onCheckedChange = { controller.setHeat(it) },
-                        enabled = state.connected,
-                        modifier = Modifier.testTag("heat-switch"),
-                    )
-                    Text(
-                        if (state.heating == true) "开" else "关",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted,
-                        modifier = Modifier.testTag("heat-value"),
                     )
                 }
                 Row(
@@ -522,32 +531,50 @@ fun ControlScreen(
                 }
                 state.waveSteps.forEachIndexed { index, step ->
                     val playing = state.wave.active && state.wave.index.toInt() == index
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (playing) colors.accentSoft else Color.Transparent)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (playing) colors.accentSoft else colors.surface2,
+                        border = BorderStroke(
+                            1.dp,
+                            if (playing) colors.accentBorder else colors.borderSoft,
+                        ),
                     ) {
-                        Text(
-                            "步骤 ${index + 1}：强度 ${step.strength.roundToInt()} · " +
-                                "${formatWaveSeconds(step.seconds)}s",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (playing) colors.accent else colors.fg,
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("wave-step-$index"),
-                        )
-                        TextButton(
-                            modifier = Modifier.testTag("wave-remove-$index"),
-                            onClick = { controller.removeWaveStep(index) },
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("删除")
+                            Surface(
+                                shape = CircleShape,
+                                color = if (playing) colors.accent else colors.surface3,
+                            ) {
+                                Text(
+                                    "${index + 1}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (playing) colors.onAccent else colors.muted,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                            Text(
+                                "强度 ${step.strength.roundToInt()} · ${formatWaveSeconds(step.seconds)}s",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (playing) colors.accent else colors.fg,
+                                fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 10.dp)
+                                    .testTag("wave-step-$index"),
+                            )
+                            TextButton(
+                                modifier = Modifier.testTag("wave-remove-$index"),
+                                onClick = { controller.removeWaveStep(index) },
+                            ) {
+                                Text("删除")
+                            }
                         }
-                    }
-                    if (index < state.waveSteps.lastIndex) {
-                        HorizontalDivider(color = colors.borderSoft)
                     }
                 }
                 Row(
