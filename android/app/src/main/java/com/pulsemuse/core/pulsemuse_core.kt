@@ -5594,6 +5594,8 @@ data class ControlSnapshot (
     , 
     var `running`: kotlin.Boolean?
     , 
+    var `intensity`: kotlin.UByte?
+    , 
     var `connected`: kotlin.Boolean
     , 
     var `selectedAddress`: kotlin.String?
@@ -5635,6 +5637,7 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUByte.read(buf),
             FfiConverterOptionalBoolean.read(buf),
+            FfiConverterOptionalUByte.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterString.read(buf),
@@ -5654,6 +5657,7 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalString.allocationSize(value.`error`) +
             FfiConverterOptionalUByte.allocationSize(value.`battery`) +
             FfiConverterOptionalBoolean.allocationSize(value.`running`) +
+            FfiConverterOptionalUByte.allocationSize(value.`intensity`) +
             FfiConverterBoolean.allocationSize(value.`connected`) +
             FfiConverterOptionalString.allocationSize(value.`selectedAddress`) +
             FfiConverterString.allocationSize(value.`selectedName`) +
@@ -5672,6 +5676,7 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalString.write(value.`error`, buf)
             FfiConverterOptionalUByte.write(value.`battery`, buf)
             FfiConverterOptionalBoolean.write(value.`running`, buf)
+            FfiConverterOptionalUByte.write(value.`intensity`, buf)
             FfiConverterBoolean.write(value.`connected`, buf)
             FfiConverterOptionalString.write(value.`selectedAddress`, buf)
             FfiConverterString.write(value.`selectedName`, buf)
