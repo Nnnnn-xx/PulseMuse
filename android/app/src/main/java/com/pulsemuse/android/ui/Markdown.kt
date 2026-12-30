@@ -292,7 +292,7 @@ fun MarkdownContent(
     actionColor: Color = MaterialTheme.colorScheme.tertiary,
     linkColor: Color = MaterialTheme.colorScheme.primary,
     codeBackground: Color = MaterialTheme.colorScheme.surfaceVariant,
-    highlightColor: Color = Color(0x47FF6FA5),
+    highlightColor: Color = Color(0x47DE7EA5),
 ) {
     val blocks = remember(text) { parseMarkdown(text) }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
