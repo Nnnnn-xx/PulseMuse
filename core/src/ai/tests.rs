@@ -1817,8 +1817,7 @@
                 "生日": "2004-05-01",
                 "外貌特征": "短黑发，灰色眼睛，黑色外套",
                 "身份背景": "学生，擅长射箭",
-                "近况": "刚睡醒",
-                "瑟瑟能量": 1
+                "近况": "刚睡醒"
             }),
             "romance_targets" => json!({
                 "姓名": "Aria",
@@ -2209,7 +2208,6 @@
         // 主角信息表：单行 row_id=1，首次插入补齐默认值，后续只更新唯一行。
         let mut protagonist = valid_row_for("protagonist_info");
         protagonist.as_object_mut().unwrap().remove("近况");
-        protagonist.as_object_mut().unwrap().remove("瑟瑟能量");
         let res = svc
             .memory_upsert_rows(sid, "protagonist_info", &[protagonist], MemoryWriteMode::User)
             .unwrap();
@@ -2218,7 +2216,6 @@
         let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
         assert_eq!(rows["total_rows"], 1);
         assert_eq!(rows["rows"][0]["近况"], "一切如常");
-        assert_eq!(rows["rows"][0]["瑟瑟能量"], 0);
 
         let res = svc
             .memory_upsert_rows(
@@ -2236,13 +2233,13 @@
         svc.memory_upsert_rows(
             sid,
             "protagonist_info",
-            &[json!({"瑟瑟能量": 2, "近况": "休息好了"})],
+            &[json!({"身份背景": "毕业生", "近况": "休息好了"})],
             MemoryWriteMode::User,
         )
         .unwrap();
         let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
         assert_eq!(rows["total_rows"], 1);
-        assert_eq!(rows["rows"][0]["瑟瑟能量"], 2);
+        assert_eq!(rows["rows"][0]["身份背景"], "毕业生");
         assert_eq!(rows["rows"][0]["近况"], "休息好了");
         let err = svc
             .memory_upsert_rows(
@@ -2914,8 +2911,8 @@
             ),
             (
                 "protagonist_info",
-                json!({"row_id": 1, "瑟瑟能量": "abc"}),
-                "瑟瑟能量",
+                json!({"row_id": 1, "外貌特征": 123}),
+                "类型错误",
             ),
             (
                 "romance_targets",
@@ -5475,7 +5472,7 @@
                 calls: vec![tool_call(
                     "m1",
                     "table_upsert",
-                    r#"{"table":"protagonist_info","rows":[{"姓名":"主角甲","性别":"男","生日":"2000-01-02","外貌特征":"短发","身份背景":"学生","近况":"刚醒来","瑟瑟能量":1}]}"#,
+                    r#"{"table":"protagonist_info","rows":[{"姓名":"主角甲","性别":"男","生日":"2000-01-02","外貌特征":"短发","身份背景":"学生","近况":"刚醒来"}]}"#,
                 )],
             },
             Script::Chunks(vec!["整理完成".into()]),

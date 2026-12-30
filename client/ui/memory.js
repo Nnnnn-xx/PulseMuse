@@ -49,6 +49,18 @@
   let dropTarget = null;
   function applyTheme(theme) {
     window.PulseMuseTheme.apply(theme);
+    syncWindowBackdrop();
+  }
+
+  async function syncWindowBackdrop() {
+    if (!api || !api.window_set_backdrop) return;
+    const dark = document.documentElement.dataset.theme === "dark";
+    try {
+      const ok = await api.window_set_backdrop(dark);
+      if (ok) document.documentElement.dataset.mica = "on";
+    } catch (err) {
+      // ignore backdrop failures on unsupported systems
+    }
   }
 
   function applyAccent(accent) {
@@ -103,6 +115,7 @@
       ai_get_state: () => invoke("ai_get_state"),
       ai_get_theme: () => invoke("ai_get_theme"),
       ai_get_accent: () => invoke("ai_get_accent"),
+      window_set_backdrop: (dark) => invoke("window_set_backdrop", { dark }),
       memory_list_tables: (sessionIdArg) =>
         invoke("memory_list_tables", { sessionId: sessionIdArg }),
       memory_reorder_tables: (order) => invoke("memory_reorder_tables", { order }),

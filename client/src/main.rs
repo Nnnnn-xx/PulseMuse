@@ -228,21 +228,18 @@ fn ai_get_accent(ai: State<'_, AiService>) -> String {
 }
 
 #[tauri::command]
-fn window_set_backdrop(app: tauri::AppHandle, dark: bool) -> bool {
+fn window_set_backdrop(window: tauri::WebviewWindow, dark: bool) -> bool {
     #[cfg(target_os = "windows")]
     {
-        if let Some(window) = app.get_webview_window("main") {
-            let effects = EffectsBuilder::new()
-                .effect(if dark { Effect::MicaDark } else { Effect::MicaLight })
-                .state(EffectState::Active)
-                .build();
-            return window.set_effects(effects).is_ok();
-        }
-        false
+        let effects = EffectsBuilder::new()
+            .effect(if dark { Effect::MicaDark } else { Effect::MicaLight })
+            .state(EffectState::Active)
+            .build();
+        return window.set_effects(effects).is_ok();
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (app, dark);
+        let _ = (window, dark);
         false
     }
 }
@@ -487,13 +484,24 @@ async fn memory_open_window(
     }
     let url = format!("memory.html?session_id={session_id}");
     let script = format!("window.__TFROCK_MEMORY_SESSION_ID__ = {session_id};");
-    WebviewWindowBuilder::new(&app, "memory", WebviewUrl::App(url.into()))
+    let mut builder = WebviewWindowBuilder::new(&app, "memory", WebviewUrl::App(url.into()))
         .title("记忆表 · PulseMuse")
         .inner_size(1180.0, 800.0)
         .min_inner_size(900.0, 620.0)
         .resizable(true)
         .center()
-        .initialization_script(&script)
+        .transparent(true)
+        .initialization_script(&script);
+    #[cfg(target_os = "windows")]
+    {
+        builder = builder.effects(
+            EffectsBuilder::new()
+                .effect(Effect::Mica)
+                .state(EffectState::Active)
+                .build(),
+        );
+    }
+    builder
         .build()
         .map_err(|e| format!("打开记忆表窗口失败：{e}"))?;
     Ok(json!({ "ok": true, "session_id": session_id, "reused": false }))

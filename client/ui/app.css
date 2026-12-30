@@ -1939,9 +1939,27 @@ body {
   color: var(--chat-action);
 }
 
+.ai-control-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 4px;
+  padding-left: 2px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.ai-control-flag svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
 .ai-msg.assistant.is-control .ai-bubble {
-  border-color: var(--chat-control);
-  box-shadow: 0 0 0 1px var(--chat-control-soft), 0 0 0 4px var(--chat-control-soft);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft), 0 0 0 4px var(--accent-soft);
 }
 
 .ai-msg.user .ai-dialogue {

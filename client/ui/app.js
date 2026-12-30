@@ -1223,6 +1223,13 @@
       layer.title = `第 ${options.layer} 层`;
       col.appendChild(layer);
     }
+    if (message.has_control) {
+      const flag = document.createElement("span");
+      flag.className = "ai-control-flag";
+      flag.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="5" width="9" height="14" rx="2"/><path d="M4.5 9.5c-.8 1.6-.8 3.4 0 5M19.5 9.5c.8 1.6.8 3.4 0 5M2.5 7.5c-1.2 2.8-1.2 6.2 0 9M21.5 7.5c1.2 2.8 1.2 6.2 0 9"/></svg><span>已触发设备控制</span>';
+      col.appendChild(flag);
+    }
     const bubble = document.createElement("div");
     bubble.className = "ai-bubble";
     const initialContent = typeof message.content === "string" ? message.content : "";

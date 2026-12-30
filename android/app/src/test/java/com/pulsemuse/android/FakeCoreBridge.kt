@@ -1009,7 +1009,6 @@ private fun defaultMemoryTableDefs(): JSONArray = JSONArray()
                 memCol("外貌特征", "text", true, 60),
                 memCol("身份背景", "text", true, 100),
                 memCol("近况", "text", false, 200, default = "一切如常"),
-                memCol("瑟瑟能量", "int", false, min = 0),
             ),
         ),
     )
