@@ -360,7 +360,7 @@
     const el = document.createElement(isText ? "textarea" : "input");
     el.className = "memory-cell-input";
     if (isText) {
-      el.rows = 2;
+      el.rows = 1;
     } else {
       el.type = "text";
       if (col.type === "int") el.inputMode = "numeric";
@@ -372,111 +372,97 @@
     return el;
   }
 
-  function createDataRow(row, def) {
-    const tr = document.createElement("tr");
-    tr.dataset.rowId = String(row.row_id);
+  let fieldSeq = 0;
 
+  function makeField(col, value, { isDraft = false } = {}) {
+    const field = document.createElement("div");
+    const wide = col.type === "text" || Number(col.max_len) >= 80;
+    field.className = wide ? "memory-field is-wide" : "memory-field";
+    const label = document.createElement("label");
+    label.className = "memory-field-label";
+    label.textContent = col.name;
+    label.title = columnHint(col);
+    const el = createCellInput(col, value, { isDraft });
+    fieldSeq += 1;
+    const id = `memory-field-${fieldSeq}`;
+    el.id = id;
+    label.htmlFor = id;
+    field.append(label, el);
+    return { field, el };
+  }
+
+  function autoGrow(el) {
+    if (el.tagName !== "TEXTAREA") return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight + 2, 480)}px`;
+  }
+
+  function growTextareas(root) {
+    root.querySelectorAll("textarea").forEach(autoGrow);
+  }
+
+  function bindEnterBlur(el) {
+    el.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      if (el.tagName === "TEXTAREA" && event.shiftKey) return;
+      event.preventDefault();
+      el.blur();
+    });
+  }
+
+  function appendRowFields(container, row, def) {
     def.columns.forEach((col) => {
-      const td = document.createElement("td");
-      const el = createCellInput(col, row[col.name]);
+      const { field, el } = makeField(col, row[col.name]);
       const original = cellText(row[col.name]);
       el.dataset.original = original;
       el.addEventListener("blur", () => {
         void commitCell(el, row.row_id, col, original);
       });
-      el.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" || event.isComposing) return;
-        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
-        event.preventDefault();
-        el.blur();
-      });
-      td.appendChild(el);
-      tr.appendChild(td);
+      bindEnterBlur(el);
+      el.addEventListener("input", () => autoGrow(el));
+      container.appendChild(field);
     });
+  }
 
-    const actionTd = document.createElement("td");
-    actionTd.className = "memory-row-actions";
+  function createRecordCard(row, def) {
+    const card = document.createElement("article");
+    card.className = "memory-record";
+    card.dataset.rowId = String(row.row_id);
+    const head = document.createElement("header");
+    head.className = "memory-record-head";
+    const idSpan = document.createElement("span");
+    idSpan.className = "memory-record-id";
+    idSpan.textContent = `#${row.row_id}`;
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "link-btn danger";
     delBtn.textContent = "删除";
     delBtn.setAttribute("aria-label", `删除第 ${row.row_id} 行`);
     delBtn.addEventListener("click", () => confirmDeleteRow(row.row_id));
-    actionTd.appendChild(delBtn);
-    tr.appendChild(actionTd);
-    return tr;
-  }
-
-  function autoGrow(el) {
-    if (el.tagName !== "TEXTAREA") return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight + 2, 320)}px`;
-  }
-
-  function renderSingleRowForm(row, def) {
-    memoryForm.replaceChildren();
-    def.columns.forEach((col) => {
-      const field = document.createElement("div");
-      field.className = col.type === "text" ? "memory-field is-wide" : "memory-field";
-      const label = document.createElement("label");
-      label.className = "memory-field-label";
-      label.textContent = col.name;
-      label.title = columnHint(col);
-      const el = createCellInput(col, row[col.name]);
-      const id = `memory-field-${def.id}-${col.name}`;
-      el.id = id;
-      label.htmlFor = id;
-      const original = cellText(row[col.name]);
-      el.dataset.original = original;
-      el.addEventListener("blur", () => {
-        void commitCell(el, row.row_id, col, original);
-      });
-      el.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" || event.isComposing) return;
-        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
-        event.preventDefault();
-        el.blur();
-      });
-      field.append(label, el);
-      memoryForm.appendChild(field);
-      if (el.tagName === "TEXTAREA") {
-        el.rows = 2;
-        autoGrow(el);
-        el.addEventListener("input", () => autoGrow(el));
-      }
-    });
+    head.append(idSpan, delBtn);
+    const grid = document.createElement("div");
+    grid.className = "memory-form";
+    appendRowFields(grid, row, def);
+    card.append(head, grid);
+    return card;
   }
 
   function renderGrid() {
     const def = tableDef;
     if (!def) return;
-    const useForm = Boolean(def.single_row) && rows.length > 0 && !draft;
-    memoryGrid.hidden = useForm;
-    memoryForm.hidden = !useForm;
-    if (useForm) {
-      renderSingleRowForm(rows[0], def);
-      memoryRowsEmpty.hidden = true;
-      return;
-    }
+    memoryGrid.hidden = true;
+    const single = Boolean(def.single_row) && rows.length > 0;
+    memoryForm.className = single ? "memory-form" : "memory-list";
     memoryForm.replaceChildren();
-    memoryGridHead.replaceChildren();
-    const headRow = document.createElement("tr");
-    def.columns.forEach((col) => {
-      const th = document.createElement("th");
-      th.textContent = col.name;
-      th.title = columnHint(col);
-      headRow.appendChild(th);
-    });
-    const actionTh = document.createElement("th");
-    actionTh.className = "col-actions";
-    actionTh.textContent = "操作";
-    headRow.appendChild(actionTh);
-    memoryGridHead.appendChild(headRow);
-
-    memoryGridBody.replaceChildren();
-    rows.forEach((row) => {
-      memoryGridBody.appendChild(createDataRow(row, def));
-    });
+    if (single) {
+      appendRowFields(memoryForm, rows[0], def);
+    } else {
+      rows.forEach((row) => {
+        memoryForm.appendChild(createRecordCard(row, def));
+      });
+    }
+    memoryForm.hidden = single ? false : rows.length === 0;
+    growTextareas(memoryForm);
     memoryRowsEmpty.hidden = rows.length > 0;
   }
 
@@ -632,25 +618,15 @@
       return;
     }
     const tableId = selectedTableId;
-    const tr = document.createElement("tr");
-    tr.className = "is-draft";
-    const inputs = [];
-    tableDef.columns.forEach((col) => {
-      const td = document.createElement("td");
-      const el = createCellInput(col, col.default, { isDraft: true });
-      el.addEventListener("keydown", (event) => {
-        if (event.key !== "Enter" || event.isComposing) return;
-        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
-        event.preventDefault();
-        void saveDraftRow();
-      });
-      inputs.push({ col, el });
-      td.appendChild(el);
-      tr.appendChild(td);
-    });
-
-    const actionTd = document.createElement("td");
-    actionTd.className = "memory-row-actions memory-draft-actions";
+    const card = document.createElement("article");
+    card.className = "memory-record is-draft";
+    const head = document.createElement("header");
+    head.className = "memory-record-head";
+    const idSpan = document.createElement("span");
+    idSpan.className = "memory-record-id";
+    idSpan.textContent = "新行";
+    const actions = document.createElement("div");
+    actions.className = "memory-draft-actions";
     const saveBtn = document.createElement("button");
     saveBtn.type = "button";
     saveBtn.className = "btn btn-primary";
@@ -661,21 +637,41 @@
     cancelBtn.className = "btn btn-ghost";
     cancelBtn.textContent = "取消";
     cancelBtn.addEventListener("click", () => cancelDraftRow());
-    actionTd.append(saveBtn, cancelBtn);
-    tr.appendChild(actionTd);
+    actions.append(saveBtn, cancelBtn);
+    head.append(idSpan, actions);
 
-    memoryGridBody.appendChild(tr);
+    const grid = document.createElement("div");
+    grid.className = "memory-form";
+    const inputs = [];
+    tableDef.columns.forEach((col) => {
+      const { field, el } = makeField(col, col.default, { isDraft: true });
+      el.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter" || event.isComposing) return;
+        if (el.tagName === "TEXTAREA" && event.shiftKey) return;
+        event.preventDefault();
+        void saveDraftRow();
+      });
+      el.addEventListener("input", () => autoGrow(el));
+      inputs.push({ col, el });
+      grid.appendChild(field);
+    });
+    card.append(head, grid);
+
+    memoryForm.className = "memory-list";
+    memoryForm.hidden = false;
+    memoryForm.appendChild(card);
+    growTextareas(memoryForm);
     memoryRowsEmpty.hidden = true;
     memoryAddRowBtn.disabled = true;
-    draft = { tableId, tr, inputs, saving: false };
+    draft = { tableId, el: card, inputs, saving: false };
     const first = inputs.length ? inputs[0].el : null;
     if (first) setTimeout(() => first.focus(), 0);
   }
 
   function cancelDraftRow() {
     if (!draft) return;
-    if (draft.tr && draft.tr.isConnected) draft.tr.remove();
     draft = null;
+    renderGrid();
     const singleRowFull = Boolean(tableDef && tableDef.single_row) && rows.length > 0;
     memoryAddRowBtn.disabled = singleRowFull;
     memoryRowsEmpty.hidden = rows.length > 0;

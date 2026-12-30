@@ -791,9 +791,9 @@ async function waitMemoryStatus(mem, substr, timeoutMs, label, toneClass = null)
 
 async function addMemoryDraft(mem, values, tableId) {
   await click(mem, "memoryAddRowBtn");
-  await waitExpr(mem, `document.querySelector('#memoryGridBody tr.is-draft') !== null`, 5000, `draft row for ${tableId}`);
+  await waitExpr(mem, `document.querySelector('#memoryForm .memory-record.is-draft') !== null`, 5000, `draft row for ${tableId}`);
   await mem.evaluate(`(() => {
-    const draft = document.querySelector('#memoryGridBody tr.is-draft');
+    const draft = document.querySelector('#memoryForm .memory-record.is-draft');
     const values = ${JSON.stringify(values)};
     Object.keys(values).forEach((name) => {
       const el = Array.from(draft.querySelectorAll('.memory-cell-input')).find((node) => node.getAttribute('aria-label') === name);
@@ -802,13 +802,13 @@ async function addMemoryDraft(mem, values, tableId) {
     });
     return true;
   })()`);
-  await mem.evaluate(`document.querySelector('#memoryGridBody tr.is-draft .btn-primary').click(); true`);
+  await mem.evaluate(`document.querySelector('#memoryForm .memory-record.is-draft .btn-primary').click(); true`);
   await waitMemoryStatus(mem, "已新增行", 8000, `draft row saved in ${tableId}`);
 }
 
 async function editMemoryCell(mem, rowId, col, value) {
   await mem.evaluate(`(() => {
-    const row = document.querySelector('#memoryGridBody tr[data-row-id="${rowId}"]');
+    const row = document.querySelector('#memoryForm .memory-record[data-row-id="${rowId}"]');
     if (!row) throw new Error('missing row ${rowId}');
     const el = Array.from(row.querySelectorAll('.memory-cell-input')).find((node) => node.getAttribute('aria-label') === ${JSON.stringify(col)});
     if (!el) throw new Error('missing cell ' + ${JSON.stringify(col)});
@@ -821,7 +821,7 @@ async function editMemoryCell(mem, rowId, col, value) {
 }
 
 async function rowCount(mem) {
-  return mem.evaluate(`document.querySelectorAll('#memoryGridBody tr[data-row-id]').length`);
+  return mem.evaluate(`document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length`);
 }
 
 async function setMemoryInjection(mem, mode) {
@@ -2071,25 +2071,25 @@ async function runPhase2(ctx, ids) {
   );
   // Select romance table, inspect grid and edit a cell.
   await selectMemoryTable(mem, "romance_targets");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "romance row rendered");
-  const headers = await mem.evaluate("Array.from(document.querySelectorAll('#memoryGridHead th')).map((th) => th.textContent)");
-  eq(headers[0], "姓名", "grid first header 姓名");
-  assert(headers.includes("姓名") && headers.includes("最近亲密互动") && headers[headers.length - 1] === "操作", "grid headers shown");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 1`, 5000, "romance row rendered");
+  const headers = await mem.evaluate("Array.from(document.querySelectorAll('#memoryForm .memory-field-label')).map((el) => el.textContent)");
+  eq(headers[0], "姓名", "grid first field 姓名");
+  assert(headers.includes("姓名") && headers.includes("最近亲密互动"), "record fields shown");
   const ariaRowId = Number(
-    await mem.evaluate(`document.querySelector('#memoryGridBody tr[data-row-id]').dataset.rowId`)
+    await mem.evaluate(`document.querySelector('#memoryForm .memory-record[data-row-id]').dataset.rowId`)
   );
   const ariaName = await mem.evaluate(
-    `document.querySelector('#memoryGridBody tr[data-row-id] .memory-cell-input[aria-label="姓名"]').value`
+    `document.querySelector('#memoryForm .memory-record[data-row-id] .memory-cell-input[aria-label="姓名"]').value`
   );
   eq(ariaName, "Aria", "grid shows Aria row");
   await editMemoryCell(mem, ariaRowId, "最近亲密互动", "一起看电影");
   await waitMemoryStatus(mem, "已保存", 8000, "cell edit saved", "is-ok");
   await selectMemoryTable(mem, "protagonist_info");
   await selectMemoryTable(mem, "romance_targets");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "row reloaded after table switch");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 1`, 5000, "row reloaded after table switch");
   eq(
     await mem.evaluate(
-      `document.querySelector('#memoryGridBody tr[data-row-id] .memory-cell-input[aria-label="最近亲密互动"]').value`
+      `document.querySelector('#memoryForm .memory-record[data-row-id] .memory-cell-input[aria-label="最近亲密互动"]').value`
     ),
     "一起看电影",
     "edited cell persists after table re-selection"
@@ -2100,37 +2100,37 @@ async function runPhase2(ctx, ids) {
   includes(await getText(mem, "memoryStatus"), "生日", "validation error names column");
   eq(
     await mem.evaluate(
-      `document.querySelector('#memoryGridBody tr[data-row-id] .memory-cell-input[aria-label="生日"]').value`
+      `document.querySelector('#memoryForm .memory-record[data-row-id] .memory-cell-input[aria-label="生日"]').value`
     ),
     "",
     "invalid cell reverted to original"
   );
   // Add second row, unique conflict, cancel/confirm delete.
   await addMemoryDraft(mem, { 姓名: "Mika", 一句话介绍: "同学" }, "romance_targets");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 2`, 5000, "second romance row added");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 2`, 5000, "second romance row added");
   const mikaRow = await mem.evaluate(`(() => {
-    const row = Array.from(document.querySelectorAll('#memoryGridBody tr[data-row-id]')).find((r) => r.querySelector('.memory-cell-input[aria-label="姓名"]').value === 'Mika');
+    const row = Array.from(document.querySelectorAll('#memoryForm .memory-record[data-row-id]')).find((r) => r.querySelector('.memory-cell-input[aria-label="姓名"]').value === 'Mika');
     return row ? row.dataset.rowId : null;
   })()`);
   assert(mikaRow, "Mika row id found");
   await editMemoryCell(mem, Number(mikaRow), "姓名", "Aria");
   await waitExpr(mem, `document.getElementById('memoryStatus').classList.contains('is-err') && document.getElementById('memoryStatus').textContent.includes('已存在')`, 8000, "unique key conflict rejected");
   eq(
-    await mem.evaluate(`document.querySelector('#memoryGridBody tr[data-row-id="${mikaRow}"] .memory-cell-input[aria-label="姓名"]').value`),
+    await mem.evaluate(`document.querySelector('#memoryForm .memory-record[data-row-id="${mikaRow}"] .memory-cell-input[aria-label="姓名"]').value`),
     "Mika",
     "unique conflict reverted"
   );
-  await mem.evaluate(`document.querySelector('#memoryGridBody tr[data-row-id="${mikaRow}"] .memory-row-actions .link-btn').click(); true`);
+  await mem.evaluate(`document.querySelector('#memoryForm .memory-record[data-row-id="${mikaRow}"] .memory-record-head .link-btn').click(); true`);
   await waitExpr(mem, `document.getElementById('confirmModal').hidden === false`, 4000, "memory delete confirm open");
   includes(await getText(mem, "confirmText"), "恋爱对象表", "delete confirm names table");
   await mem.evaluate("document.getElementById('confirmCancel').click(); true");
   await waitExpr(mem, `document.getElementById('confirmModal').hidden === true`, 4000, "memory delete cancelled");
   eq(await rowCount(mem), 2, "cancel delete keeps row");
-  await mem.evaluate(`document.querySelector('#memoryGridBody tr[data-row-id="${mikaRow}"] .memory-row-actions .link-btn').click(); true`);
+  await mem.evaluate(`document.querySelector('#memoryForm .memory-record[data-row-id="${mikaRow}"] .memory-record-head .link-btn').click(); true`);
   await waitExpr(mem, `document.getElementById('confirmModal').hidden === false`, 4000, "memory delete confirm reopened");
   await mem.evaluate("document.getElementById('confirmOk').click(); true");
   await waitMemoryStatus(mem, "已删除", 8000, "memory row deleted");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "only Aria row remains");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 1`, 5000, "only Aria row remains");
   // Rules modal.
   await click(mem, "memoryRulesBtn");
   await waitExpr(mem, `document.getElementById('rulesModal').hidden === false`, 4000, "memory rules modal open");
@@ -2161,7 +2161,7 @@ async function runPhase2(ctx, ids) {
 
   // Add long chronicle row and set full injection (for budget compression test).
   await selectMemoryTable(mem, "chronicle");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 0`, 4000, "chronicle initially empty");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 0`, 4000, "chronicle initially empty");
   const longChronicle = "长".repeat(580) + "压缩测试标记";
   await addMemoryDraft(
     mem,
@@ -2174,7 +2174,7 @@ async function runPhase2(ctx, ids) {
     },
     "chronicle"
   );
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "chronicle row added");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 1`, 5000, "chronicle row added");
   await setMemoryInjection(mem, "full");
   await waitExpr(mem, `document.querySelector('#memoryTableList .memory-table-item[data-table-id="chronicle"] .memory-table-item-mode').textContent.includes('整表注入')`, 5000, "chronicle mode updated to full");
   const chronicleRowsDb = await ctx.dbAll(
@@ -2201,7 +2201,7 @@ async function runPhase2(ctx, ids) {
   await click(mem, "memoryRefreshBtn");
   await waitMemoryStatus(mem, "已刷新", 5000, "memory window refresh");
   await selectMemoryTable(mem, "chronicle");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "main session chronicle row still loaded after reuse");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 1`, 5000, "main session chronicle row still loaded after reuse");
   step("memory window reused for session switch", "2 page targets, table data isolated");
 
   // ---- Injection mode affects next main request ----
@@ -2576,17 +2576,17 @@ async function runPhase3(ctx, ids, expected) {
   eq(info.find((t) => t.id === "romance_targets").mode, "整表注入", "romance injection mode persisted after restart");
   eq(info.find((t) => t.id === "chronicle").count, "0 行", "chronicle row deleted by compression persisted");
   await selectMemoryTable(mem, "romance_targets");
-  await waitExpr(mem, `document.querySelectorAll('#memoryGridBody tr[data-row-id]').length === 1`, 5000, "romance row rendered after restart");
+  await waitExpr(mem, `document.querySelectorAll('#memoryForm .memory-record[data-row-id]').length === 1`, 5000, "romance row rendered after restart");
   eq(
     await mem.evaluate(
-      `Array.from(document.querySelectorAll('#memoryGridBody tr[data-row-id] .memory-cell-input')).find((el) => el.getAttribute('aria-label') === '最近亲密互动').value`
+      `Array.from(document.querySelectorAll('#memoryForm .memory-record[data-row-id] .memory-cell-input')).find((el) => el.getAttribute('aria-label') === '最近亲密互动').value`
     ),
     "一起看电影",
     "edited memory cell persisted after restart"
   );
   eq(
     await mem.evaluate(
-      `Array.from(document.querySelectorAll('#memoryGridBody tr[data-row-id] .memory-cell-input')).find((el) => el.getAttribute('aria-label') === '姓名').value`
+      `Array.from(document.querySelectorAll('#memoryForm .memory-record[data-row-id] .memory-cell-input')).find((el) => el.getAttribute('aria-label') === '姓名').value`
     ),
     "Aria",
     "Aria row persisted after restart"
