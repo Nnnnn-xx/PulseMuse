@@ -360,6 +360,7 @@ fun ControlScreen(
             }
         }
 
+        val active = state.running == true || state.wave.active
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
         LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
         PulseCard(modifier = Modifier.fillMaxWidth()) {
@@ -415,7 +416,12 @@ fun ControlScreen(
                     )
                     LampSlider(
                         value = pendingIntensity,
-                        onValueChange = { pendingIntensity = it },
+                        onValueChange = { next ->
+                            pendingIntensity = next
+                            if (active && state.connected) {
+                                controller.setIntensity(next.roundToInt())
+                            }
+                        },
                         enabled = state.connected,
                         modifier = Modifier.weight(1f).testTag("intensity-slider"),
                     )
@@ -427,14 +433,14 @@ fun ControlScreen(
                 ) {
                     PulseButton(
                         modifier = Modifier.weight(1f).testTag("apply-intensity"),
-                        enabled = state.connected,
+                        enabled = state.connected && !active,
                         onClick = { controller.setIntensity(pendingIntensity.roundToInt()) },
                     ) {
-                        Text("应用强度")
+                        Text("启动")
                     }
                     PulseOutlinedButton(
                         modifier = Modifier.weight(1f).testTag("stop-button"),
-                        enabled = state.connected,
+                        enabled = state.connected && active,
                         onClick = onStop,
                     ) {
                         Text("停止")

@@ -80,7 +80,7 @@ class ControlScreenTest {
             phase = "connected",
             error = null,
             battery = 80u,
-            running = true,
+            running = false,
             connected = true,
             selectedAddress = "AA:BB",
             selectedName = "TF-ROCK",
@@ -111,12 +111,17 @@ class ControlScreenTest {
         composeRule.onNodeWithTag("connected-hint").assertIsDisplayed()
         composeRule.onNodeWithTag("device-AA:BB").assertDoesNotExist()
         composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithText("启动").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("apply-intensity").performScrollTo().performClick()
+        assertEquals(listOf(0), bridge.intensities)
+
+        bridge.snapshotValue = bridge.snapshotValue.copy(running = true)
+        controller.refresh()
+        composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsEnabled().performClick()
         assertEquals(1, bridge.stopCalls)
-
-        controller.setIntensity(60)
-        composeRule.onNodeWithText("强度 60 / 100").performScrollTo().assertIsDisplayed()
-        assertEquals(listOf(60), bridge.intensities)
     }
 
     @Test
