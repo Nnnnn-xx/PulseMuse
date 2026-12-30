@@ -348,7 +348,7 @@ fn core_public_api_cards_sessions_memory_and_config_round_trip() {
     assert_eq!(state["sessions"][0]["name"], "新名字");
 
     let tables = svc.memory_list_tables(session_id).unwrap();
-    assert_eq!(tables["tables"].as_array().unwrap().len(), 10);
+    assert_eq!(tables["tables"].as_array().unwrap().len(), 9);
 
     let row = json!({
         "当前详细地点": "星海商圈-陶艺店",
@@ -571,5 +571,5 @@ fn core_public_api_exposes_pure_helpers() {
         },
     );
     assert!(prompt.contains("你是测试角色。"));
-    assert_eq!(pulsemuse_core::memory::tables().len(), 10);
+    assert_eq!(pulsemuse_core::memory::tables().len(), 9);
 }

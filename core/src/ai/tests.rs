@@ -1886,13 +1886,6 @@
                 "最近性行为": "无",
                 "对主角的称呼": "学长"
             }),
-            "romance_diary" => json!({
-                "写作角色": "Aria",
-                "关联角色": "主角",
-                "日记内容": "Aria日记内容",
-                "发生时间": "2024-04-01 12:30",
-                "事件类型": "初次相遇"
-            }),
             "chronicle" => json!({
                 "编码索引": "AM0001",
                 "时间跨度": "2026-02-04 08:00 ~ 2026-02-04 08:30",
@@ -1941,7 +1934,6 @@
             "present_characters",
             "instant_physiology",
             "nsfw_info",
-            "romance_diary",
             "chronicle",
             "global_data",
         ] {
@@ -1991,7 +1983,7 @@
                 && rules < injection && injection < conflict,
             "{system}"
         );
-        // 九张表规则与文风/格式示例。
+        // 八张表规则与文风/格式示例。
         for name in [
             "主角信息表",
             "恋爱对象表",
@@ -2000,7 +1992,6 @@
             "在场角色表",
             "即时生理反应表",
             "NSFW信息表",
-            "恋爱日记表",
             "纪要表",
         ] {
             assert!(system.contains(name), "missing rule for {name}");
@@ -2029,7 +2020,6 @@
         assert!(!injection_text.contains("Mika的秘密过往"), "{injection_text}");
         assert!(injection_text.contains("关系类型：师徒"), "{injection_text}");
         assert!(injection_text.contains("Aria身体基线"), "{injection_text}");
-        assert!(injection_text.contains("Aria日记内容"), "{injection_text}");
         assert!(injection_text.contains("编码索引=AM0001"), "{injection_text}");
         assert!(!injection_text.contains("纪要正文内容"), "{injection_text}");
         // 冲突/查表规则。
@@ -2181,26 +2171,10 @@
             .unwrap_err();
         assert!(err.contains("不能新增重复行") && err.contains("AM0001"), "{err}");
 
-        svc.memory_insert_rows(
-            sid,
-            "romance_diary",
-            &[valid_row_for("romance_diary")],
-            MemoryWriteMode::User,
-        )
-        .unwrap();
-        let res = svc
-            .memory_insert_rows(
-                sid,
-                "romance_diary",
-                &[valid_row_for("romance_diary")],
-                MemoryWriteMode::User,
-            )
-            .unwrap();
-        assert_eq!(res["rows"][0]["action"], "inserted");
     }
 
     #[test]
-    fn upsert_singleton_name_unordered_relation_chronicle_diary_and_partial_merge() {
+    fn upsert_singleton_name_unordered_relation_chronicle_and_partial_merge() {
         let env = TempEnv::new("memory-upsert");
         let svc = service(&env);
         let sid = seed_plain_session(&svc);
@@ -2368,52 +2342,6 @@
             .unwrap_err();
         assert!(err.contains("编码索引") && err.contains("AM"), "{err}");
 
-        // 恋爱日记：自动多行 row_id、普通整理只能新增、row_id 不复用、部分合并。
-        let diary1 = valid_row_for("romance_diary");
-        let diary2 = set_field(diary1.clone(), "日记内容", json!("第二篇日记内容"));
-        let res = svc
-            .memory_upsert_rows(sid, "romance_diary", &[diary1.clone(), diary2], MemoryWriteMode::User)
-            .unwrap();
-        assert_eq!(res["rows"][0]["row_id"], 1);
-        assert_eq!(res["rows"][1]["row_id"], 2);
-        let err = svc
-            .memory_upsert_rows(
-                sid,
-                "romance_diary",
-                &[json!({"row_id": 1, "日记内容": "禁止更新"})],
-                MemoryWriteMode::AiNormal,
-            )
-            .unwrap_err();
-        assert!(err.contains("禁止更新"), "{err}");
-        let res = svc
-            .memory_upsert_rows(sid, "romance_diary", &[diary1], MemoryWriteMode::AiNormal)
-            .unwrap();
-        assert_eq!(res["rows"][0]["row_id"], 3);
-        let res = svc
-            .memory_delete_rows(sid, "romance_diary", &[2, 999], MemoryWriteMode::User)
-            .unwrap();
-        assert_eq!(res["deleted"], json!([2]));
-        assert_eq!(res["not_found"], json!([999]));
-        // 删除最高 row_id 后也不复用。
-        let res = svc
-            .memory_upsert_rows(
-                sid,
-                "romance_diary",
-                &[set_field(valid_row_for("romance_diary"), "日记内容", json!("第三篇"))],
-                MemoryWriteMode::User,
-            )
-            .unwrap();
-        assert_eq!(res["rows"][0]["row_id"], 4);
-        let res = svc
-            .memory_upsert_rows(
-                sid,
-                "romance_diary",
-                &[json!({"row_id": 1, "日记内容": "用户改写的日记"})],
-                MemoryWriteMode::User,
-            )
-            .unwrap();
-        assert_eq!(res["rows"][0]["写作角色"], "Aria");
-        assert_eq!(res["rows"][0]["日记内容"], "用户改写的日记");
     }
 
     #[test]
@@ -2437,33 +2365,14 @@
         assert_eq!(res["deleted"], json!([1]));
         svc.memory_upsert_rows(sid, "romance_targets", &[valid_row_for("romance_targets")], MemoryWriteMode::User)
             .unwrap();
-        for table in ["romance_targets", "important_characters", "nsfw_info", "character_relations", "romance_diary", "chronicle", "protagonist_info"] {
+        for table in ["romance_targets", "important_characters", "nsfw_info", "character_relations", "chronicle", "protagonist_info"] {
             let err = svc
                 .memory_delete_rows(sid, table, &[1], MemoryWriteMode::AiNormal)
                 .unwrap_err();
             assert!(err.contains("禁止 AI 删除"), "{table}: {err}");
         }
 
-        // 压缩模式：纪要/日记可新增/更新/删除；其他表只能改写已有行，不能新增/删除。
-        let diary_id = svc
-            .memory_upsert_rows(sid, "romance_diary", &[valid_row_for("romance_diary")], MemoryWriteMode::Compression)
-            .unwrap()["rows"][0]["row_id"]
-            .as_i64()
-            .unwrap();
-        let res = svc
-            .memory_upsert_rows(
-                sid,
-                "romance_diary",
-                &[json!({"row_id": diary_id, "日记内容": "压缩后的日记"})],
-                MemoryWriteMode::Compression,
-            )
-            .unwrap();
-        assert_eq!(res["rows"][0]["action"], "updated");
-        let res = svc
-            .memory_delete_rows(sid, "romance_diary", &[diary_id], MemoryWriteMode::Compression)
-            .unwrap();
-        assert_eq!(res["deleted"], json!([diary_id]));
-
+        // 压缩模式：纪要表可新增/更新/删除；其他表只能改写已有行，不能新增/删除。
         let second_chronicle = set_field(valid_row_for("chronicle"), "编码索引", json!("AM0002"));
         let code_id = svc
             .memory_upsert_rows(sid, "chronicle", &[second_chronicle], MemoryWriteMode::Compression)
@@ -2712,10 +2621,10 @@
             .collect();
         assert_eq!(tool_messages.len(), 8);
 
-        // table_list：九张表、列/唯一键/默认与当前注入方式、规则。
+        // table_list：八张表、列/唯一键/默认与当前注入方式、规则。
         let list = &tool_messages[0];
         assert_eq!(list["ok"], true);
-        assert_eq!(list["tables"].as_array().unwrap().len(), 10);
+        assert_eq!(list["tables"].as_array().unwrap().len(), 9);
         let ids: Vec<&str> = list["tables"]
             .as_array()
             .unwrap()
@@ -2733,7 +2642,6 @@
                 "present_characters",
                 "instant_physiology",
                 "nsfw_info",
-                "romance_diary",
                 "chronicle"
             ]
         );
@@ -2809,10 +2717,10 @@
         let (svc, model, _) = chat_service(&env, scripts);
         let (sid, _, _) = seed_session(&svc);
 
-        // 初始为空：10 张表、0 行、默认注入方式。
+        // 初始为空：9 张表、0 行、默认注入方式。
         let listed = svc.memory_list_tables(sid).unwrap();
         let tables = listed["tables"].as_array().unwrap();
-        assert_eq!(tables.len(), 10);
+        assert_eq!(tables.len(), 9);
         assert!(tables.iter().all(|table| table["row_count"] == 0));
 
         // 用户窗口为每张表新增一行。
@@ -3105,11 +3013,6 @@
         let env = TempEnv::new("memory-model-write");
         let mika_romance = set_field(valid_row_for("romance_targets"), "姓名", json!("Mika"));
         let mika_romance = set_field(mika_romance, "外貌特征", json!("黑色短发，琥珀色眼眸"));
-        let second_diary = set_field(
-            valid_row_for("romance_diary"),
-            "日记内容",
-            json!("第二篇日记内容"),
-        );
         let round1_calls = vec![
             tool_args_call(
                 "c1",
@@ -3187,16 +3090,6 @@
                 json!({"table": "chronicle", "rows": [{"编码索引": "AM0001", "概览": "试图更新"}]}),
             ),
             tool_args_call(
-                "c16",
-                "table_upsert",
-                json!({"table": "romance_diary", "rows": [valid_row_for("romance_diary")]}),
-            ),
-            tool_args_call(
-                "c17",
-                "table_upsert",
-                json!({"table": "romance_diary", "rows": [{"row_id": 1, "日记内容": "试图更新日记"}]}),
-            ),
-            tool_args_call(
                 "c18",
                 "table_upsert",
                 json!({"table": "nsfw_info", "rows": [{"姓名": "Aria", "调教值": "3"}]}),
@@ -3229,11 +3122,6 @@
         ];
         let round2_calls = vec![
             tool_args_call(
-                "c24",
-                "table_upsert",
-                json!({"table": "romance_diary", "rows": [second_diary]}),
-            ),
-            tool_args_call(
                 "c25",
                 "table_upsert",
                 json!({"table": "present_characters", "rows": [valid_row_for("present_characters")]}),
@@ -3262,8 +3150,8 @@
         let summary = svc.update_memory_now(sid, "req-write-tools").unwrap();
         assert_eq!(summary["ok"], true);
         assert_eq!(summary["rounds"], 2);
-        assert_eq!(summary["tool_calls"], 26);
-        assert_eq!(summary["inserted"], 12);
+        assert_eq!(summary["tool_calls"], 23);
+        assert_eq!(summary["inserted"], 10);
         assert_eq!(summary["updated"], 3);
         assert_eq!(summary["deleted"], 2);
         assert_eq!(summary["summary"], "整理完成");
@@ -3291,7 +3179,7 @@
             );
         }
         let results = tool_results(&requests[2]);
-        assert_eq!(results.len(), 26);
+        assert_eq!(results.len(), 23);
         // 主角单行与部分合并。
         assert_eq!(results[0]["ok"], true);
         assert_eq!(results[0]["rows"][0]["row_id"], 1);
@@ -3331,40 +3219,33 @@
         assert_eq!(results[12]["rows"][0]["action"], "updated");
         assert_eq!(results[12]["rows"][0]["关系状态"], "更新后的关系状态");
         assert_eq!(results[13]["rows"][0]["编码索引"], "AM0001");
-        // 普通整理禁止更新纪要/日记已有行。
+        // 普通整理禁止更新纪要已有行。
         assert_eq!(results[14]["ok"], false);
         let err = results[14]["error"].as_str().unwrap();
         assert!(err.contains("禁止更新") && err.contains("编码索引"), "{err}");
-        assert_eq!(results[15]["rows"][0]["action"], "inserted");
+        // 类型/范围/未知列错误可读。
+        assert_eq!(results[15]["ok"], false);
+        let err = results[15]["error"].as_str().unwrap();
+        assert!(err.contains("调教值") && err.contains("类型错误"), "{err}");
         assert_eq!(results[16]["ok"], false);
         let err = results[16]["error"].as_str().unwrap();
-        assert!(err.contains("禁止更新"), "{err}");
-        // 类型/范围/未知列错误可读。
+        assert!(err.contains("调教值") && err.contains("1000"), "{err}");
         assert_eq!(results[17]["ok"], false);
         let err = results[17]["error"].as_str().unwrap();
-        assert!(err.contains("调教值") && err.contains("类型错误"), "{err}");
-        assert_eq!(results[18]["ok"], false);
-        let err = results[18]["error"].as_str().unwrap();
-        assert!(err.contains("调教值") && err.contains("1000"), "{err}");
-        assert_eq!(results[19]["ok"], false);
-        let err = results[19]["error"].as_str().unwrap();
         assert!(err.contains("未知列") && err.contains("可用列"), "{err}");
         // 删除权限矩阵：仅在场/即时允许。
-        assert_eq!(results[20]["ok"], false);
-        let err = results[20]["error"].as_str().unwrap();
+        assert_eq!(results[18]["ok"], false);
+        let err = results[18]["error"].as_str().unwrap();
         assert!(err.contains("禁止 AI 删除"), "{err}");
-        assert_eq!(results[21]["ok"], true);
-        assert_eq!(results[21]["deleted"], json!([1]));
-        assert_eq!(results[22]["ok"], true);
-        assert_eq!(results[22]["deleted"], json!([1]));
+        assert_eq!(results[19]["ok"], true);
+        assert_eq!(results[19]["deleted"], json!([1]));
+        assert_eq!(results[20]["ok"], true);
+        assert_eq!(results[20]["deleted"], json!([1]));
         // 模型收到错误后在同一整理任务内修正重试。
-        assert_eq!(results[23]["ok"], true);
-        assert_eq!(results[23]["rows"][0]["row_id"], 2);
-        assert_eq!(results[23]["rows"][0]["日记内容"], "第二篇日记内容");
-        assert_eq!(results[24]["ok"], true);
-        assert_eq!(results[24]["rows"][0]["row_id"], 2);
-        assert_eq!(results[25]["ok"], true);
-        assert_eq!(results[25]["total_rows"], 1);
+        assert_eq!(results[21]["ok"], true);
+        assert_eq!(results[21]["rows"][0]["row_id"], 2);
+        assert_eq!(results[22]["ok"], true);
+        assert_eq!(results[22]["total_rows"], 1);
 
         // 持久化结果与重开可见性。
         let rows = svc.memory_table_rows(sid, "protagonist_info").unwrap();
@@ -3392,9 +3273,6 @@
         let chronicle = svc.memory_table_rows(sid, "chronicle").unwrap();
         assert_eq!(chronicle["total_rows"], 1);
         assert_eq!(chronicle["rows"][0]["概览"], "Aria在教室");
-        let diaries = svc.memory_table_rows(sid, "romance_diary").unwrap();
-        assert_eq!(diaries["total_rows"], 2);
-        assert_eq!(diaries["rows"][1]["日记内容"], "第二篇日记内容");
 
         let events = sink.events();
         assert_eq!(events.len(), 2);
@@ -3412,14 +3290,10 @@
                 updated,
                 deleted,
                 ..
-            } if *rounds == 2 && *tool_calls == 26 && *inserted == 12 && *updated == 3 && *deleted == 2
+            } if *rounds == 2 && *tool_calls == 23 && *inserted == 10 && *updated == 3 && *deleted == 2
         ));
 
         let reopened = service(&env);
-        assert_eq!(
-            reopened.memory_table_rows(sid, "romance_diary").unwrap()["total_rows"],
-            2
-        );
         assert_eq!(
             reopened.memory_table_rows(sid, "romance_targets").unwrap()["total_rows"],
             2
@@ -3570,7 +3444,6 @@
             "在场角色表",
             "即时生理反应表",
             "NSFW信息表",
-            "恋爱日记表",
             "纪要表",
         ] {
             assert!(system.contains(name), "missing rule for {name}");
@@ -4628,8 +4501,8 @@
     }
 
     #[test]
-    fn over_budget_triggers_compression_merges_diary_and_reports_summary() {
-        let env = TempEnv::new("compress-diary");
+    fn over_budget_triggers_compression_merges_chronicle_and_reports_summary() {
+        let env = TempEnv::new("compress-chronicle");
         let scripts = vec![
             Script::ToolCalls {
                 content: vec![],
@@ -4637,12 +4510,12 @@
                     tool_call(
                         "c1",
                         "table_upsert",
-                        r#"{"table":"romance_diary","rows":[{"row_id":1,"日记内容":"短日记"}]}"#,
+                        r#"{"table":"chronicle","rows":[{"row_id":1,"纪要":"短纪要"}]}"#,
                     ),
                     tool_call(
                         "c2",
                         "table_delete",
-                        r#"{"table":"romance_diary","row_ids":[2]}"#,
+                        r#"{"table":"chronicle","row_ids":[2]}"#,
                     ),
                 ],
             },
@@ -4657,16 +4530,15 @@
         svc.set_memory_schedule(999, 3).unwrap();
 
         let long_text = "长".repeat(380);
-        let mut diary1 = valid_row_for("romance_diary");
-        diary1["日记内容"] = json!(long_text);
-        let mut diary2 = valid_row_for("romance_diary");
-        diary2["关联角色"] = json!("另一位");
-        diary2["日记内容"] = json!("长".repeat(370));
+        let mut chronicle1 = valid_row_for("chronicle");
+        chronicle1["纪要"] = json!(long_text);
+        let mut chronicle2 = set_field(chronicle1.clone(), "编码索引", json!("AM0002"));
+        chronicle2["纪要"] = json!("长".repeat(370));
         let res = svc
             .memory_upsert_rows(
                 sid,
-                "romance_diary",
-                &[diary1, diary2],
+                "chronicle",
+                &[chronicle1, chronicle2],
                 MemoryWriteMode::User,
             )
             .unwrap();
@@ -4701,7 +4573,7 @@
             })
             .collect();
         assert_eq!(compression_requests.len(), 2);
-        assert!(compression_requests[0].messages[1].content.contains("【当前表】恋爱日记表"));
+        assert!(compression_requests[0].messages[1].content.contains("【当前表】纪要表"));
         assert!(compression_requests[0].messages[1].content.contains(&long_text));
         let tool_names: Vec<&str> = compression_requests[0]
             .tools
@@ -4712,10 +4584,10 @@
         assert!(tool_names.contains(&"table_delete"));
 
         // 合并后旧行 2 被删除，行 1 保留短内容；原消息保留。
-        let rows = svc.memory_table_rows(sid, "romance_diary").unwrap();
+        let rows = svc.memory_table_rows(sid, "chronicle").unwrap();
         assert_eq!(rows["total_rows"], 1);
         assert_eq!(rows["rows"][0]["row_id"], 1);
-        assert_eq!(rows["rows"][0]["日记内容"], "短日记");
+        assert_eq!(rows["rows"][0]["纪要"], "短纪要");
 
         let events = sink.events();
         let started: Vec<usize> = events
@@ -4751,7 +4623,7 @@
             })
             .expect("compression succeeded event");
         assert_eq!(succeeded.0, 1);
-        assert_eq!(succeeded.1, 1, "merged diary row count");
+        assert_eq!(succeeded.1, 1, "merged chronicle row count");
         assert_eq!(succeeded.2, 0, "other deleted rows");
         assert!(succeeded.3 > succeeded.4, "tokens must be reduced");
         assert_eq!(succeeded.5, succeeded.3 - succeeded.4);
@@ -4799,22 +4671,6 @@
                 )],
             },
             Script::Chunks(vec!["删除即时生理".into()]),
-            Script::ToolCalls {
-                content: vec![],
-                calls: vec![
-                    tool_call(
-                        "d1",
-                        "table_upsert",
-                        r#"{"table":"romance_diary","rows":[{"row_id":1,"日记内容":"合并后短日记"}]}"#,
-                    ),
-                    tool_call(
-                        "d2",
-                        "table_delete",
-                        r#"{"table":"romance_diary","row_ids":[2]}"#,
-                    ),
-                ],
-            },
-            Script::Chunks(vec!["合并日记".into()]),
             Script::Chunks(vec!["主模型回复".into()]),
         ];
         let (svc, model, sink) = chat_service(&env, scripts);
@@ -4841,25 +4697,13 @@
             MemoryWriteMode::User,
         )
         .unwrap();
-        let mut diary1 = valid_row_for("romance_diary");
-        diary1["日记内容"] = json!("长".repeat(380));
-        let mut diary2 = valid_row_for("romance_diary");
-        diary2["日记内容"] = json!("长".repeat(370));
-        svc.memory_upsert_rows(
-            sid,
-            "romance_diary",
-            &[diary1, diary2],
-            MemoryWriteMode::User,
-        )
-        .unwrap();
-
         let pending = "Aria 的故事";
         let before = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
         svc.set_context_budget((before - 1) as i64).unwrap();
         let snapshot = svc.send_message(sid, pending, "req-perm").unwrap();
         assert_eq!(contents(&snapshot).len(), 2);
-        assert!(compression_request_count(&model) >= 8);
-        assert_eq!(model.requests().len(), 9);
+        assert!(compression_request_count(&model) >= 3);
+        assert_eq!(model.requests().len(), 7);
 
         // 工具结果里能看到压缩模式拒绝新增/删除的明确错误。
         let tool_results: Vec<String> = model
@@ -4902,10 +4746,6 @@
                 .unwrap()["total_rows"],
             0
         );
-        let diary = svc.memory_table_rows(sid, "romance_diary").unwrap();
-        assert_eq!(diary["total_rows"], 1);
-        assert_eq!(diary["rows"][0]["row_id"], 1);
-        assert_eq!(diary["rows"][0]["日记内容"], "合并后短日记");
 
         let summary = sink
             .events()
@@ -4920,7 +4760,7 @@
                 _ => None,
             })
             .expect("compression summary");
-        assert_eq!(summary.0, 1, "diary row merged away");
+        assert_eq!(summary.0, 0, "no merge table rows");
         assert_eq!(summary.1, 2, "present + instant deleted");
         assert!(summary.2 > 0);
     }
@@ -4942,7 +4782,6 @@
                 )],
             },
             Script::Chunks(vec!["压缩完成".into()]),
-            Script::Chunks(vec!["日记无变化".into()]),
             Script::Chunks(vec!["纪要无变化".into()]),
             Script::Chunks(vec!["最终回复".into()]),
         ]);
@@ -5000,9 +4839,9 @@
                 }) == Some(true)
             })
             .collect();
-        assert_eq!(compression_requests.len(), 4, "protagonist + diary + chronicle chunks");
-        // 窗口外旧对话进入纪要/恋爱日记压缩请求；最近 10 条消息从未进入压缩请求。
-        for table_keyword in ["恋爱日记表", "纪要表"] {
+        assert_eq!(compression_requests.len(), 3, "protagonist + chronicle chunks");
+        // 窗口外旧对话进入纪要压缩请求；最近 10 条消息从未进入压缩请求。
+        for table_keyword in ["纪要表"] {
             let request = compression_requests
                 .iter()
                 .find(|request| {
@@ -5403,10 +5242,10 @@
                 calls: vec![tool_call(
                     "d1",
                     "table_delete",
-                    r#"{"table":"romance_diary","row_ids":[1]}"#,
+                    r#"{"table":"chronicle","row_ids":[1]}"#,
                 )],
             },
-            Script::Chunks(vec!["已删除旧日记".into()]),
+            Script::Chunks(vec!["已删除旧纪要".into()]),
             Script::Chunks(vec!["重试后的回复".into()]),
         ];
         let (svc, model, sink) = chat_service(&env, scripts);
@@ -5414,9 +5253,9 @@
         svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
             .unwrap();
         svc.set_memory_schedule(999, 3).unwrap();
-        let mut diary = valid_row_for("romance_diary");
-        diary["日记内容"] = json!("长".repeat(380));
-        svc.memory_upsert_rows(sid, "romance_diary", &[diary], MemoryWriteMode::User)
+        let mut chronicle = valid_row_for("chronicle");
+        chronicle["纪要"] = json!("长".repeat(380));
+        svc.memory_upsert_rows(sid, "chronicle", &[chronicle], MemoryWriteMode::User)
             .unwrap();
         let pending = "Aria 继续";
         let before = usage_used(&svc.context_usage(sid, Some(pending)).unwrap());
@@ -5462,7 +5301,7 @@
             ]
         );
         assert_eq!(
-            svc.memory_table_rows(sid, "romance_diary")
+            svc.memory_table_rows(sid, "chronicle")
                 .unwrap()["total_rows"],
             0
         );

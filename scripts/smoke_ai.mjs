@@ -2029,7 +2029,7 @@ async function runPhase2(ctx, ids) {
   const memOpen = await openMemoryTarget(app.cdpPort);
   const mem = memOpen.target;
   ctx.memory = mem;
-  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 10`, 15000, "memory window 10 tables loaded");
+  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 15000, "memory window 9 tables loaded");
   const memTheme = await mem.evaluate("document.documentElement.dataset.theme");
   assert(memTheme === "light" || memTheme === "dark", "memory window applies theme");
   const pageTargets = (await listTargets(app.cdpPort)).filter((t) => t.type === "page");
@@ -2045,10 +2045,9 @@ async function runPhase2(ctx, ids) {
     "在场角色表",
     "即时生理反应表",
     "NSFW信息表",
-    "恋爱日记表",
     "纪要表",
   ];
-  eq(initialTables.map((t) => t.name).join(","), expectedTableNames.join(","), "10 core table names");
+  eq(initialTables.map((t) => t.name).join(","), expectedTableNames.join(","), "9 core table names");
   const firstMemoryRow = await mem.evaluate(`(() => {
     const row = document.querySelector('#memoryTableList .memory-table-row');
     return row ? { id: row.dataset.tableId, draggable: row.draggable } : null;
@@ -2157,7 +2156,7 @@ async function runPhase2(ctx, ids) {
   );
   eq(settingsRows.length, 1, "romance injection setting stored");
   eq(settingsRows[0].injection_mode, "full", "romance injection_mode DB full");
-  step("memory window: 10 tables, cell edit/add/delete/rules/injection", "validations + DB");
+  step("memory window: 9 tables, cell edit/add/delete/rules/injection", "validations + DB");
 
   // Add long chronicle row and set full injection (for budget compression test).
   await selectMemoryTable(mem, "chronicle");
@@ -2192,7 +2191,7 @@ async function runPhase2(ctx, ids) {
   await waitExpr(mem, `document.getElementById('memorySession').textContent.includes('第二线')`, 8000, "memory window switched to second session");
   const pageTargetsReuse = (await listTargets(app.cdpPort)).filter((t) => t.type === "page");
   eq(pageTargetsReuse.length, 2, "memory window reused (still 2 page targets)");
-  await waitExpr(mem, `document.querySelectorAll('#memoryTableList .memory-table-item').length === 10`, 5000, "second session memory tables loaded");
+  await waitExpr(mem, `document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 5000, "second session memory tables loaded");
   eq((await memoryListInfo(mem)).find((t) => t.id === "romance_targets").count, "0 行", "second session has empty memory tables");
   await selectSession(main, mainId);
   await waitExpr(main, `document.getElementById('aiWorldbookChip').textContent === '世界书：海边学园'`, 4000, "main session active again");
@@ -2570,7 +2569,7 @@ async function runPhase3(ctx, ids, expected) {
   await click(main, "aiMemoryBtn");
   const memOpen = await openMemoryTarget(app.cdpPort);
   const mem = memOpen.target;
-  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 10`, 15000, "memory window tables loaded after restart");
+  await waitExpr(mem, `window.__TAURI__ && document.querySelectorAll('#memoryTableList .memory-table-item').length === 9`, 15000, "memory window tables loaded after restart");
   const info = await memoryListInfo(mem);
   eq(info.find((t) => t.id === "romance_targets").count, "1 行", "romance row persisted after restart");
   eq(info.find((t) => t.id === "romance_targets").mode, "整表注入", "romance injection mode persisted after restart");

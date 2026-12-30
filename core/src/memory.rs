@@ -502,59 +502,6 @@ const NSFW_INFO_RULES: &str = r#"【填表警告】
 【删除】
 禁止删除。"#;
 
-const ROMANCE_DIARY_RULES: &str = r#"恋爱对象日记表。仅记录恋爱对象视角下值得长期保留的情感节点，不记录普通互动、普通对话、普通情绪反应，也不记录主角日记。
-
-【核心定位】
-本表不是纪要表，不负责记录每轮发生了什么。
-纪要表记录客观事件经过；本表只记录恋爱对象在某个事件后的内心想法。
-
-【列定义】
-- 列1: 写作角色，必须是恋爱对象表中已建档角色
-- 列2: 关联角色，涉及多个人物用英文逗号隔开，比如“人物A,人物B”
-- 列3: 日记内容，正文200-400字，不算特殊代码
-- 列4: 发生时间（格式 YYYY-MM-DD HH:MM）
-- 列5: 事件类型
-
-【事件类型取值】
-[初次相遇, 日常互动, 感情升温, 冲突矛盾, 和解修复, 亲密接触, 里程碑, 特殊事件]
-【严格准入规则】
-只有同时满足以下全部条件，才允许插入日记：
-1. 写作角色必须已经存在于恋爱对象表。
-2. 本轮事件必须直接影响该角色对主角的看法或关系判断，且属于重大事件而非普通日常。
-3. 该角色必须出现了“不适合写进纪要表”的主观内容和心理活动。
-
-【写作重点】
-日记内容应以恋爱对象第一人称书写，重点写：
-- TA和主角的互动细节
-- TA没有说出口的想法和心理活动；
-- TA对主角行为的主观理解或误解；
-
-不要写成客观总结，不要复述完整剧情，不要替主角解释动机。
-
-【人物口吻与视角要求】
-1. 日记内容必须符合写作角色当前性格、关系阶段和内心状态。
-2. 必须使用该角色自己的说话习惯和用词。
-3. 允许对主角行为过度解读、胡思乱想和自我纠结，但必须保持不确定性，可使用“也许”“可能”“该不会”等语气。
-
-【格式要求】
-日记内容只写纯文本，不要使用 HTML 标签、Markdown 标记或 CSS 类名。需要表达划掉、强调、隐瞒等效果时，用普通文字描述，例如“（划掉）……”“（不想写出口）……”。
-
-【初始化】
-如有明确的关键情感事件，可插入对应日记。
-
-【更新】
-禁止。
-
-【新增】
-发生符合准入规则的关键情感事件后插入。
-
-【删除】
-禁止删除。
-
-【写法示例】
-- 初始化示例：写作角色：Aria；关联角色：主角；事件类型：初次相遇；发生时间：2024-04-01 12:30；日记内容：今天在食堂拼桌，她帮我插了吸管，全程没有跟我说一句话。我总觉得她偷偷看了我几眼，也许只是我想多了。可她手指碰到饮料杯的时候明显顿了一下，该不会连吸管朝哪个方向她都考虑过吧？这种安静的默契反而让我特别在意，明天要不要主动坐过去试试，又怕太刻意吓到她。
-- 新增示例：写作角色：Aria；关联角色：主角；事件类型：日常互动；发生时间：2024-04-01 18:00；日记内容：今天他又来了，我一直在看书。他走的时候桌上多了杯水，温度刚好。"#;
-
 const CHRONICLE_RULES: &str = r#"轮次日志。每轮交互结束后立刻插入一条新记录。
 
 【列定义】
@@ -824,27 +771,6 @@ fn build_tables() -> Vec<MemoryTableDef> {
             keyword_columns: vec!["姓名"],
             ai_normal_delete: false,
             rules: NSFW_INFO_RULES,
-        },
-        MemoryTableDef {
-            id: "romance_diary",
-            name: "恋爱日记表",
-            columns: vec![
-                str_col("写作角色", 50, true),
-                text_col("关联角色", 100, true, ColumnDefault::Empty),
-                with_format(
-                    text_col("日记内容", 1000, true, ColumnDefault::Empty),
-                    Format::DiaryContent,
-                ),
-                with_format(str_col("发生时间", 20, true), Format::DiaryTime),
-                with_format(str_col("事件类型", 10, true), Format::DiaryEventType),
-            ],
-            unique_key: UniqueKey::AutoRowId,
-            single_row: false,
-            default_injection: InjectionMode::IndexKeyword,
-            index_columns: vec!["写作角色", "事件类型"],
-            keyword_columns: vec!["写作角色"],
-            ai_normal_delete: false,
-            rules: ROMANCE_DIARY_RULES,
         },
         MemoryTableDef {
             id: "chronicle",
@@ -1792,7 +1718,7 @@ fn ensure_delete_allowed(mode: MemoryWriteMode, def: &MemoryTableDef) -> Result<
             }
         }
         MemoryWriteMode::Compression => {
-            if matches!(def.id, "present_characters" | "instant_physiology" | "romance_diary" | "chronicle")
+            if matches!(def.id, "present_characters" | "instant_physiology" | "chronicle")
             {
                 Ok(())
             } else {
@@ -1956,7 +1882,7 @@ fn upsert_rows_inner(
             let is_update = target.is_some();
             match mode {
                 MemoryWriteMode::AiNormal => {
-                    if is_update && matches!(def.id, "romance_diary" | "chronicle") {
+                    if is_update && def.id == "chronicle" {
                         if def.id == "chronicle" {
                             if let Some(code) = field_string(&input_fields, "编码索引") {
                                 if let Some(hit) = find_unique_match(def, &input_fields, &existing) {
@@ -1973,7 +1899,7 @@ fn upsert_rows_inner(
                     }
                 }
                 MemoryWriteMode::Compression => {
-                    if !is_update && !matches!(def.id, "romance_diary" | "chronicle") {
+                    if !is_update && def.id != "chronicle" {
                         return Err(format!(
                             "压缩模式下{}只允许改写已有行，不允许新增行",
                             def.name
@@ -2322,7 +2248,7 @@ pub fn memory_write_tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": TOOL_TABLE_UPSERT,
-                "description": "按 row_id 或唯一键批量原子更新/插入记忆表行。每行是 JSON 对象，可含 row_id 与任意业务中文列的子集；命中已有行时部分合并更新，未命中则插入并由存储层分配新 row_id（忽略调用方未知 row_id）。正常整理禁止更新恋爱日记表与纪要表已有行；未知列、类型/长度/格式/唯一键错误会返回可读错误，请修正后重试。",
+                "description": "按 row_id 或唯一键批量原子更新/插入记忆表行。每行是 JSON 对象，可含 row_id 与任意业务中文列的子集；命中已有行时部分合并更新，未命中则插入并由存储层分配新 row_id（忽略调用方未知 row_id）。正常整理禁止更新纪要表已有行；未知列、类型/长度/格式/唯一键错误会返回可读错误，请修正后重试。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -2381,13 +2307,13 @@ pub fn memory_compression_tool_definitions() -> Vec<Value> {
         "type": "function",
         "function": {
             "name": TOOL_TABLE_UPSERT,
-            "description": "压缩模式批量原子更新/插入当前记忆表行。压缩模式权限：纪要表与恋爱日记表可插入、更新/合并旧行并删除被合并的旧行；在场角色表与即时生理反应表仅允许改写已有行（不允许新增）；其余表只允许改写已有行，不允许新增。按 row_id 或唯一键匹配更新，未命中时只有纪要/恋爱日记表允许插入；未知列、类型/长度/格式/唯一键/权限错误会返回可读错误，请修正后重试。",
+            "description": "压缩模式批量原子更新/插入当前记忆表行。压缩模式权限：纪要表可插入、更新/合并旧行并删除被合并的旧行；在场角色表与即时生理反应表仅允许改写已有行（不允许新增）；其余表只允许改写已有行，不允许新增。按 row_id 或唯一键匹配更新，未命中时只有纪要表允许插入；未知列、类型/长度/格式/唯一键/权限错误会返回可读错误，请修正后重试。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "table": {
                         "type": "string",
-                        "description": "记忆表 ID，例如 chronicle、romance_diary。"
+                        "description": "记忆表 ID，例如 chronicle。"
                     },
                     "rows": {
                         "type": "array",
@@ -2404,7 +2330,7 @@ pub fn memory_compression_tool_definitions() -> Vec<Value> {
         "type": "function",
         "function": {
             "name": TOOL_TABLE_DELETE,
-            "description": "压缩模式按 row_id 删除记忆表行。压缩模式仅允许删除纪要表、恋爱日记表的旧行/被合并行，以及在场角色表、即时生理反应表中不在场的行；其他表禁止删除。不存在的 row_id 会在结果 not_found 中列明。",
+            "description": "压缩模式按 row_id 删除记忆表行。压缩模式仅允许删除纪要表的旧行/被合并行，以及在场角色表、即时生理反应表中不在场的行；其他表禁止删除。不存在的 row_id 会在结果 not_found 中列明。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2682,7 +2608,7 @@ pub const MEMORY_MODEL_FIXED_RULES: &str = "你是独立记忆整理模型，只
 1. 只能通过 table_list、table_describe、table_read、table_upsert、table_delete 工具读写记忆表；不要向用户输出对话回复。
 2. 先依据【记忆表规则】与【当前记忆表快照】判断需要更新哪些表，再用 table_read 查询快照未包含的已有行。
 3. 使用 table_upsert 按 row_id 或唯一键匹配更新，不存在则插入；更新只需提供变化列（部分合并），插入由存储层分配 row_id（主角信息表固定 row_id=1）。
-4. 普通整理模式下，恋爱日记表与纪要表禁止更新已有行，只能插入新行（纪要表编码索引为 AMxxxx 且不得重复）。
+4. 普通整理模式下，纪要表禁止更新已有行，只能插入新行（纪要表编码索引为 AMxxxx 且不得重复）。
 5. 普通整理模式下，table_delete 只允许删除在场角色表与即时生理反应表的行；其他表禁止 AI 删除。
 6. 遇到未知列、类型/长度/格式/唯一键/权限错误时，按错误文本修正参数后重试，不要放弃整个任务。
 7. 一次整理最多 20 轮工具调用；完成后用简短中文总结本次新增、更新、删除了哪些行。
@@ -2742,7 +2668,7 @@ mod tests {
     #[test]
     fn core_tables_are_fixed_ordered_and_cleaned() {
         let defs = tables();
-        assert_eq!(defs.len(), 10);
+        assert_eq!(defs.len(), 9);
         let ids: Vec<&str> = defs.iter().map(|def| def.id).collect();
         assert_eq!(
             ids,
@@ -2755,7 +2681,6 @@ mod tests {
                 "present_characters",
                 "instant_physiology",
                 "nsfw_info",
-                "romance_diary",
                 "chronicle"
             ]
         );
@@ -2771,7 +2696,6 @@ mod tests {
                 "在场角色表",
                 "即时生理反应表",
                 "NSFW信息表",
-                "恋爱日记表",
                 "纪要表"
             ]
         );
@@ -2853,12 +2777,6 @@ mod tests {
                 vec!["姓名"],
             ),
             ("nsfw_info", InjectionMode::IndexKeyword, vec![], vec!["姓名"]),
-            (
-                "romance_diary",
-                InjectionMode::IndexKeyword,
-                vec!["写作角色", "事件类型"],
-                vec!["写作角色"],
-            ),
             (
                 "chronicle",
                 InjectionMode::IndexKeyword,
@@ -2954,39 +2872,6 @@ mod tests {
         raw.insert("情绪".into(), json!("很生气"));
         let err = parse_row_input(present, &Value::Object(raw)).unwrap_err();
         assert!(err.contains("情绪") && err.contains("开心"), "{err}");
-        // 日记事件类型、时间、特殊标记白名单与可见字数。
-        let diary = table_def("romance_diary").unwrap();
-        let mut raw = valid_diary_fields();
-        raw.insert("事件类型".into(), json!("随便写"));
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("事件类型") && err.contains("初次相遇"), "{err}");
-        let mut raw = valid_diary_fields();
-        raw.insert("发生时间".into(), json!("2024/04/01 12:30"));
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("发生时间") && err.contains("YYYY-MM-DD HH:MM"), "{err}");
-        let mut raw = valid_diary_fields();
-        raw.insert("日记内容".into(), json!("<script>alert(1)</script>"));
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("日记内容") && err.contains("标签"), "{err}");
-        let mut raw = valid_diary_fields();
-        raw.insert(
-            "日记内容".into(),
-            json!("<span class=\"unknown\">内容</span>"),
-        );
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("标签"), "{err}");
-        let mut raw = valid_diary_fields();
-        raw.insert("日记内容".into(), json!("普通内容<span class=\"censored\">单</span>"));
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("标签"), "{err}");
-        let mut raw = valid_diary_fields();
-        raw.insert("日记内容".into(), json!("前<span class=\"highlight\">重点</span>后"));
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("标签"), "{err}");
-        let mut raw = valid_diary_fields();
-        raw.insert("日记内容".into(), json!("字".repeat(401)));
-        let err = parse_row_input(diary, &Value::Object(raw)).unwrap_err();
-        assert!(err.contains("可见上限 400"), "{err}");
         // 纪要编码索引与时间跨度。
         let chronicle = table_def("chronicle").unwrap();
         for bad in ["AM1", "am0001", "AM0000", "AB0001"] {
@@ -3072,16 +2957,6 @@ mod tests {
             ("性爱次数", json!(0)),
             ("最近性行为", json!("无")),
             ("对主角的称呼", json!("学长")),
-        ])
-    }
-
-    fn valid_diary_fields() -> Map<String, Value> {
-        map_of(&[
-            ("写作角色", json!("Aria")),
-            ("关联角色", json!("主角")),
-            ("日记内容", json!("今天在食堂拼桌，他帮我插了吸管。")),
-            ("发生时间", json!("2024-04-01 12:30")),
-            ("事件类型", json!("初次相遇")),
         ])
     }
 

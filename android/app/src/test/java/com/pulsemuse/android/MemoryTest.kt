@@ -92,7 +92,7 @@ class MemoryTest {
         composeRule.onNodeWithTag("screen-memory").assertIsDisplayed()
         composeRule.waitUntil(5_000) { state.ai.memoryTables.isNotEmpty() }
 
-        assertEquals(10, state.ai.memoryTables.size)
+        assertEquals(9, state.ai.memoryTables.size)
         assertEquals("全局数据表", state.ai.memoryTables.first().name)
         assertTrue(state.ai.memoryTables.none { it.name.contains("_") })
         assertEquals(

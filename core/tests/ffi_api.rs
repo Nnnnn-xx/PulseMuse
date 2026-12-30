@@ -161,7 +161,7 @@ fn ffi_ai_core_memory_tables_and_settings_round_trip() {
     let tables: serde_json::Value =
         serde_json::from_str(&core.memory_list_tables(session_id).unwrap()).unwrap();
     let table_list = tables["tables"].as_array().unwrap();
-    assert_eq!(table_list.len(), 10);
+    assert_eq!(table_list.len(), 9);
     assert_eq!(table_list[0]["name"], "全局数据表");
     let column_names: Vec<&str> = table_list[0]["columns"]
         .as_array()

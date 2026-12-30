@@ -176,7 +176,7 @@ impl AiService {
         Ok(())
     }
 
-    /// 单次压缩尝试：按 10 张表逐表分块读取当前行；纪要/恋爱日记表额外携带窗口外旧对话。
+    /// 单次压缩尝试：按各记忆表逐表分块读取当前行；纪要表额外携带窗口外旧对话。
     pub(super) fn run_compression_attempt(
         &self,
         session_id: i64,
@@ -204,7 +204,7 @@ impl AiService {
                 ensure_session_exists(&conn, session_id)?;
                 memory::load_rows(&conn, session_id, def.id)?
             };
-            let is_merge_table = matches!(def.id, "romance_diary" | "chronicle");
+            let is_merge_table = def.id == "chronicle";
             let row_items: Vec<String> = rows.iter().map(|row| row.to_json().to_string()).collect();
             let dialogue_items: Vec<String> = if is_merge_table {
                 old_dialogue.clone()
@@ -348,7 +348,7 @@ impl AiService {
                                 .map(Vec::len)
                                 .unwrap_or(0);
                             result.deleted += deleted;
-                            if matches!(table, "romance_diary" | "chronicle") {
+                            if table == "chronicle" {
                                 result.merged_rows += deleted;
                             } else {
                                 result.deleted_rows += deleted;

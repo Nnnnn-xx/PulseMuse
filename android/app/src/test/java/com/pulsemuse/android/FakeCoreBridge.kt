@@ -1114,18 +1114,6 @@ private fun defaultMemoryTableDefs(): JSONArray = JSONArray()
     )
     .put(
         memTable(
-            "romance_diary", "恋爱日记表", false,
-            listOf(
-                memCol("写作角色", "str", true, 50),
-                memCol("关联角色", "text", true, 100),
-                memCol("日记内容", "text", true, 1000),
-                memCol("发生时间", "str", true, 20),
-                memCol("事件类型", "str", true, 10, enum = listOf("初次相遇", "日常互动", "感情升温", "冲突矛盾", "和解修复", "亲密接触", "里程碑", "特殊事件")),
-            ),
-        ),
-    )
-    .put(
-        memTable(
             "chronicle", "纪要表", false,
             listOf(
                 memCol("编码索引", "str", true, 10),
