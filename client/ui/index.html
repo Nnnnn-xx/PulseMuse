@@ -202,20 +202,22 @@
         </div>
         <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。</p>
         <div class="service-form">
-          <div class="service-field">
-            <label class="field-label" for="servicePort">端口</label>
-            <span class="input-wrap input-wrap-port">
-              <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
-            </span>
-          </div>
-          <div class="service-field">
-            <label class="field-label" for="serviceListen">监听地址</label>
-            <span class="input-wrap">
-              <select id="serviceListen">
-                <option value="127.0.0.1">仅本机（127.0.0.1）</option>
-                <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
-              </select>
-            </span>
+          <div class="service-row">
+            <div class="service-field service-field-port">
+              <label class="field-label" for="servicePort">端口</label>
+              <span class="input-wrap input-wrap-port">
+                <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
+              </span>
+            </div>
+            <div class="service-field service-field-listen">
+              <label class="field-label" for="serviceListen">监听地址</label>
+              <span class="input-wrap">
+                <select id="serviceListen">
+                  <option value="127.0.0.1">仅本机（127.0.0.1）</option>
+                  <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
+                </select>
+              </span>
+            </div>
           </div>
           <div class="service-field">
             <label class="field-label" for="serviceKey">鉴权密钥</label>

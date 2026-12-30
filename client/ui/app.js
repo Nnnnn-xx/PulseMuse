@@ -5017,12 +5017,8 @@
     refreshAi();
     void loadSyncState();
     setInterval(poll, 100);
-    // 窗口初始隐藏，等首屏渲染完成后再显示，避免出现透明/空白窗口闪烁。
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        api?.show_main_window?.().catch(() => {});
-      });
-    });
+    // 窗口初始隐藏，首屏 DOM 渲染完成后立即显示（隐藏窗口下 rAF 会被暂停，不能用它做延迟）。
+    api?.show_main_window?.().catch(() => {});
   }
 
   paintRange(levelSlider, "level");
