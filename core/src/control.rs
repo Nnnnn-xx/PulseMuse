@@ -30,6 +30,7 @@ struct ControlState {
     mode: Option<u8>,
     heating: Option<bool>,
     wave: WaveInfo,
+    suppress_preset_mode: bool,
 }
 
 /// 控制核心的强类型状态快照，供 FFI 层直接映射，避免 JSON 往返。
@@ -136,6 +137,7 @@ impl ControlCore {
                 mode: None,
                 heating: None,
                 wave: WaveInfo::default(),
+                suppress_preset_mode: false,
             }),
             sound_on: AtomicBool::new(false),
             sound_error: Mutex::new(None),
@@ -258,6 +260,13 @@ impl ControlCore {
             return Err("强度必须是 0..50 的整数".into());
         }
         if self.is_connected() {
+            {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some((level as u16 * 2).min(100) as u8);
+                st.running = Some(level > 0);
+                st.mode = None;
+                st.suppress_preset_mode = true;
+            }
             self.send(ControlCommand::Vibrate(level as u8));
         }
         Ok(self.get_state())
@@ -267,6 +276,13 @@ impl ControlCore {
         if self.inner.shared.sound_on.load(Ordering::SeqCst) {
             self.set_sound(false);
         } else if self.is_connected() {
+            {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some(0);
+                st.running = Some(false);
+                st.mode = None;
+                st.suppress_preset_mode = false;
+            }
             self.send(ControlCommand::Stop);
         }
         Ok(self.get_state())
@@ -277,6 +293,11 @@ impl ControlCore {
             return Err("模式必须是 1..10 的整数".into());
         }
         if self.is_connected() {
+            {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.mode = Some(mode as u8);
+                st.suppress_preset_mode = false;
+            }
             self.send(ControlCommand::SetMode(mode as u8));
         }
         Ok(self.get_state())
@@ -353,6 +374,13 @@ impl ControlCore {
             self.set_sound(false);
         }
         if self.is_connected() {
+            {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some(0);
+                st.running = Some(true);
+                st.mode = None;
+                st.suppress_preset_mode = true;
+            }
             self.send(ControlCommand::Wave(steps, loop_flag));
         }
         Ok(self.get_state())
@@ -360,6 +388,13 @@ impl ControlCore {
 
     pub fn stop_wave(&self) -> Value {
         if self.is_connected() {
+            {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some(0);
+                st.running = Some(false);
+                st.mode = None;
+                st.suppress_preset_mode = false;
+            }
             self.send(ControlCommand::WaveStop);
         }
         self.get_state()
@@ -533,7 +568,7 @@ impl ControlMachine {
             if status.state.is_some() {
                 st.running = Some(status.state == Some(1));
             }
-            if status.mode.is_some() {
+            if status.mode.is_some() && !st.suppress_preset_mode {
                 st.mode = status.mode;
             }
             st.heating = status.heating;
@@ -784,6 +819,8 @@ impl ControlMachine {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some((level as u16 * 2).min(100) as u8);
                         st.running = Some(level > 0);
+                        st.mode = None;
+                        st.suppress_preset_mode = true;
                     }
                     let res = match self.link.as_mut() {
                         Some(link) => link.vibrate(level, false).await,
@@ -799,6 +836,8 @@ impl ControlMachine {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
                         st.running = Some(true);
+                        st.mode = Some(mode);
+                        st.suppress_preset_mode = false;
                     }
                     let res = match self.link.as_mut() {
                         Some(link) => link.set_mode(mode).await,
@@ -823,6 +862,8 @@ impl ControlMachine {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
                         st.running = Some(true);
+                        st.mode = None;
+                        st.suppress_preset_mode = true;
                     }
                     let first = self.wave.start(steps, loop_flag, Instant::now());
                     let res = match self.link.as_mut() {
@@ -839,6 +880,8 @@ impl ControlMachine {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
                         st.running = Some(false);
+                        st.mode = None;
+                        st.suppress_preset_mode = false;
                     }
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,
@@ -854,6 +897,8 @@ impl ControlMachine {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
                         st.running = Some(false);
+                        st.mode = None;
+                        st.suppress_preset_mode = false;
                     }
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,

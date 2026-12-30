@@ -577,7 +577,7 @@ fun ControlScreen(
                     )
                 }
                 state.waveSteps.forEachIndexed { index, step ->
-                    val playing = state.wave.active && state.wave.index.toInt() == index
+                    val playing = state.wave.active && state.wave.index.toInt() == index + 1
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
