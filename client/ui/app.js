@@ -34,6 +34,7 @@
   const deviceSelectedSummary = $("deviceSelectedSummary");
   const serviceToggle = $("serviceToggle");
   const servicePort = $("servicePort");
+  const serviceListen = $("serviceListen");
   const serviceKey = $("serviceKey");
   const genKeyBtn = $("genKeyBtn");
   const serviceLive = $("serviceLive");
@@ -267,6 +268,7 @@
   const EMPTY_SERVICE = {
     enabled: false,
     port: 8765,
+    listen: "127.0.0.1",
     key: "",
     error: null,
     urls: [],
@@ -463,7 +465,7 @@
       model_config: false,
     },
   };
-  let aiSyncPasswordValue = "";
+  let aiSyncPasswordSet = false;
   let aiSyncReady = false;
   let aiSyncBusy = false;
 
@@ -735,6 +737,10 @@
     serviceLocalError = "";
     applyState(state);
   });
+  serviceListen.addEventListener("change", () => {
+    serviceLocalError = "";
+    applyState(state);
+  });
   genKeyBtn.addEventListener("click", () => {
     serviceKey.value = generateKey();
     serviceLocalError = "";
@@ -757,8 +763,8 @@
         applyState(state);
         return;
       }
-      if (key.length < 8) {
-        serviceLocalError = "鉴权密钥至少需要 8 个字符。";
+      if (key.length < 16) {
+        serviceLocalError = "鉴权密钥至少需要 16 个字符。";
         restore();
         applyState(state);
         return;
@@ -774,7 +780,8 @@
     serviceToggle.disabled = true;
     try {
       const portArg = Number.isInteger(port) ? port : null;
-      const next = await api.set_service(want, portArg, key);
+      const listenArg = serviceListen.value === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
+      const next = await api.set_service(want, portArg, key, listenArg);
       if (next) applyState(next);
     } catch (err) {
       serviceLocalError = errText(err);
@@ -3381,7 +3388,8 @@
     aiSyncUrl.value = aiSyncSettings.url || "";
     aiSyncUsername.value = aiSyncSettings.username || "";
     aiSyncAppPassword.value = aiSyncSettings.app_password || "";
-    aiSyncPassword.value = aiSyncPasswordValue || "";
+    aiSyncPassword.value = "";
+    aiSyncPassword.placeholder = aiSyncPasswordSet ? "已设置，留空则不变" : "尚未设置";
     aiSyncSkill.checked = items.skill !== false;
     aiSyncSystemPrompt.checked = items.system_prompt !== false;
     aiSyncPersonas.checked = Boolean(items.personas);
@@ -3396,12 +3404,12 @@
   async function loadSyncState() {
     if (!api) return;
     try {
-      const [settings, password] = await Promise.all([
+      const [settings, hasPassword] = await Promise.all([
         api.sync_get_settings(),
         api.sync_get_password(),
       ]);
       aiSyncSettings = settings || aiSyncSettings;
-      aiSyncPasswordValue = password || "";
+      aiSyncPasswordSet = Boolean(hasPassword);
       fillSyncForm();
       aiSyncReady = true;
     } catch (err) {
@@ -3418,9 +3426,13 @@
     };
     await api.sync_save_settings(settings);
     const password = aiSyncPassword.value.trim();
-    await api.sync_set_password(password);
+    if (password) {
+      await api.sync_set_password(password);
+      aiSyncPasswordSet = true;
+    }
     aiSyncSettings = settings;
-    aiSyncPasswordValue = password;
+    aiSyncPassword.value = "";
+    aiSyncPassword.placeholder = aiSyncPasswordSet ? "已设置，留空则不变" : "尚未设置";
     aiSyncStatus.textContent = "已保存";
     hideAiSettingsError();
   }
@@ -3439,7 +3451,7 @@
       showAiSettingsError("请先配置 WebDAV 地址");
       return;
     }
-    if (!aiSyncPasswordValue.trim()) {
+    if (!aiSyncPasswordSet && !aiSyncPassword.value.trim()) {
       showAiSettingsError("请先设置同步密码");
       return;
     }
@@ -3450,11 +3462,12 @@
     aiSyncStatus.textContent = mode === "upload" ? "上传中…" : mode === "download" ? "下载中…" : "同步中…";
     hideAiSettingsError();
     try {
+      const passwordArg = aiSyncPassword.value.trim() || null;
       const result = mode === "upload"
-        ? await api.sync_upload(aiSyncPasswordValue)
+        ? await api.sync_upload(passwordArg)
         : mode === "download"
-          ? await api.sync_download(aiSyncPasswordValue)
-          : await api.sync_now(aiSyncPasswordValue);
+          ? await api.sync_download(passwordArg)
+          : await api.sync_now(passwordArg);
       aiSyncStatus.textContent = (result && result.message) || "完成";
       await refreshAi();
     } catch (err) {
@@ -4031,11 +4044,21 @@
 
   aiControlLimitsSaveBtn.addEventListener("click", async () => {
     if (!api) return;
+    const minLevel = Number(aiMinVibrateLevel.value);
+    const minSeconds = Number(aiMinVibrateSeconds.value);
+    if (!Number.isInteger(minLevel) || minLevel < 10 || minLevel > 100) {
+      showAiSettingsError("最小震动等级需为 10–100 的整数。");
+      return;
+    }
+    if (!Number.isFinite(minSeconds) || minSeconds < 5) {
+      showAiSettingsError("最小震动时长不能小于 5 秒。");
+      return;
+    }
     aiControlLimitsSaveBtn.disabled = true;
     try {
       const next = await api.ai_set_control_limits(
-        Number(aiMinVibrateLevel.value),
-        Number(aiMinVibrateSeconds.value),
+        minLevel,
+        minSeconds,
         Number(aiHeartbeatLevel.value)
       );
       if (next) applyAiState(next);
@@ -4690,6 +4713,7 @@
     const service = s.service || EMPTY_SERVICE;
     if (!serviceFormInit && service.key) {
       servicePort.value = String(service.port);
+      serviceListen.value = service.listen === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
       serviceKey.value = service.key;
       serviceFormInit = true;
     }
@@ -4700,6 +4724,7 @@
       serviceToggle.disabled = false;
     }
     servicePort.disabled = serviceEnabled;
+    serviceListen.disabled = serviceEnabled;
     serviceKey.disabled = serviceEnabled;
     genKeyBtn.disabled = serviceEnabled;
     serviceLive.hidden = !serviceEnabled;
@@ -4781,8 +4806,8 @@
       set_sensitivity: (value) => invoke("set_sensitivity", { value }),
       start_wave: (steps, loop) => invoke("start_wave", { steps, loopFlag: loop }),
       stop_wave: () => invoke("stop_wave"),
-      set_service: (enabled, port, apiKey) =>
-        invoke("set_service", { enabled, port, apiKey }),
+      set_service: (enabled, port, apiKey, listen) =>
+        invoke("set_service", { enabled, port, apiKey, listen }),
       scan_devices: (kind, timeoutSecs) =>
         invoke("scan_devices", { kind, timeoutSecs }),
       connect_device: (address, name, kind) =>

@@ -1,2 +1,5 @@
 dist/
 build/
+keystore.properties
+*.jks
+*.keystore

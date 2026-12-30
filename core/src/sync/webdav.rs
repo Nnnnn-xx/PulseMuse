@@ -100,9 +100,7 @@ impl HttpWebDavClient {
         if base.is_empty() {
             return Err("WebDAV 地址不能为空".to_string());
         }
-        if !base.starts_with("http://") && !base.starts_with("https://") {
-            return Err("WebDAV 地址需以 http:// 或 https:// 开头".to_string());
-        }
+        crate::util::validate_transport_url(base, "WebDAV 地址")?;
         crate::model_client::ensure_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))

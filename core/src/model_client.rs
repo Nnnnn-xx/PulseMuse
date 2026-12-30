@@ -181,9 +181,7 @@ async fn http_fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>,
     if base_url.is_empty() {
         return Err("供应商 Base URL 不能为空".to_string());
     }
-    if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
-        return Err("供应商 Base URL 需以 http:// 或 https:// 开头".to_string());
-    }
+    crate::util::validate_models_fetch_url(base_url)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
@@ -475,6 +473,7 @@ async fn http_chat_stream(
             ..Default::default()
         });
     }
+    crate::util::validate_transport_url(&request.base_url, "模型 Base URL ")?;
     let url = chat_completions_url(&request.base_url);
     let body = build_request_body(&request);
     let client = reqwest::Client::builder()

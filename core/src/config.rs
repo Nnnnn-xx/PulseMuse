@@ -234,6 +234,14 @@ fn model_config_from_value(cfg: &Value, section_name: &str) -> ModelConfig {
     }
 }
 
+fn provider_secret_name(id: i64) -> String {
+    format!("ai_provider_key_{id}")
+}
+
+pub(crate) fn section_secret_name(section_name: &str) -> String {
+    format!("ai_section_api_key_{section_name}")
+}
+
 fn parse_providers(cfg: &Value) -> Option<Vec<ProviderEntry>> {
     let items = cfg.pointer("/ai/providers")?.as_array()?;
     Some(
@@ -315,9 +323,9 @@ fn parse_role_selection(
     })
 }
 
-fn derive_legacy_registry(cfg: &Value) -> ModelRegistry {
-    let main = model_config_from_value(cfg, "main_model");
-    let memory = model_config_from_value(cfg, "memory_model");
+fn derive_legacy_registry(config_path: &Path, cfg: &Value) -> ModelRegistry {
+    let main = read_model_config(config_path, "main_model");
+    let memory = read_model_config(config_path, "memory_model");
     let legacy_effort = cfg
         .pointer("/ai/reasoning_effort")
         .and_then(Value::as_str)
@@ -388,10 +396,20 @@ pub fn read_model_registry(config_path: &Path) -> Result<ModelRegistry, String> 
         || cfg.pointer("/ai/models").is_some()
         || cfg.pointer("/ai/roles").is_some();
     if !has_stored {
-        return Ok(derive_legacy_registry(&cfg));
+        return Ok(derive_legacy_registry(config_path, &cfg));
     }
-    let providers = parse_providers(&cfg).unwrap_or_default();
+    let mut providers = parse_providers(&cfg).unwrap_or_default();
     let models = parse_models(&cfg).unwrap_or_default();
+    let mut migrated = false;
+    for provider in &mut providers {
+        let secret_name = provider_secret_name(provider.id);
+        if !provider.api_key.is_empty() {
+            crate::secrets::set(config_path, &secret_name, Some(&provider.api_key))?;
+            migrated = true;
+        } else if let Some(key) = crate::secrets::get(config_path, &secret_name) {
+            provider.api_key = key;
+        }
+    }
     let fallback = empty_role_selections();
     let roles = match cfg.pointer("/ai/roles") {
         Some(Value::Object(_)) => RoleSelections {
@@ -409,11 +427,15 @@ pub fn read_model_registry(config_path: &Path) -> Result<ModelRegistry, String> 
         },
         _ => fallback,
     };
-    Ok(ModelRegistry {
+    let registry = ModelRegistry {
         providers,
         models,
         roles,
-    })
+    };
+    if migrated {
+        write_model_registry(config_path, &registry)?;
+    }
+    Ok(registry)
 }
 
 fn provider_value(provider: &ProviderEntry) -> Value {
@@ -467,7 +489,20 @@ fn registry_value(registry: &ModelRegistry) -> Value {
 }
 
 pub fn write_model_registry(config_path: &Path, registry: &ModelRegistry) -> Result<(), String> {
-    update_config(config_path, &json!({ "ai": registry_value(registry) }))
+    let mut value = registry_value(registry);
+    if let Some(providers) = value.get_mut("providers").and_then(Value::as_array_mut) {
+        for (index, provider) in registry.providers.iter().enumerate() {
+            crate::secrets::set(
+                config_path,
+                &provider_secret_name(provider.id),
+                Some(&provider.api_key),
+            )?;
+            if let Some(object) = providers.get_mut(index).and_then(Value::as_object_mut) {
+                object.insert("api_key".into(), json!(""));
+            }
+        }
+    }
+    update_config(config_path, &json!({ "ai": value }))
 }
 
 /// 模型配置的同步内容：供应商、API Key、模型列表与角色分配。
@@ -478,11 +513,33 @@ pub fn model_registry_sync_value(config_path: &Path) -> Result<Value, String> {
 
 /// 用同步内容覆盖本地模型配置；保留 `ai` 下其他字段。
 pub fn write_model_registry_value(config_path: &Path, value: &Value) -> Result<(), String> {
-    let providers = value
+    let mut providers = value
         .get("providers")
         .filter(|item| item.is_array())
         .cloned()
         .ok_or_else(|| "模型配置缺少供应商列表".to_string())?;
+    if let Some(items) = providers.as_array_mut() {
+        for item in items {
+            let Some(object) = item.as_object_mut() else {
+                continue;
+            };
+            let Some(id) = object.get("id").and_then(Value::as_i64) else {
+                continue;
+            };
+            let key = object
+                .get("api_key")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            crate::secrets::set(
+                config_path,
+                &provider_secret_name(id),
+                if key.is_empty() { None } else { Some(&key) },
+            )?;
+            object.insert("api_key".into(), json!(""));
+        }
+    }
     let models = value
         .get("models")
         .filter(|item| item.is_array())
@@ -588,12 +645,10 @@ pub fn require_role_model_config(
     if provider.base_url.is_empty() {
         return Err(format!("{}的供应商 Base URL 不能为空", role.label()));
     }
-    if !(provider.base_url.starts_with("http://") || provider.base_url.starts_with("https://")) {
-        return Err(format!(
-            "{}的供应商 Base URL 需以 http:// 或 https:// 开头",
-            role.label()
-        ));
-    }
+    crate::util::validate_transport_url(
+        &provider.base_url,
+        &format!("{}的供应商 Base URL ", role.label()),
+    )?;
     if model.model.trim().is_empty() {
         return Err(format!("{}选择的模型名称不能为空", role.label()));
     }
@@ -719,7 +774,20 @@ pub fn write_memory_table_order(
 
 pub fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig {
     let cfg = load_config(config_path);
-    model_config_from_value(&cfg, section_name)
+    let mut config = model_config_from_value(&cfg, section_name);
+    let secret_name = section_secret_name(section_name);
+    if !config.api_key.is_empty() {
+        if crate::secrets::get(config_path, &secret_name).is_none() {
+            let _ = crate::secrets::set(config_path, &secret_name, Some(&config.api_key));
+        }
+        let _ = update_config(
+            config_path,
+            &json!({ "ai": { section_name: { "api_key": "" } } }),
+        );
+    } else if let Some(key) = crate::secrets::get(config_path, &secret_name) {
+        config.api_key = key;
+    }
+    config
 }
 
 pub fn require_model_config(
@@ -731,9 +799,7 @@ pub fn require_model_config(
     if cfg.base_url.is_empty() {
         return Err(format!("请先在 AI 设置中配置{label} Base URL"));
     }
-    if !(cfg.base_url.starts_with("http://") || cfg.base_url.starts_with("https://")) {
-        return Err(format!("{label} Base URL 需以 http:// 或 https:// 开头"));
-    }
+    crate::util::validate_transport_url(&cfg.base_url, &format!("{label} Base URL "))?;
     if cfg.model.is_empty() {
         return Err(format!("请先在 AI 设置中配置{label}名称"));
     }
@@ -784,22 +850,23 @@ pub fn read_context_budget(config_path: &Path) -> u64 {
 pub const DEFAULT_MIN_VIBRATE_LEVEL: i64 = 25;
 pub const DEFAULT_MIN_VIBRATE_SECONDS: f64 = 30.0;
 pub const DEFAULT_HEARTBEAT_LEVEL: i64 = 25;
-
+/// 控制限值的安全下限：防止模型/同步配置把保护性下限降到 0。
+pub const MIN_VIBRATE_LEVEL_FLOOR: i64 = 10;
+pub const MIN_VIBRATE_SECONDS_FLOOR: f64 = 5.0;
 pub fn read_min_vibrate_level(config_path: &Path) -> i64 {
     load_config(config_path)
         .get("ai")
         .and_then(|ai| ai.get("min_vibrate_level"))
         .and_then(Value::as_i64)
-        .filter(|value| (0..=100).contains(value))
+        .filter(|value| (MIN_VIBRATE_LEVEL_FLOOR..=100).contains(value))
         .unwrap_or(DEFAULT_MIN_VIBRATE_LEVEL)
 }
-
 pub fn read_min_vibrate_seconds(config_path: &Path) -> f64 {
     load_config(config_path)
         .get("ai")
         .and_then(|ai| ai.get("min_vibrate_seconds"))
         .and_then(Value::as_f64)
-        .filter(|value| value.is_finite() && *value > 0.0)
+        .filter(|value| value.is_finite() && *value >= MIN_VIBRATE_SECONDS_FLOOR)
         .unwrap_or(DEFAULT_MIN_VIBRATE_SECONDS)
 }
 
@@ -818,11 +885,17 @@ pub fn write_control_limits(
     min_seconds: f64,
     heartbeat_level: i64,
 ) -> Result<(), String> {
-    if !(0..=100).contains(&min_level) {
-        return Err("最小震动等级必须是 0..100 的整数".into());
+    if !(MIN_VIBRATE_LEVEL_FLOOR..=100).contains(&min_level) {
+        return Err(format!(
+            "最小震动等级必须是 {}..100 的整数",
+            MIN_VIBRATE_LEVEL_FLOOR
+        ));
     }
-    if !min_seconds.is_finite() || min_seconds <= 0.0 {
-        return Err("最小震动时长必须是大于 0 的数字".into());
+    if !min_seconds.is_finite() || min_seconds < MIN_VIBRATE_SECONDS_FLOOR {
+        return Err(format!(
+            "最小震动时长必须是不小于 {} 秒的数字",
+            MIN_VIBRATE_SECONDS_FLOOR
+        ));
     }
     if !(1..=100).contains(&heartbeat_level) {
         return Err("心跳震动强度必须是 1..100 的整数".into());

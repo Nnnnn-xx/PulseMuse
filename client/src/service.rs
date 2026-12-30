@@ -2,7 +2,7 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -37,10 +37,46 @@ impl ServiceBackend for Controller {
     }
 }
 
+const MAX_AUTH_FAILURES: u32 = 5;
+const AUTH_LOCKOUT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct AuthLimiter {
+    failures: u32,
+    blocked_until: Option<Instant>,
+}
+
+impl AuthLimiter {
+    fn is_blocked(&mut self, now: Instant) -> bool {
+        match self.blocked_until {
+            Some(until) if now < until => true,
+            Some(_) => {
+                self.blocked_until = None;
+                self.failures = 0;
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.failures += 1;
+        if self.failures >= MAX_AUTH_FAILURES {
+            self.blocked_until = Some(now + AUTH_LOCKOUT);
+            self.failures = 0;
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.failures = 0;
+    }
+}
+
 pub fn run(server: Server, backend: Arc<dyn ServiceBackend>, stop: Arc<AtomicBool>) {
+    let mut limiter = AuthLimiter::default();
     while !stop.load(Ordering::SeqCst) {
         match server.recv_timeout(Duration::from_millis(200)) {
-            Ok(Some(request)) => handle(request, backend.as_ref()),
+            Ok(Some(request)) => handle(request, backend.as_ref(), &mut limiter),
             Ok(None) => {}
             Err(_) => break,
         }
@@ -270,7 +306,7 @@ fn handle_mcp(mut request: Request, backend: &dyn ServiceBackend) {
     }
 }
 
-fn handle(request: Request, backend: &dyn ServiceBackend) {
+fn handle(request: Request, backend: &dyn ServiceBackend, limiter: &mut AuthLimiter) {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
@@ -280,11 +316,22 @@ fn handle(request: Request, backend: &dyn ServiceBackend) {
         return;
     };
 
+    let now = Instant::now();
+    if limiter.is_blocked(now) {
+        respond(
+            request,
+            429,
+            json!({"ok": false, "error": "鉴权失败次数过多，请稍后再试"}),
+        );
+        return;
+    }
+
     // 鉴权：X-API-Key（兼容 Authorization: Bearer），仅对已启用路径生效。
     let key = backend.api_key();
     if !key.is_empty() {
         let given = api_key_from_headers(request.headers());
         if !constant_time_eq(given.as_bytes(), key.as_bytes()) {
+            limiter.record_failure(now);
             respond(
                 request,
                 401,
@@ -292,6 +339,7 @@ fn handle(request: Request, backend: &dyn ServiceBackend) {
             );
             return;
         }
+        limiter.record_success();
     }
 
     match route {

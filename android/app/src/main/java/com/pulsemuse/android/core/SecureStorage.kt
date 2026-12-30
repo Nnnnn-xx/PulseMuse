@@ -10,23 +10,35 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** 同步密码的安全存储接缝；测试使用内存实现。 */
+/** 同步密码等敏感项的安全存储接缝；测试使用内存实现。 */
 interface SecureStorage {
-    fun readSyncPassword(): String?
-    fun writeSyncPassword(password: String?)
-}
+    fun readSecret(name: String): String?
+    fun writeSecret(name: String, value: String?)
 
-class InMemorySecureStorage(initial: String? = null) : SecureStorage {
-    private var value: String? = initial?.takeIf { it.isNotEmpty() }
+    fun readSyncPassword(): String? = readSecret(SYNC_PASSWORD_KEY)
+    fun writeSyncPassword(password: String?) = writeSecret(SYNC_PASSWORD_KEY, password)
 
-    override fun readSyncPassword(): String? = value
-
-    override fun writeSyncPassword(password: String?) {
-        value = password?.takeIf { it.isNotEmpty() }
+    companion object {
+        const val SYNC_PASSWORD_KEY = "sync_password"
     }
 }
 
-/** 使用 Android Keystore 的 AES-GCM 密钥加密同步密码后存入应用私有 SharedPreferences。 */
+class InMemorySecureStorage(initial: String? = null) : SecureStorage {
+    private val values = mutableMapOf<String, String>()
+
+    init {
+        initial?.takeIf { it.isNotEmpty() }?.let { values[SYNC_PASSWORD_KEY] = it }
+    }
+
+    override fun readSecret(name: String): String? = values[name]?.takeIf { it.isNotEmpty() }
+
+    override fun writeSecret(name: String, value: String?) {
+        val cleaned = value?.takeIf { it.isNotEmpty() }
+        if (cleaned == null) values.remove(name) else values[name] = cleaned
+    }
+}
+
+/** 使用 Android Keystore 的 AES-GCM 密钥加密敏感项后存入应用私有 SharedPreferences。 */
 class KeystoreSecureStorage(context: Context) : SecureStorage {
     private val prefs = context.applicationContext
         .getSharedPreferences("pulsemuse_secure", Context.MODE_PRIVATE)
@@ -49,8 +61,8 @@ class KeystoreSecureStorage(context: Context) : SecureStorage {
         return generator.generateKey()
     }
 
-    override fun readSyncPassword(): String? {
-        val encoded = prefs.getString(alias, null) ?: return null
+    override fun readSecret(name: String): String? {
+        val encoded = prefs.getString(name, null) ?: return null
         return try {
             val bytes = Base64.getDecoder().decode(encoded)
             if (bytes.size <= IV_LENGTH) return null
@@ -64,17 +76,17 @@ class KeystoreSecureStorage(context: Context) : SecureStorage {
         }
     }
 
-    override fun writeSyncPassword(password: String?) {
-        if (password.isNullOrEmpty()) {
-            prefs.edit().remove(alias).apply()
+    override fun writeSecret(name: String, value: String?) {
+        if (value.isNullOrEmpty()) {
+            prefs.edit().remove(name).apply()
             return
         }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val iv = cipher.iv
-        val ciphertext = cipher.doFinal(password.toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val combined = iv + ciphertext
-        prefs.edit().putString(alias, Base64.getEncoder().encodeToString(combined)).apply()
+        prefs.edit().putString(name, Base64.getEncoder().encodeToString(combined)).apply()
     }
 
     private companion object {

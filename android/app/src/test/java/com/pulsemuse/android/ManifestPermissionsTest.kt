@@ -38,7 +38,6 @@ class ManifestPermissionsTest {
             Manifest.permission.BLUETOOTH_SCAN,
             Manifest.permission.BLUETOOTH_CONNECT,
             Manifest.permission.POST_NOTIFICATIONS,
-            Manifest.permission.RECORD_AUDIO,
             Manifest.permission.FOREGROUND_SERVICE,
             Manifest.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE,
             Manifest.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION,
@@ -55,6 +54,20 @@ class ManifestPermissionsTest {
         assertTrue(
             "foregroundServiceType must include connectedDevice and mediaProjection",
             service!!.foregroundServiceType and expectedTypes == expectedTypes,
+        )
+    }
+
+    @Test
+    fun manifestDoesNotRequestUnusedMicrophonePermission() {
+        val context = RuntimeEnvironment.getApplication()
+        val info = context.packageManager.getPackageInfo(
+            context.packageName,
+            PackageManager.GET_PERMISSIONS,
+        )
+        val permissions = info.requestedPermissions?.toList().orEmpty()
+        assertTrue(
+            "RECORD_AUDIO should not be requested",
+            !permissions.contains(Manifest.permission.RECORD_AUDIO),
         )
     }
 }

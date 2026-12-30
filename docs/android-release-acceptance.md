@@ -40,7 +40,7 @@ keytool -genkeypair -keystore ~/pulsemuse-release.jks -alias pulsemuse \
   -keyalg RSA -keysize 2048 -validity 10000
 ```
 
-未提供任何签名配置时，release 构建回退到本机 debug 签名，仍可生成可侧载安装的 APK，仅用于本地验收；正式分发和后续升级必须使用固定的发布密钥。只提供部分签名配置时构建会直接失败并提示缺失项。
+未提供任何签名配置时，release 构建直接失败并提示缺失项，不再回退到 debug 签名；只提供部分签名配置时同样直接失败。
 
 验证签名：
 
@@ -58,12 +58,11 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --verbose --print-certs \
 | `BLUETOOTH_SCAN`（`neverForLocation`） / `BLUETOOTH_CONNECT` | Android 12+ 蓝牙扫描与连接 |
 | `POST_NOTIFICATIONS` | Android 13+ 前台服务通知 |
 | `INTERNET` | 模型供应商、WebDAV 同步 |
-| `RECORD_AUDIO` | `AudioPlaybackCapture` 系统音频采集（声音共鸣；不降级麦克风） |
 | `FOREGROUND_SERVICE` | 设备控制前台服务 |
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | `connectedDevice` 前台服务类型（BLE 控制） |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | `mediaProjection` 前台服务类型（声音共鸣） |
 
-`DeviceControlService` 声明为 `android:exported="false"`，`android:foregroundServiceType="connectedDevice|mediaProjection"`。声音共鸣开启时先请求 `RECORD_AUDIO` 运行时权限，再请求 `MediaProjection` 授权，随后以 `mediaProjection` 类型启动前台服务。
+`DeviceControlService` 声明为 `android:exported="false"`，`android:foregroundServiceType="connectedDevice|mediaProjection"`。声音共鸣开启时请求 `MediaProjection` 授权（系统音频播放捕获，不申请麦克风权限），随后以 `mediaProjection` 类型启动前台服务。应用声明 `networkSecurityConfig` 禁止明文 HTTP，仅信任系统根证书。
 
 ## 3. 本地已验证项
 
@@ -72,7 +71,7 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --verbose --print-certs \
 | 检查项 | 命令 | 结果 |
 | --- | --- | --- |
 | release APK 构建 | `./gradlew.bat :app:assembleRelease` | 通过，生成 `app-release.apk`（62.5 MB） |
-| APK 已签名且可安装 | `apksigner verify --verbose --print-certs app-release.apk` | 通过（v2 签名；未配置发布密钥时为 debug 证书） |
+| APK 已签名且可安装 | `apksigner verify --verbose --print-certs app-release.apk` | 通过（v2 签名；必须配置发布密钥，未配置时构建直接失败） |
 | 权限与前台服务类型 | `aapt2 dump badging app-release.apk` + `ManifestPermissionsTest` | 通过，权限齐全，`connectedDevice\|mediaProjection` |
 | 单元测试 | `./gradlew.bat :app:testDebugUnitTest` | 通过 |
 

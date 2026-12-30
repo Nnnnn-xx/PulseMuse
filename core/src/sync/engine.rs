@@ -449,11 +449,25 @@ fn write_conflict_copy(
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
+    let mut safe_content = content.cloned();
+    if item == ITEM_MODEL_CONFIG {
+        if let Some(providers) = safe_content
+            .as_mut()
+            .and_then(|value| value.get_mut("providers"))
+            .and_then(Value::as_array_mut)
+        {
+            for provider in providers {
+                if let Some(object) = provider.as_object_mut() {
+                    object.insert("api_key".into(), json!(""));
+                }
+            }
+        }
+    }
     let copy = json!({
         "item": item,
         "created_at": now_ts(),
         "reason": reason,
-        "content": content,
+        "content": safe_content,
     });
     let dir = data_dir.join("sync_conflicts");
     fs::create_dir_all(&dir).map_err(|e| format!("创建冲突副本目录失败：{e}"))?;

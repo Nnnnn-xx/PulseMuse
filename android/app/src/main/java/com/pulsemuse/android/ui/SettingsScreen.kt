@@ -382,7 +382,8 @@ private fun WebDavSettings(state: AppState) {
 
         Text("同步项", style = MaterialTheme.typography.labelLarge)
         Text(
-            "同步项和 WebDAV 连接信息需点击“保存配置”后生效；同步、上传、下载都会使用当前填写内容，不会自动同步。",
+            "同步项和 WebDAV 连接信息需点击“保存配置”后生效；同步、上传、下载都会使用当前填写内容，不会自动同步。" +
+                "注意：同步会覆盖本地的 Skill、系统提示词、模型配置（按勾选项），请只连接可信的 WebDAV 账号。",
             style = MaterialTheme.typography.bodySmall,
             color = colors.muted,
         )
@@ -533,7 +534,8 @@ private fun ControlSkillSettings(state: AppState) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            "修改后需点击对应保存按钮才会生效。",
+            "修改后需点击对应保存按钮才会生效。安全下限：最小震动等级不低于 10，最小时长不低于 5 秒；" +
+                "开启同步后 WebDAV 上的 Skill / 系统提示词会覆盖本地内容。",
             style = MaterialTheme.typography.bodySmall,
             color = colors.muted,
         )
@@ -565,7 +567,9 @@ private fun ControlSkillSettings(state: AppState) {
                 val level = minLevel.trim().toLongOrNull()
                 val seconds = minSeconds.trim().toDoubleOrNull()
                 val heartbeat = heartbeatLevel.trim().toLongOrNull()
-                if (level != null && seconds != null && heartbeat != null) {
+                if (level != null && level in 10L..100L && seconds != null && seconds >= 5.0 &&
+                    heartbeat != null && heartbeat in 1L..100L
+                ) {
                     state.saveControlLimits(level, seconds, heartbeat)
                 }
             },

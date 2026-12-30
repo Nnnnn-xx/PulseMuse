@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.pulsemuse.android.ble.AndroidBleTransport
 import com.pulsemuse.android.core.KeystoreSecureStorage
+import com.pulsemuse.android.core.SecureStorage
 import com.pulsemuse.android.core.UniffiCoreBridge
 import com.pulsemuse.android.core.UniffiDeviceControlBridge
 import com.pulsemuse.android.service.AndroidForegroundServiceHost
@@ -15,6 +16,8 @@ import com.pulsemuse.android.ui.PulseMuseApp
 import com.pulsemuse.android.ui.rememberBluetoothPermissionUi
 import com.pulsemuse.android.ui.rememberSoundPermissionUi
 import com.pulsemuse.core.AndroidControl
+import com.pulsemuse.core.AndroidSecretStore
+import com.pulsemuse.core.setSecretStore
 
 class MainActivity : ComponentActivity() {
     private lateinit var state: AppState
@@ -25,6 +28,15 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         System.loadLibrary("pulsemuse_core")
         TlsInitializer.init(applicationContext)
+        val secureStorage = KeystoreSecureStorage(applicationContext)
+        setSecretStore(object : AndroidSecretStore {
+            override fun getSecret(dataDir: String, name: String): String? =
+                secureStorage.readSecret(name)
+
+            override fun setSecret(dataDir: String, name: String, value: String?) {
+                secureStorage.writeSecret(name, value)
+            }
+        })
         val dataDir = filesDir.absolutePath
         val coreBridge = UniffiCoreBridge(dataDir)
         val transport = AndroidBleTransport(applicationContext)
@@ -41,7 +53,7 @@ class MainActivity : ComponentActivity() {
         )
         DeviceControlRuntime.stopAction = { deviceController.stop() }
         DeviceControlRuntime.statusProvider = { deviceController.statusSummary() }
-        state = AppState(coreBridge, deviceController, KeystoreSecureStorage(this))
+        state = AppState(coreBridge, deviceController, secureStorage)
         setContent {
             val permissions = rememberBluetoothPermissionUi()
             val soundPermissions = rememberSoundPermissionUi()

@@ -37,6 +37,14 @@ if (releaseSigningValues.any { it != null } && !hasReleaseSigning) {
             "or storeFile/storePassword/keyAlias/keyPassword in android/keystore.properties.",
     )
 }
+val buildingRelease = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+if (buildingRelease && !hasReleaseSigning) {
+    throw GradleException(
+        "Release build requires signing configuration. Set PULSEMUSE_KEYSTORE_FILE, " +
+            "PULSEMUSE_KEYSTORE_PASSWORD, PULSEMUSE_KEY_ALIAS, PULSEMUSE_KEY_PASSWORD " +
+            "or provide android/keystore.properties; refusing to fall back to the debug key.",
+    )
+}
 
 android {
     namespace = "com.pulsemuse.android"
@@ -68,10 +76,8 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

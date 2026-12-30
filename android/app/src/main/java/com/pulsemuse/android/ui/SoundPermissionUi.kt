@@ -1,10 +1,8 @@
 package com.pulsemuse.android.ui
 
-import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -14,7 +12,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 
 data class SoundConsentResult(val resultCode: Int, val data: Intent?)
 
@@ -34,25 +31,7 @@ fun rememberSoundPermissionUi(): SoundPermissionUi {
         pending = null
         callback?.invoke(SoundConsentResult(result.resultCode, result.data))
     }
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        val callback = pending
-        if (!granted) {
-            pending = null
-            callback?.invoke(SoundConsentResult(Activity.RESULT_CANCELED, null))
-            return@rememberLauncherForActivityResult
-        }
-        val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
-            as? MediaProjectionManager
-        if (manager == null) {
-            pending = null
-            callback?.invoke(SoundConsentResult(Activity.RESULT_CANCELED, null))
-            return@rememberLauncherForActivityResult
-        }
-        projectionLauncher.launch(manager.createScreenCaptureIntent())
-    }
-    return remember(projectionLauncher, audioPermissionLauncher) {
+    return remember(projectionLauncher) {
         object : SoundPermissionUi {
             override fun requestConsent(onResult: (SoundConsentResult) -> Unit) {
                 val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
@@ -62,15 +41,7 @@ fun rememberSoundPermissionUi(): SoundPermissionUi {
                     return
                 }
                 pending = onResult
-                val audioGranted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.RECORD_AUDIO,
-                ) == PackageManager.PERMISSION_GRANTED
-                if (audioGranted) {
-                    projectionLauncher.launch(manager.createScreenCaptureIntent())
-                } else {
-                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                }
+                projectionLauncher.launch(manager.createScreenCaptureIntent())
             }
         }
     }

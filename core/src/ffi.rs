@@ -135,6 +135,73 @@ pub trait AiEventListener: Send + Sync {
     fn on_event(&self, event_json: String);
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
+pub enum SecretStoreError {
+    Failed { detail: String },
+}
+
+impl fmt::Display for SecretStoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed { detail } => write!(f, "{detail}"),
+        }
+    }
+}
+
+impl std::error::Error for SecretStoreError {}
+
+/// Android 端安全存储回调（Keystore 加密）：保存同步密码、WebDAV 应用密码、AI API Key 等。
+#[uniffi::export(with_foreign)]
+pub trait AndroidSecretStore: Send + Sync {
+    fn get_secret(&self, data_dir: String, name: String) -> Option<String>;
+    fn set_secret(
+        &self,
+        data_dir: String,
+        name: String,
+        value: Option<String>,
+    ) -> Result<(), SecretStoreError>;
+}
+
+struct CallbackSecretStore {
+    inner: Arc<dyn AndroidSecretStore>,
+}
+
+fn data_dir_of(config_path: &str) -> String {
+    std::path::Path::new(config_path)
+        .parent()
+        .map(|parent| parent.to_string_lossy().into_owned())
+        .unwrap_or_else(|| config_path.to_string())
+}
+
+impl crate::secrets::SecretStore for CallbackSecretStore {
+    fn get_secret(&self, config_path: &str, name: &str) -> Option<String> {
+        self.inner.get_secret(data_dir_of(config_path), name.to_string())
+    }
+
+    fn set_secret(
+        &self,
+        config_path: &str,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<(), String> {
+        self.inner
+            .set_secret(
+                data_dir_of(config_path),
+                name.to_string(),
+                value.map(str::to_owned),
+            )
+            .map_err(|err| match err {
+                SecretStoreError::Failed { detail } => detail,
+            })
+    }
+}
+
+/// 注册 Android 端安全存储实现；需在读取配置或创建 AI 服务之前调用。
+#[uniffi::export]
+pub fn set_secret_store(store: Arc<dyn AndroidSecretStore>) {
+    crate::secrets::set_platform_store(Arc::new(CallbackSecretStore { inner: store }));
+}
+
 struct CallbackEventSink {
     listener: Arc<dyn AiEventListener>,
 }

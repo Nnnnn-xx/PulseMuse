@@ -363,11 +363,17 @@ impl AiService {
                 "main_model": {
                     "base_url": base_url.trim(),
                     "model": model.trim(),
-                    "api_key": api_key.trim(),
+                    "api_key": "",
                 }
             }
         });
         update_config(&self.inner.config_path, &patch)?;
+        let secret_name = crate::config::section_secret_name("main_model");
+        crate::secrets::set(
+            &self.inner.config_path,
+            &secret_name,
+            Some(api_key),
+        )?;
         self.get_state()
     }
 
@@ -384,11 +390,17 @@ impl AiService {
                 "memory_model": {
                     "base_url": base_url.trim(),
                     "model": model.trim(),
-                    "api_key": api_key.trim(),
+                    "api_key": "",
                 }
             }
         });
         update_config(&self.inner.config_path, &patch)?;
+        let secret_name = crate::config::section_secret_name("memory_model");
+        crate::secrets::set(
+            &self.inner.config_path,
+            &secret_name,
+            Some(api_key),
+        )?;
         self.get_state()
     }
 
