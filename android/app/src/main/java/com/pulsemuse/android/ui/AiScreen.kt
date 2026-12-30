@@ -221,7 +221,7 @@ fun AiScreen(state: AppState) {
                                             role = "assistant",
                                             content = ai.streamingText ?: "",
                                             isOpening = false,
-                                            hasControl = false,
+                                            hasControl = ai.streamingControl,
                                         ),
                                         streaming = true,
                                     )

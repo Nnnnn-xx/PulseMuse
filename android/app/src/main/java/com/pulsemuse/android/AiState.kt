@@ -358,6 +358,7 @@ class AiState(
 ) {
     private val ai: AiBridge = bridge.createAi { eventJson -> handleEvent(eventJson) }
     private var requestCounter = 0L
+    private var activeRequestId: String? = null
 
     var snapshot by mutableStateOf(AiSnapshot())
         private set
@@ -370,6 +371,7 @@ class AiState(
     var messages by mutableStateOf<List<ChatMessage>>(emptyList())
         private set
     var streamingText by mutableStateOf<String?>(null)
+    var streamingControl by mutableStateOf(false)
         private set
     var isStreaming by mutableStateOf(false)
         private set
@@ -958,8 +960,10 @@ class AiState(
         }
         isStreaming = true
         streamingText = ""
+        streamingControl = false
         chatError = null
         val requestId = "android-${System.currentTimeMillis()}-${requestCounter++}"
+        activeRequestId = requestId
         try {
             val result = withContext(Dispatchers.IO) { call(sessionId, requestId) }
             messages = parseMessages(result)
@@ -974,6 +978,8 @@ class AiState(
                 // 保留已有消息快照
             }
         } finally {
+            activeRequestId = null
+            streamingControl = false
             isStreaming = false
         }
     }
@@ -1013,6 +1019,13 @@ class AiState(
                 }
                 "control_applied" -> {
                     onControlApplied()
+                    if (
+                        event.optLong("session_id") == activeSessionId &&
+                        activeRequestId != null &&
+                        event.optString("request_id") == activeRequestId
+                    ) {
+                        streamingControl = true
+                    }
                 }
                 "error" -> {
                     chatError = event.optString("message").ifBlank { "生成失败" }

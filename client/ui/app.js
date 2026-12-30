@@ -1239,13 +1239,7 @@
       layer.title = `第 ${options.layer} 层`;
       col.appendChild(layer);
     }
-    if (message.has_control) {
-      const flag = document.createElement("span");
-      flag.className = "ai-control-flag";
-      flag.innerHTML =
-        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="5" width="9" height="14" rx="2"/><path d="M4.5 9.5c-.8 1.6-.8 3.4 0 5M19.5 9.5c.8 1.6.8 3.4 0 5M2.5 7.5c-1.2 2.8-1.2 6.2 0 9M21.5 7.5c1.2 2.8 1.2 6.2 0 9"/></svg><span>已触发设备控制</span>';
-      col.appendChild(flag);
-    }
+    if (message.has_control) col.appendChild(buildControlFlag());
     const bubble = document.createElement("div");
     bubble.className = "ai-bubble";
     const initialContent = typeof message.content === "string" ? message.content : "";
@@ -1253,6 +1247,24 @@
     col.appendChild(bubble);
     row.appendChild(col);
     return { row, bubble };
+  }
+
+  function buildControlFlag() {
+    const flag = document.createElement("span");
+    flag.className = "ai-control-flag";
+    flag.innerHTML =
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="5" width="9" height="14" rx="2"/><path d="M4.5 9.5c-.8 1.6-.8 3.4 0 5M19.5 9.5c.8 1.6.8 3.4 0 5M2.5 7.5c-1.2 2.8-1.2 6.2 0 9M21.5 7.5c1.2 2.8 1.2 6.2 0 9"/></svg><span>已触发设备控制</span>';
+    return flag;
+  }
+
+  function markMessageControl(row) {
+    if (!row || !row.classList.contains("ai-msg") || row.classList.contains("user")) return;
+    row.classList.add("is-control");
+    const col = row.querySelector(".ai-bubble-col");
+    if (!col || col.querySelector(".ai-control-flag")) return;
+    const bubble = col.querySelector(".ai-bubble");
+    if (bubble) col.insertBefore(buildControlFlag(), bubble);
+    else col.appendChild(buildControlFlag());
   }
 
   function renderAiMessageWindow(preserveScroll = false) {
@@ -1971,6 +1983,16 @@
 
   function handleControlApplied(payload) {
     const result = (payload && payload.result) || {};
+    if (
+      aiGenerating &&
+      aiStreamBubble &&
+      payload &&
+      String(payload.session_id) === String(activeAiSessionId) &&
+      String(payload.session_id) === String(aiGeneratingSessionId) &&
+      payload.request_id === aiCurrentRequestId
+    ) {
+      markMessageControl(aiStreamBubble.closest(".ai-msg"));
+    }
     if (result.ok === false) {
       aiControlState = {
         action: payload.action,
