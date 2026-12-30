@@ -1336,62 +1336,13 @@
     const plotH = h - padT - padB;
     ctx.strokeStyle = hudColor("--hud-grid", "rgba(37, 99, 235, 0.10)");
     ctx.lineWidth = 1;
-    for (let i = 1; i <= 4; i += 1) {
+    for (let i = 1; i <= 3; i += 1) {
       const y = padT + (plotH * i) / 4;
       ctx.beginPath();
       ctx.moveTo(padL, y);
       ctx.lineTo(padL + plotW, y);
       ctx.stroke();
     }
-    for (let i = 1; i < 6; i += 1) {
-      const x = padL + (plotW * i) / 6;
-      ctx.beginPath();
-      ctx.moveTo(x, padT);
-      ctx.lineTo(x, padT + plotH);
-      ctx.stroke();
-    }
-  }
-
-  function drawHudWaveBars(ctx, points, plotTop, baselineY, active) {
-    if (!points.length) return;
-    const x0 = points[0][0];
-    const x1 = points[points.length - 1][0];
-    const span = Math.max(1, x1 - x0);
-    const barCount = Math.max(18, Math.floor(span / 8));
-    const gap = 4;
-    const barW = Math.max(2, span / barCount - gap);
-    const accent = active
-      ? hudColor("--hud-wave-line", "#2563eb")
-      : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
-    const plotH = Math.max(1, baselineY - plotTop);
-    ctx.save();
-    ctx.fillStyle = accent;
-    for (let i = 0; i < barCount; i += 1) {
-      const t = barCount === 1 ? 0 : i / (barCount - 1);
-      const px = x0 + t * span;
-      let lo = 0;
-      let hi = points.length - 1;
-      while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        if (points[mid][0] < px) lo = mid + 1;
-        else hi = mid;
-      }
-      const value = Math.max(0, Math.min(1, (baselineY - points[lo][1]) / plotH));
-      const barH = Math.max(2, value * plotH);
-      const x = px - barW / 2;
-      const r = Math.min(barW / 2, 2.5);
-      ctx.globalAlpha = active ? 0.12 + value * 0.46 : 0.1 + value * 0.16;
-      ctx.beginPath();
-      ctx.moveTo(x, baselineY);
-      ctx.lineTo(x, baselineY - barH + r);
-      ctx.quadraticCurveTo(x, baselineY - barH, x + r, baselineY - barH);
-      ctx.lineTo(x + barW - r, baselineY - barH);
-      ctx.quadraticCurveTo(x + barW, baselineY - barH, x + barW, baselineY - barH + r);
-      ctx.lineTo(x + barW, baselineY);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
   }
 
   function traceHudSmoothPath(ctx, points) {
@@ -1410,7 +1361,6 @@
     const bottom = baselineY == null ? h : baselineY;
     const top = plotTop == null ? 0 : plotTop;
     if (!points.length) return;
-    drawHudWaveBars(ctx, points, top, bottom, active);
 
     ctx.beginPath();
     ctx.moveTo(points[0][0], bottom);
@@ -1424,30 +1374,34 @@
     ctx.lineTo(last[0], last[1]);
     ctx.lineTo(last[0], bottom);
     ctx.closePath();
-    const topY = points.reduce((minY, [, y]) => Math.min(minY, y), bottom);
-    const gradient = ctx.createLinearGradient(0, topY, 0, bottom);
-    gradient.addColorStop(0, hudColor("--hud-wave-fill", "rgba(37, 99, 235, 0.22)"));
-    gradient.addColorStop(1, hudColor("--hud-wave-fill-end", "rgba(37, 99, 235, 0)"));
-    ctx.fillStyle = gradient;
-    ctx.fill();
-
     const lineColor = active
       ? hudColor("--hud-wave-line", "#2563eb")
       : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
+    const topY = points.reduce((minY, [, y]) => Math.min(minY, y), bottom);
+    const gradient = ctx.createLinearGradient(0, topY, 0, bottom);
+    gradient.addColorStop(0, lineColor);
+    gradient.addColorStop(0.55, lineColor);
+    gradient.addColorStop(1, "transparent");
+    ctx.save();
+    ctx.globalAlpha = active ? 0.22 : 0.1;
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.restore();
+
     ctx.save();
     ctx.beginPath();
     traceHudSmoothPath(ctx, points);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
     if (active) {
-      ctx.globalAlpha = 0.18;
+      ctx.globalAlpha = 0.14;
       ctx.strokeStyle = lineColor;
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 6;
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
     ctx.strokeStyle = lineColor;
-    ctx.lineWidth = 2.25;
+    ctx.lineWidth = 1.75;
     ctx.stroke();
     ctx.restore();
   }
@@ -1523,17 +1477,6 @@
       ? hudColor("--hud-wave-line", "#2563eb")
       : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
     drawHudWavePath(ctx, w, h, points, recentActive, padT + plotH, padT);
-
-    ctx.save();
-    ctx.strokeStyle = lineColor;
-    ctx.globalAlpha = recentActive ? 0.32 : 0.16;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([2, 4]);
-    ctx.beginPath();
-    ctx.moveTo(currentX, padT);
-    ctx.lineTo(currentX, padT + plotH);
-    ctx.stroke();
-    ctx.restore();
 
     ctx.fillStyle = lineColor;
     if (recentActive) {
