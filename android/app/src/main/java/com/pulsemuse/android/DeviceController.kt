@@ -104,8 +104,12 @@ class DeviceController(
                 running = snapshot.running,
                 intensity = snapshot.intensity?.toInt() ?: state.intensity,
                 connected = snapshot.connected,
-                selectedAddress = snapshot.selectedAddress ?: state.selectedAddress,
-                selectedName = snapshot.selectedName,
+                selectedAddress = if (snapshot.connected) {
+                    snapshot.selectedAddress ?: state.selectedAddress
+                } else {
+                    state.selectedAddress
+                },
+                selectedName = if (snapshot.connected) snapshot.selectedName else state.selectedName,
                 mode = snapshot.mode?.toInt(),
                 heating = snapshot.heating ?: state.heating,
                 wave = WaveProgress(
