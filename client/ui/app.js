@@ -1880,10 +1880,24 @@
   function statusFromMemoryState(ms) {
     if (!ms || typeof ms !== "object") return null;
     const lastError = typeof ms.last_error === "string" ? ms.last_error : "";
-    if (ms.state === "running" || ms.state === "pending") {
+    if (ms.state === "running") {
       return {
         tone: "busy",
         text: "正在整理记忆…",
+        retry: false,
+        skip: false,
+        auto: true,
+        autoFailure: false,
+      };
+    }
+    if (ms.state === "pending") {
+      const unprocessed = Number(ms.unprocessed_layers) || 0;
+      return {
+        tone: "pending",
+        text:
+          unprocessed > 0
+            ? `有 ${unprocessed} 层对话待整理`
+            : "有对话待整理",
         retry: false,
         skip: false,
         auto: true,

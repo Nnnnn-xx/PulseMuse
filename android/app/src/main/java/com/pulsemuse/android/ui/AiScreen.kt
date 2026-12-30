@@ -247,13 +247,28 @@ fun AiScreen(state: AppState) {
                                     bottomBarHeight = with(density) { it.height.toDp() }
                                 },
                         ) {
-                            if (ai.memoryBusy || ai.memoryError != null) {
+                            if (ai.memoryBusy || ai.memoryPending || ai.memoryError != null) {
+                                val memoryStatusText = when {
+                                    ai.memoryError != null -> ai.memoryError
+                                    ai.memoryBusy -> ai.memoryStatus ?: "正在整理记忆…"
+                                    else -> {
+                                        val pendingLayers =
+                                            ai.memorySchedule?.unprocessedLayers ?: 0
+                                        if (pendingLayers > 0) {
+                                            "有 $pendingLayers 层对话待整理"
+                                        } else {
+                                            "有对话待整理"
+                                        }
+                                    }
+                                }
                                 Text(
-                                    ai.memoryError ?: ai.memoryStatus ?: "正在整理记忆…",
+                                    memoryStatusText ?: "",
                                     color = if (ai.memoryError != null) {
                                         MaterialTheme.colorScheme.error
-                                    } else {
+                                    } else if (ai.memoryBusy) {
                                         MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier

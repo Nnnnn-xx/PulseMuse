@@ -2048,6 +2048,10 @@ body {
   color: var(--warn);
 }
 
+.ai-memory-status[data-tone="pending"] {
+  color: var(--muted);
+}
+
 .ai-memory-status[data-tone="ok"] {
   color: var(--ok);
 }

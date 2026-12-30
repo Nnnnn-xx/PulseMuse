@@ -873,7 +873,10 @@ class FakeAiBridge : AiBridge {
             .toString()
     }
 
+    var memoryScheduleOverride: String? = null
+
     override fun memoryScheduleState(sessionId: Long): String {
+        memoryScheduleOverride?.let { return it }
         val root = JSONObject(stateText)
         val messages = JSONObject(messagesJson).optJSONArray("messages") ?: JSONArray()
         var total = 0

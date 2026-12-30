@@ -1,6 +1,7 @@
 package com.pulsemuse.android
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -38,6 +39,32 @@ class AiStateTest {
         assertTrue(state.snapshot.providers.isEmpty())
         assertTrue(state.snapshot.models.isEmpty())
         assertNull(state.snapshot.roles.chat.modelId)
+    }
+
+    @Test
+    fun pendingMemoryScheduleDoesNotBlockSending() {
+        val bridge = FakeCoreBridge()
+        bridge.ai.memoryScheduleOverride = JSONObject()
+            .put("session_id", 1)
+            .put("state", "pending")
+            .put("pending", true)
+            .put("processed_layers", 52)
+            .put("total_layers", 54)
+            .put("unprocessed_layers", 2)
+            .put("auto_interval_layers", 2)
+            .put("auto_ref_layers", 3)
+            .put("last_error", JSONObject.NULL)
+            .toString()
+        val state = AiState(bridge)
+        state.createDefaultSession()
+        state.loadMemoryTables()
+
+        assertTrue(state.memoryPending)
+        assertFalse(state.memoryBusy)
+
+        runBlocking { state.sendMessage("你好") }
+
+        assertEquals(1, bridge.ai.sentMessages.size)
     }
 
     @Test

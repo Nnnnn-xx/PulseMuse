@@ -398,10 +398,10 @@ class AiState(
     var memoryUpdating by mutableStateOf(false)
         private set
     val memoryBusy: Boolean
-        get() = memoryUpdating ||
-            memorySchedule?.pending == true ||
-            memorySchedule?.state == "running" ||
-            memorySchedule?.state == "pending"
+        get() = memoryUpdating || memorySchedule?.state == "running"
+
+    val memoryPending: Boolean
+        get() = memorySchedule?.state == "pending"
     var sessionError by mutableStateOf<String?>(null)
         private set
     var libraryError by mutableStateOf<String?>(null)
