@@ -17,10 +17,10 @@
 | borderStrong | `#d2cad8` | `#443d4e` | 强边框 |
 | fg | `#151217` | `#f6f2f8` | 主文字 |
 | muted | `#6f6878` | `#a79fb0` | 次文字 |
-| accent | `#b51f55` | `#c58aa3` | 玫瑰主色：主操作、选中、进度、焦点 |
-| accentHover | `#991844` | `#d29cb3` | 主按钮 hover |
-| accentSoft | `rgba(181,31,85,.08)` | `rgba(197,138,163,.16)` | 选中底 |
-| accentBorder | `rgba(181,31,85,.28)` | `rgba(197,138,163,.40)` | 选中描边 |
+| accent | `#b51f55` | `#d59cb5` | 玫瑰主色：主操作、选中、进度、焦点 |
+| accentHover | `#991844` | `#e0adc3` | 主按钮 hover |
+| accentSoft | `rgba(181,31,85,.08)` | `rgba(213,156,181,.16)` | 选中底 |
+| accentBorder | `rgba(181,31,85,.28)` | `rgba(213,156,181,.40)` | 选中描边 |
 | onAccent | `#ffffff` | `#1a0610` | 玫瑰底上的文字 |
 | ok | `#2e7d5b` | `#7fd1a8` | 已连接/成功 |
 | warn | `#a66a12` | `#f0c36a` | 警告 |
