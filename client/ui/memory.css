@@ -416,6 +416,57 @@ textarea.memory-cell-input {
   background: var(--surface-2);
 }
 
+.memory-record-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.memory-record-toggle:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--accent-ring);
+  border-radius: 6px;
+}
+
+.memory-record-chevron {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--muted);
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+
+.memory-record.is-collapsed .memory-record-chevron {
+  transform: rotate(0deg);
+}
+
+.memory-record-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.memory-record.is-collapsed .memory-form {
+  display: none;
+}
+
+.memory-record.is-collapsed .memory-record-head {
+  border-bottom-color: transparent;
+}
+
 .memory-record-id {
   color: var(--muted);
   font-family: var(--font-display);
@@ -425,6 +476,10 @@ textarea.memory-cell-input {
 
 .memory-record .memory-form {
   padding: 14px 16px 16px;
+}
+
+.memory-record-head .memory-draft-actions {
+  flex: none;
 }
 
 .memory-field {

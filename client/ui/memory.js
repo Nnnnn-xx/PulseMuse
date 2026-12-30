@@ -373,6 +373,19 @@
   }
 
   let fieldSeq = 0;
+  const collapsedRows = new Set();
+
+  function rowSummary(row, def) {
+    const parts = [];
+    for (const col of def.columns) {
+      if (col.type === "text") continue;
+      const val = cellText(row[col.name]).trim();
+      if (!val) continue;
+      parts.push(val);
+      if (parts.length >= 2) break;
+    }
+    return parts.join(" · ");
+  }
 
   function makeField(col, value, { isDraft = false } = {}) {
     const field = document.createElement("div");
@@ -425,21 +438,39 @@
   }
 
   function createRecordCard(row, def) {
+    const key = `${def.id}:${row.row_id}`;
+    const collapsed = collapsedRows.has(key);
     const card = document.createElement("article");
-    card.className = "memory-record";
+    card.className = collapsed ? "memory-record is-collapsed" : "memory-record";
     card.dataset.rowId = String(row.row_id);
     const head = document.createElement("header");
     head.className = "memory-record-head";
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "memory-record-toggle";
+    toggle.setAttribute("aria-expanded", String(!collapsed));
+    toggle.innerHTML =
+      '<svg class="memory-record-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
     const idSpan = document.createElement("span");
     idSpan.className = "memory-record-id";
     idSpan.textContent = `#${row.row_id}`;
+    const sumSpan = document.createElement("span");
+    sumSpan.className = "memory-record-summary";
+    sumSpan.textContent = rowSummary(row, def);
+    toggle.append(idSpan, sumSpan);
+    toggle.addEventListener("click", () => {
+      const nowCollapsed = card.classList.toggle("is-collapsed");
+      toggle.setAttribute("aria-expanded", String(!nowCollapsed));
+      if (nowCollapsed) collapsedRows.add(key);
+      else collapsedRows.delete(key);
+    });
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "link-btn danger";
     delBtn.textContent = "删除";
     delBtn.setAttribute("aria-label", `删除第 ${row.row_id} 行`);
     delBtn.addEventListener("click", () => confirmDeleteRow(row.row_id));
-    head.append(idSpan, delBtn);
+    head.append(toggle, delBtn);
     const grid = document.createElement("div");
     grid.className = "memory-form";
     appendRowFields(grid, row, def);
