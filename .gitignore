@@ -3,3 +3,8 @@ build/
 keystore.properties
 *.jks
 *.keystore
+.claude/
+.codex/
+.gitnexus/
+.impeccable/
+CLAUDE.md
