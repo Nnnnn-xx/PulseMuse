@@ -366,7 +366,7 @@ fun ControlScreen(
         val active = state.running == true || state.wave.active
         val scope = rememberCoroutineScope()
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
-        var liveSync by remember { mutableStateOf(active) }
+        var liveSync by remember { mutableStateOf(false) }
         var sliderJob by remember { mutableStateOf<Job?>(null) }
         fun cancelSliderSync() {
             sliderJob?.cancel()
@@ -374,8 +374,10 @@ fun ControlScreen(
         }
         LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
         LaunchedEffect(active, state.connected) {
-            liveSync = active && state.connected
-            if (!liveSync) cancelSliderSync()
+            if (!active || !state.connected) {
+                cancelSliderSync()
+                liveSync = false
+            }
         }
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -446,7 +448,7 @@ fun ControlScreen(
                                 }
                             }
                         },
-                        enabled = state.connected,
+                        enabled = state.connected && (!active || liveSync),
                         modifier = Modifier.weight(1f).testTag("intensity-slider"),
                     )
                 }
@@ -460,8 +462,9 @@ fun ControlScreen(
                         enabled = state.connected && !active,
                         onClick = {
                             cancelSliderSync()
-                            liveSync = true
-                            controller.setIntensity(pendingIntensity.roundToInt())
+                            val target = pendingIntensity.roundToInt()
+                            liveSync = target > 0
+                            controller.setIntensity(target)
                         },
                     ) {
                         Text("启动")
