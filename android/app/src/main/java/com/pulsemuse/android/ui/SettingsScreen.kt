@@ -1,6 +1,7 @@
 package com.pulsemuse.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Checkbox
@@ -224,32 +226,69 @@ private fun ThemeSelector(state: AppState) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val pink = if (colors.dark) Color(0xFFD59CB5) else Color(0xFFB51F55)
-            val blue = if (colors.dark) Color(0xFF6EA8FF) else Color(0xFF2563EB)
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .border(2.dp, colors.border, CircleShape)
-                    .padding(3.dp)
-                    .clip(CircleShape),
+            val dark = colors.dark
+            val swatches = listOf(
+                AccentChoice.PINK to listOf(
+                    if (dark) Color(0xFFD59CB5) else Color(0xFFB51F55),
+                    if (dark) Color(0xFFE9C8D7) else Color(0xFFE7C1D1),
+                    if (dark) Color(0xFFE8C4B2) else Color(0xFFF0C9B8),
+                ),
+                AccentChoice.BLUE to listOf(
+                    if (dark) Color(0xFF6EA8FF) else Color(0xFF2563EB),
+                    if (dark) Color(0xFFB9D2FF) else Color(0xFFB9CDF7),
+                    if (dark) Color(0xFFCDBAF5) else Color(0xFFD6C9F2),
+                ),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    listOf(AccentChoice.PINK to pink, AccentChoice.BLUE to blue).forEach { (choice, color) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(color)
-                                .clickable { state.selectAccent(choice) }
-                                .testTag("accent-${choice.value}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (state.accent == choice) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White),
+                swatches.forEach { (choice, swatchColors) ->
+                    val selected = state.accent == choice
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .border(
+                                width = 2.dp,
+                                color = if (selected) colors.fg else Color.Transparent,
+                                shape = CircleShape,
+                            )
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .clickable { state.selectAccent(choice) }
+                            .testTag("accent-${choice.value}"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            // Left half = theme accent; right half split evenly across the auxiliary tints.
+                            val accentColor = swatchColors.first()
+                            val auxColors = swatchColors.drop(1)
+                            drawArc(color = accentColor, startAngle = 90f, sweepAngle = 180f, useCenter = true)
+                            if (auxColors.isNotEmpty()) {
+                                val slice = 180f / auxColors.size
+                                auxColors.forEachIndexed { index, color ->
+                                    drawArc(
+                                        color = color,
+                                        startAngle = 270f + index * slice,
+                                        sweepAngle = slice,
+                                        useCenter = true,
+                                    )
+                                }
+                            }
+                        }
+                        if (selected) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x6B151217)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = "已选择",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp),
                                 )
                             }
                         }

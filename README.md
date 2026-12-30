@@ -1,8 +1,23 @@
 # PulseMuse
 
-PulseMuse 是蓝牙互动设备的桌面控制端，当前支持 TF-ROCK（网易春风 App 中的“岩石训练器”）。客户端使用 Rust + Tauri 2，打包为单个 EXE，包含设备控制、AI 角色扮演、记忆表、普通 HTTP 接口和 MCP 接口。
+PulseMuse 是蓝牙互动设备的控制端，当前支持 TF-ROCK（网易春风 App 中的“岩石训练器”）。桌面端使用 Rust + Tauri 2，打包为单个 EXE，包含设备控制、AI 角色扮演、记忆表、普通 HTTP 接口和 MCP 接口；安卓端使用 Kotlin + Jetpack Compose 界面与 Rust 核心（UniFFI），保留设备控制、AI 角色扮演与记忆表。
 
 协议记录见 [docs/PROTOCOL.md](docs/PROTOCOL.md)，分析过程见 [docs/ANALYSIS.md](docs/ANALYSIS.md)，术语见 [GLOSSARY.md](GLOSSARY.md)。
+
+## 截图
+
+桌面端（深色 / 浅色）：
+
+| 控制页 | AI 页 |
+|---|---|
+| ![桌面控制页](docs/screenshots/desktop-dark-control.png) | ![桌面 AI 页](docs/screenshots/desktop-dark-ai.png) |
+| ![桌面控制页浅色](docs/screenshots/desktop-light-control.png) | ![桌面 AI 页浅色](docs/screenshots/desktop-light-ai.png) |
+
+安卓端：
+
+| 控制页 | 深色控制页 | 外观设置 |
+|---|---|---|
+| ![安卓控制页](docs/screenshots/android-light-control.png) | ![安卓深色控制页](docs/screenshots/android-dark-control.png) | ![安卓外观设置](docs/screenshots/android-appearance.png) |
 
 ## 功能
 
@@ -10,7 +25,7 @@ PulseMuse 是蓝牙互动设备的桌面控制端，当前支持 TF-ROCK（网�
 - **AI 角色扮演**：流式对话、Markdown 渲染、多会话、人设（含可选开场白）、主角卡、世界书、AI 辅助写卡、可编辑系统提示词、共享控制规则与设备控制规则、10 张记忆表（含全局数据表）、上下文用量与超预算压缩、思考强度、震动状态栏与展开面板
 - **模型配置**：管理多个供应商（名称、Base URL、API Key），从供应商获取并勾选模型，维护模型列表；主对话、记忆整理、辅助写卡三个角色分别选择模型和默认思考强度
 - **接口服务**：一个总开关，同一端口同时提供普通 HTTP 接口与 MCP 接口，共用端口和鉴权密钥；界面提供可一键复制的 AI 接入提示词
-- **外观**：浅色、深色、跟随系统；窗口缩放时界面按比例缩放；AI 页三栏支持拖动调整宽度
+- **外观**：浅色、深色、跟随系统；主题色可选粉色或浅蓝（浅色与深色模式通用）；窗口缩放时界面按比例缩放；AI 页三栏支持拖动调整宽度
 
 ## 当前支持的设备
 
@@ -28,6 +43,8 @@ PulseMuse 是蓝牙互动设备的桌面控制端，当前支持 TF-ROCK（网�
 client/                 Rust 桌面客户端（Tauri 2 + WebView2，单 EXE）
   src/                  协议、BLE、声音采集、波形、AI 会话/模型/记忆表、工具层、HTTP 服务与 MCP
   ui/                   主界面与独立记忆表窗口
+android/                安卓客户端（Kotlin + Jetpack Compose + Rust 核心）
+docs/screenshots/       README 使用的桌面端与安卓端截图
 scripts/smoke_ai.mjs    发布版 EXE 全链路验收脚本
 scripts/smoke/          验收脚本内置的本地假 OpenAI 服务
 skills/roleplay-control/SKILL.md   共享角色扮演控制规则

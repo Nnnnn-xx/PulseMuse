@@ -237,95 +237,6 @@ fun ControlScreen(
 
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "当前强度",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "强度 ${state.intensity} / 100",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            modifier = Modifier.testTag("intensity-value"),
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                        Switch(
-                            checked = state.heating == true,
-                            onCheckedChange = { controller.setHeat(it) },
-                            enabled = state.connected,
-                            modifier = Modifier.testTag("heat-switch"),
-                        )
-                        Text(
-                            if (state.heating == true) "开" else "关",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            modifier = Modifier.testTag("heat-value"),
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        "${state.intensity}",
-                        style = MaterialTheme.typography.displayMedium,
-                        color = if (state.connected) colors.accent else colors.muted,
-                        modifier = Modifier.testTag("intensity-number"),
-                    )
-                    LampSlider(
-                        value = state.intensity.toFloat(),
-                        onValueChange = { controller.setIntensity(it.roundToInt()) },
-                        enabled = state.connected,
-                        modifier = Modifier.weight(1f).testTag("intensity-slider"),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PulseButton(
-                        modifier = Modifier.weight(1f).testTag("apply-intensity"),
-                        enabled = state.connected,
-                        onClick = { controller.setIntensity(state.intensity) },
-                    ) {
-                        Text("应用强度")
-                    }
-                    PulseOutlinedButton(
-                        modifier = Modifier.weight(1f).testTag("stop-button"),
-                        enabled = state.connected,
-                        onClick = onStop,
-                    ) {
-                        Text("停止")
-                    }
-                }
-                state.actionError?.let { message ->
-                    Text(
-                        message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("action-error"),
-                    )
-                }
-            }
-        }
-
-        PulseCard(modifier = Modifier.fillMaxWidth()) {
-            Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -443,6 +354,95 @@ fun ControlScreen(
                         onClick = { controller.selectDeviceKind("tfrock") },
                         label = { Text("TF-ROCK") },
                         modifier = Modifier.testTag("device-kind-tfrock"),
+                    )
+                }
+            }
+        }
+
+        PulseCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "当前强度",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            "强度 ${state.intensity} / 100",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("intensity-value"),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                        Switch(
+                            checked = state.heating == true,
+                            onCheckedChange = { controller.setHeat(it) },
+                            enabled = state.connected,
+                            modifier = Modifier.testTag("heat-switch"),
+                        )
+                        Text(
+                            if (state.heating == true) "开" else "关",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            modifier = Modifier.testTag("heat-value"),
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "${state.intensity}",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = if (state.connected) colors.accent else colors.muted,
+                        modifier = Modifier.testTag("intensity-number"),
+                    )
+                    LampSlider(
+                        value = state.intensity.toFloat(),
+                        onValueChange = { controller.setIntensity(it.roundToInt()) },
+                        enabled = state.connected,
+                        modifier = Modifier.weight(1f).testTag("intensity-slider"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PulseButton(
+                        modifier = Modifier.weight(1f).testTag("apply-intensity"),
+                        enabled = state.connected,
+                        onClick = { controller.setIntensity(state.intensity) },
+                    ) {
+                        Text("应用强度")
+                    }
+                    PulseOutlinedButton(
+                        modifier = Modifier.weight(1f).testTag("stop-button"),
+                        enabled = state.connected,
+                        onClick = onStop,
+                    ) {
+                        Text("停止")
+                    }
+                }
+                state.actionError?.let { message ->
+                    Text(
+                        message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("action-error"),
                     )
                 }
             }

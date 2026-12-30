@@ -42,28 +42,6 @@
 
 
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
-      <section class="card hero-intensity" aria-labelledby="manualTitle">
-        <div class="hero-head">
-          <div>
-            <h2 id="manualTitle">手动强度</h2>
-            <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
-          </div>
-          <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
-        </div>
-        <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
-        <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
-        <div class="scale-ends"><span>0</span><span>100</span></div>
-        <div class="actions">
-          <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
-          <button type="button" class="btn" id="stopBtn" disabled>停止</button>
-          <label class="switch actions-switch">
-            <input type="checkbox" id="heatToggle" disabled>
-            <span class="switch-track" aria-hidden="true"></span>
-            <span class="switch-label">加热</span>
-          </label>
-        </div>
-      </section>
-
       <div class="control-grid">
         <div class="control-col">
           <section class="card" aria-labelledby="deviceTitle">
@@ -85,6 +63,28 @@
             <div class="modal-actions device-actions">
               <span class="form-hint" id="deviceScanHint"></span>
               <button type="button" class="btn btn-primary" id="deviceConnectBtn" disabled>连接所选设备</button>
+            </div>
+          </section>
+
+          <section class="card hero-intensity" aria-labelledby="manualTitle">
+            <div class="hero-head">
+              <div>
+                <h2 id="manualTitle">手动强度</h2>
+                <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
+              </div>
+              <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
+            </div>
+            <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
+            <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
+            <div class="scale-ends"><span>0</span><span>100</span></div>
+            <div class="actions">
+              <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
+              <button type="button" class="btn" id="stopBtn" disabled>停止</button>
+              <label class="switch actions-switch">
+                <input type="checkbox" id="heatToggle" disabled>
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-label">加热</span>
+              </label>
             </div>
           </section>
 
@@ -439,8 +439,12 @@
           <div class="form-field">
             <span class="field-label">主题色</span>
             <div class="accent-picker" role="radiogroup" aria-label="主题色">
-              <button type="button" class="accent-half accent-pink" data-accent-choice="pink" role="radio" aria-checked="true" aria-label="粉色" title="粉色"></button>
-              <button type="button" class="accent-half accent-blue" data-accent-choice="blue" role="radio" aria-checked="false" aria-label="浅蓝" title="浅蓝"></button>
+              <button type="button" class="accent-swatch accent-pink" data-accent-choice="pink" role="radio" aria-checked="true" aria-label="粉色" title="粉色">
+                <span class="accent-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+              </button>
+              <button type="button" class="accent-swatch accent-blue" data-accent-choice="blue" role="radio" aria-checked="false" aria-label="浅蓝" title="浅蓝">
+                <span class="accent-check"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>
+              </button>
             </div>
             <p class="form-hint">点击圆形色块切换粉色或浅蓝，浅色与深色模式通用。</p>
           </div>

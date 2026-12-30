@@ -30,7 +30,7 @@
 
 ### 主题色可选（粉 / 浅蓝）
 
-外观设置里可单独选择主题色，与浅色 / 深色模式互不影响；持久化在 `config.json` 的 `appearance.accent`（`pink` 默认 / `blue`）。桌面通过 `data-accent="blue"` 覆盖 CSS 变量，安卓通过 `AccentChoice` 切换 `NightstandPalette` 的 accent 系列字段。
+外观设置里可单独选择主题色，与浅色 / 深色模式互不影响；持久化在 `config.json` 的 `appearance.accent`（`pink` 默认 / `blue`）。桌面通过 `data-accent="blue"` 覆盖 CSS 变量，安卓通过 `AccentChoice` 切换 `NightstandPalette` 的 accent 系列字段。主题色选择器为两个圆形色块（粉 / 浅蓝各一个圆）：圆按该主题的颜色数量分块——左半圆是主题色，右半圆按辅助色数量等分（3 色时右半分两块，4 色时等分三块）；选中圆内显示带半透明底的白色对勾并加外圈描边。
 
 | token | Light 蓝 | Dark 蓝 |
 |---|---|---|

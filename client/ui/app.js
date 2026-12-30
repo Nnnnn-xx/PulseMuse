@@ -333,8 +333,37 @@
   let currentThemePreference = "system";
   let currentAccentPreference = "pink";
 
+  const ACCENT_SWATCHES = {
+    pink: { light: ["#b51f55", "#e7c1d1", "#f0c9b8"], dark: ["#d59cb5", "#e9c8d7", "#e8c4b2"] },
+    blue: { light: ["#2563eb", "#b9cdf7", "#d6c9f2"], dark: ["#6ea8ff", "#b9d2ff", "#cdbaf5"] },
+  };
+
+  function swatchGradient(colors) {
+    const [main, ...aux] = colors;
+    const stops = [];
+    if (aux.length) {
+      const step = 50 / aux.length;
+      aux.forEach((color, index) => {
+        stops.push(`${color} ${index * step}% ${(index + 1) * step}%`);
+      });
+    }
+    stops.push(`${main} 50% 100%`);
+    return `conic-gradient(${stops.join(", ")})`;
+  }
+
+  function renderAccentSwatches() {
+    if (!accentPicker) return;
+    const dark = document.documentElement.dataset.theme === "dark";
+    accentPicker.querySelectorAll("[data-accent-choice]").forEach((button) => {
+      const key = button.dataset.accentChoice === "blue" ? "blue" : "pink";
+      const palette = ACCENT_SWATCHES[key];
+      button.style.background = swatchGradient(dark ? palette.dark : palette.light);
+    });
+  }
+
   function applyTheme(theme) {
     currentThemePreference = window.PulseMuseTheme.apply(theme);
+    renderAccentSwatches();
   }
 
   function applyAccent(accent) {
@@ -344,6 +373,7 @@
   applyTheme("system");
   applyAccent("pink");
   window.PulseMuseTheme.onChange(() => {
+    renderAccentSwatches();
     if (aiHudCanvas) renderAiControlStatus(state);
   });
 

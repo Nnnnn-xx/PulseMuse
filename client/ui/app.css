@@ -16,8 +16,6 @@
   --accent: #b51f55;
   --accent-hover: #991844;
   --accent-rgb: 181 31 85;
-  --swatch-pink: #b51f55;
-  --swatch-blue: #2563eb;
   --accent-soft: rgba(181, 31, 85, 0.08);
   --accent-soft-border: rgba(181, 31, 85, 0.28);
   --accent-ring: rgba(181, 31, 85, 0.2);
@@ -89,8 +87,6 @@
   --accent: #d59cb5;
   --accent-hover: #e0adc3;
   --accent-rgb: 213 156 181;
-  --swatch-pink: #d59cb5;
-  --swatch-blue: #6ea8ff;
   --accent-soft: rgba(213, 156, 181, 0.16);
   --accent-soft-border: rgba(213, 156, 181, 0.4);
   --accent-ring: rgba(213, 156, 181, 0.28);
@@ -629,6 +625,15 @@ body {
   line-height: 1;
   letter-spacing: -0.02em;
   white-space: nowrap;
+}
+
+.control-col .hero-intensity {
+  padding: 20px 22px 22px;
+  border-radius: 20px;
+}
+
+.control-col .hero-value {
+  font-size: 40px;
 }
 
 /* ---------- Sliders (lamp band) ---------- */
@@ -3072,56 +3077,68 @@ body {
   }
 }
 
-/* Accent picker: split circle with one swatch per accent */
+/* Accent picker: one full circle swatch per accent */
 .accent-picker {
   display: inline-flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px;
+}
+
+.accent-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 46px;
   height: 46px;
-  border-radius: 50%;
-  overflow: hidden;
-  border: 2px solid var(--border);
-  box-shadow: 0 0 0 3px var(--surface), 0 6px 18px rgba(21, 18, 23, 0.14);
-  cursor: pointer;
-}
-
-.accent-half {
-  position: relative;
-  width: 50%;
-  height: 100%;
-  border: 0;
   padding: 0;
-  cursor: pointer;
-}
-
-.accent-pink {
-  background: var(--swatch-pink);
-}
-
-.accent-blue {
-  background: var(--swatch-blue);
-}
-
-.accent-half::after {
-  content: "";
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 9px;
-  height: 9px;
+  border: 0;
   border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 0 0 2px rgba(21, 18, 23, 0.16);
-  transform: translate(-50%, -50%) scale(0);
-  transition: transform 0.15s ease;
+  background: var(--surface-2);
+  color: #ffffff;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(21, 18, 23, 0.08);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
-.accent-half[aria-checked="true"]::after {
-  transform: translate(-50%, -50%) scale(1);
+.accent-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: rgba(21, 18, 23, 0.42);
+  color: #ffffff;
+  opacity: 0;
+  transform: scale(0.6);
+  transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
-.accent-half:focus-visible {
+.accent-check svg {
+  width: 16px;
+  height: 16px;
+}
+
+.accent-swatch:hover {
+  transform: translateY(-1px);
+}
+
+.accent-swatch[aria-checked="true"] {
+  box-shadow:
+    0 0 0 3px var(--surface),
+    0 0 0 5px var(--fg),
+    inset 0 0 0 1px rgba(21, 18, 23, 0.08);
+}
+
+.accent-swatch[aria-checked="true"] .accent-check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.accent-swatch:focus-visible {
   outline: 2px solid var(--fg);
-  outline-offset: -2px;
+  outline-offset: 4px;
 }
 
 @media (prefers-reduced-motion: reduce) {
