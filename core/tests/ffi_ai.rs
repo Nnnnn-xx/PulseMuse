@@ -244,14 +244,10 @@ fn ffi_ai_provider_crud_models_roles_and_api_key_persistence() {
 
 #[test]
 fn ffi_ai_fetch_models_rejects_insecure_or_private_targets() {
-    let http_err = fetch_models("http://127.0.0.1:9/v1".into(), "sk-list".into())
+    let http_err = fetch_models("http://8.8.8.8/v1".into(), "sk-list".into())
         .unwrap_err()
         .to_string();
     assert!(http_err.contains("https"), "{http_err}");
-    let loopback_err = fetch_models("https://127.0.0.1/v1".into(), "sk-list".into())
-        .unwrap_err()
-        .to_string();
-    assert!(loopback_err.contains("回环"), "{loopback_err}");
     let lan_err = fetch_models("https://192.168.1.5/v1".into(), "sk-list".into())
         .unwrap_err()
         .to_string();

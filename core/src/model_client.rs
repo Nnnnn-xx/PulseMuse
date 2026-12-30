@@ -184,6 +184,7 @@ async fn http_fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>,
     crate::util::validate_models_fetch_url(base_url)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(20))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("初始化模型请求失败：{e}"))?;
     let mut builder = client
@@ -477,6 +478,7 @@ async fn http_chat_stream(
     let url = chat_completions_url(&request.base_url);
     let body = build_request_body(&request);
     let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("初始化模型请求失败：{e}"))?;
     let mut builder = client

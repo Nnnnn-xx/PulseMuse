@@ -58,11 +58,12 @@ $ANDROID_HOME/build-tools/36.0.0/apksigner verify --verbose --print-certs \
 | `BLUETOOTH_SCAN`（`neverForLocation`） / `BLUETOOTH_CONNECT` | Android 12+ 蓝牙扫描与连接 |
 | `POST_NOTIFICATIONS` | Android 13+ 前台服务通知 |
 | `INTERNET` | 模型供应商、WebDAV 同步 |
+| `RECORD_AUDIO` | 系统音频播放捕获（声音共鸣） |
 | `FOREGROUND_SERVICE` | 设备控制前台服务 |
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | `connectedDevice` 前台服务类型（BLE 控制） |
 | `FOREGROUND_SERVICE_MEDIA_PROJECTION` | `mediaProjection` 前台服务类型（声音共鸣） |
 
-`DeviceControlService` 声明为 `android:exported="false"`，`android:foregroundServiceType="connectedDevice|mediaProjection"`。声音共鸣开启时请求 `MediaProjection` 授权（系统音频播放捕获，不申请麦克风权限），随后以 `mediaProjection` 类型启动前台服务。应用声明 `networkSecurityConfig` 禁止明文 HTTP，仅信任系统根证书。
+`DeviceControlService` 声明为 `android:exported="false"`，`android:foregroundServiceType="connectedDevice|mediaProjection"`。声音共鸣开启时请求 `RECORD_AUDIO` 与 `MediaProjection` 授权（系统音频播放捕获，不使用麦克风），随后以 `mediaProjection` 类型启动前台服务。应用声明 `networkSecurityConfig` 禁止 Java/WebView 栈明文 HTTP；Rust 侧请求另由 `validate_transport_url` 强制仅回环允许 `http://`。
 
 ## 3. 本地已验证项
 

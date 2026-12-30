@@ -93,10 +93,13 @@ pub fn read_sync_settings(config_path: &Path) -> SyncSettings {
         if secrets::get(config_path, APP_PASSWORD_SECRET).is_none() {
             let _ = secrets::set(config_path, APP_PASSWORD_SECRET, Some(&legacy));
         }
-        let _ = update_config(
-            config_path,
-            &json!({ "sync": { "app_password": "" } }),
-        );
+        // 安全存储写入成功后才清掉旧明文，避免失败时丢密码。
+        if secrets::get(config_path, APP_PASSWORD_SECRET).is_some() {
+            let _ = update_config(
+                config_path,
+                &json!({ "sync": { "app_password": "" } }),
+            );
+        }
     }
     settings.app_password = secrets::get(config_path, APP_PASSWORD_SECRET).unwrap_or_default();
     settings
@@ -109,8 +112,8 @@ pub fn write_sync_settings(config_path: &Path, settings: &SyncSettings) -> Resul
     if let Some(object) = value.as_object_mut() {
         object.insert("app_password".into(), json!(""));
     }
-    update_config(config_path, &json!({ "sync": value }))?;
-    secrets::set(config_path, APP_PASSWORD_SECRET, Some(&settings.app_password))
+    secrets::set(config_path, APP_PASSWORD_SECRET, Some(&settings.app_password))?;
+    update_config(config_path, &json!({ "sync": value }))
 }
 
 /// 测试 WebDAV 地址与凭据。

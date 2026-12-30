@@ -173,7 +173,10 @@ impl Controller {
             if secrets::get(&config_path, SERVICE_API_KEY_SECRET).is_none() {
                 let _ = secrets::set(&config_path, SERVICE_API_KEY_SECRET, Some(&legacy));
             }
-            let _ = update_config(&config_path, &json!({ "api_key": "" }));
+            // 只有安全存储确实拿到密钥后才清掉旧明文，避免写入失败时丢 key。
+            if secrets::get(&config_path, SERVICE_API_KEY_SECRET).is_some() {
+                let _ = update_config(&config_path, &json!({ "api_key": "" }));
+            }
         }
         let key = secrets::get(&config_path, SERVICE_API_KEY_SECRET)
             .and_then(|k| check_api_key(Some(k)).ok())
@@ -363,6 +366,10 @@ impl Controller {
                     return self.get_state();
                 }
             };
+            if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
+                self.set_service_error(&format!("保存接口服务配置失败：{e}"));
+                return self.get_state();
+            }
             let stop = Arc::new(AtomicBool::new(false));
             let backend: Arc<dyn ServiceBackend> = Arc::new(self.clone());
             let stop_flag = stop.clone();
@@ -374,6 +381,9 @@ impl Controller {
             rt.stop = Some(stop);
             rt.thread = thread;
             rt.port = Some(port_val);
+        } else if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
+            self.set_service_error(&format!("保存接口服务配置失败：{e}"));
+            return self.get_state();
         }
         let urls = local_urls(port_val, &listen_val);
         self.update_service(|st| {
@@ -384,7 +394,6 @@ impl Controller {
             st.error = None;
             st.urls = urls;
         });
-        self.save_config(port_val, &listen_val, &key_val);
         self.get_state()
     }
 
@@ -448,16 +457,16 @@ impl Controller {
         });
     }
 
-    fn save_config(&self, port: u16, listen: &str, key: &str) {
-        let _ = update_config(
-            &self.inner.config_path,
-            &json!({"port": port, "api_key": "", "service": {"listen": listen}}),
-        );
-        let _ = secrets::set(
+    fn save_config(&self, port: u16, listen: &str, key: &str) -> Result<(), String> {
+        secrets::set(
             &self.inner.config_path,
             SERVICE_API_KEY_SECRET,
             Some(key),
-        );
+        )?;
+        update_config(
+            &self.inner.config_path,
+            &json!({"port": port, "api_key": "", "service": {"listen": listen}}),
+        )
     }
 }
 

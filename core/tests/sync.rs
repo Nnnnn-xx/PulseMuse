@@ -843,7 +843,8 @@ fn model_config_syncs_providers_models_roles_and_conflicts() {
     assert_eq!(cfg_b["ai"]["providers"][0]["api_key"], "");
     let registry_b =
         pulsemuse_core::config::model_registry_value(&b.path.join("config.json")).unwrap();
-    assert_eq!(registry_b["providers"][0]["api_key"], "sk-secret");
+    // API Key 只保存在本机安全存储，不随 WebDAV 同步。
+    assert_eq!(registry_b["providers"][0]["api_key"], "");
     assert_eq!(cfg_b["ai"]["models"][0]["model"], "model-x");
     assert_eq!(cfg_b["ai"]["roles"]["chat"]["reasoning_effort"], "high");
     assert_eq!(cfg_b["ai"]["skill"], "保留的规则");

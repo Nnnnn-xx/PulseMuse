@@ -42,6 +42,11 @@ pub fn parse_http_url(url: &str) -> Option<(UrlScheme, String)> {
     } else {
         return None;
     };
+    // 拒绝反斜杠：WHATWG URL 会把 `\` 当成路径分隔符，`http://evil.com\@127.0.0.1`
+    // 这类地址在解析器与 reqwest 之间会产生主机不一致。
+    if rest.contains('\\') {
+        return None;
+    }
     let authority = rest
         .split(|c| c == '/' || c == '?' || c == '#')
         .next()
@@ -109,16 +114,17 @@ pub fn validate_transport_url(url: &str, label: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 模型列表抓取地址策略：仅允许 `https://`，并拒绝回环/内网/链路本地地址。
+/// 模型列表抓取地址策略：本机回环地址与聊天配置一致（允许 http/https），
+/// 其余地址仅允许 `https://` 并拒绝内网/链路本地地址。
 pub fn validate_models_fetch_url(url: &str) -> Result<(), String> {
     let Some((scheme, host)) = parse_http_url(url) else {
         return Err("供应商 Base URL 需以 https:// 开头".into());
     };
+    if is_loopback_host(&host) {
+        return Ok(());
+    }
     if scheme != UrlScheme::Https {
         return Err("获取模型列表仅允许 https:// 地址".into());
-    }
-    if host == "localhost" || is_loopback_host(&host) {
-        return Err("不允许请求本机回环地址".into());
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
         if ip_is_private_or_loopback(ip) {
@@ -149,16 +155,20 @@ mod tests {
         assert!(validate_transport_url("http://[::1]:8080/v1", "地址").is_ok());
         assert!(validate_transport_url("http://api.example.com/v1", "地址").is_err());
         assert!(validate_transport_url("http://192.168.1.10/v1", "地址").is_err());
+        assert!(validate_transport_url("http://evil.com\\@127.0.0.1/v1", "地址").is_err());
+        assert!(validate_transport_url("https://127.0.0.1\\@8.8.8.8/v1", "地址").is_err());
     }
 
     #[test]
     fn models_fetch_url_requires_https_and_public_host() {
         assert!(validate_models_fetch_url("https://8.8.8.8/v1").is_ok());
         assert!(validate_models_fetch_url("http://8.8.8.8/v1").is_err());
-        assert!(validate_models_fetch_url("https://127.0.0.1/v1").is_err());
-        assert!(validate_models_fetch_url("https://localhost/v1").is_err());
+        assert!(validate_models_fetch_url("https://127.0.0.1/v1").is_ok());
+        assert!(validate_models_fetch_url("http://127.0.0.1:11434/v1").is_ok());
+        assert!(validate_models_fetch_url("https://localhost/v1").is_ok());
         assert!(validate_models_fetch_url("https://192.168.0.5/v1").is_err());
         assert!(validate_models_fetch_url("https://10.0.0.2/v1").is_err());
-        assert!(validate_models_fetch_url("https://[::1]/v1").is_err());
+        assert!(validate_models_fetch_url("https://[::1]/v1").is_ok());
+        assert!(validate_models_fetch_url("https://127.0.0.1\\@8.8.8.8/v1").is_err());
     }
 }

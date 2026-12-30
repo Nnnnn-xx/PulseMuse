@@ -58,7 +58,7 @@ class ManifestPermissionsTest {
     }
 
     @Test
-    fun manifestDoesNotRequestUnusedMicrophonePermission() {
+    fun manifestRequestsRecordAudioForPlaybackCapture() {
         val context = RuntimeEnvironment.getApplication()
         val info = context.packageManager.getPackageInfo(
             context.packageName,
@@ -66,8 +66,8 @@ class ManifestPermissionsTest {
         )
         val permissions = info.requestedPermissions?.toList().orEmpty()
         assertTrue(
-            "RECORD_AUDIO should not be requested",
-            !permissions.contains(Manifest.permission.RECORD_AUDIO),
+            "RECORD_AUDIO is required for AudioPlaybackCapture",
+            permissions.contains(Manifest.permission.RECORD_AUDIO),
         )
     }
 }

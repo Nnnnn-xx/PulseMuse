@@ -27,7 +27,7 @@ class InMemorySecureStorage(initial: String? = null) : SecureStorage {
     private val values = mutableMapOf<String, String>()
 
     init {
-        initial?.takeIf { it.isNotEmpty() }?.let { values[SYNC_PASSWORD_KEY] = it }
+        initial?.takeIf { it.isNotEmpty() }?.let { values[SecureStorage.SYNC_PASSWORD_KEY] = it }
     }
 
     override fun readSecret(name: String): String? = values[name]?.takeIf { it.isNotEmpty() }

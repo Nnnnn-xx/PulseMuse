@@ -6,8 +6,8 @@ plugins {
 }
 
 // Release signing is read from environment variables or a gitignored
-// android/keystore.properties file. Without either, release builds fall back
-// to the debug key so local sideload builds still produce an installable APK.
+// android/keystore.properties file. Without either, release builds fail;
+// debug builds still use the debug key.
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.isFile) {
@@ -37,7 +37,10 @@ if (releaseSigningValues.any { it != null } && !hasReleaseSigning) {
             "or storeFile/storePassword/keyAlias/keyPassword in android/keystore.properties.",
     )
 }
-val buildingRelease = gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) }
+val buildingRelease = gradle.startParameter.taskNames.any { raw ->
+    val task = raw.substringAfterLast(':')
+    task in setOf("assemble", "assembleRelease", "bundleRelease", "installRelease", "packageRelease")
+}
 if (buildingRelease && !hasReleaseSigning) {
     throw GradleException(
         "Release build requires signing configuration. Set PULSEMUSE_KEYSTORE_FILE, " +

@@ -505,10 +505,18 @@ pub fn write_model_registry(config_path: &Path, registry: &ModelRegistry) -> Res
     update_config(config_path, &json!({ "ai": value }))
 }
 
-/// 模型配置的同步内容：供应商、API Key、模型列表与角色分配。
+/// 模型配置的同步内容：供应商、模型列表与角色分配；API Key 只留在本机安全存储，不随同步上传。
 pub fn model_registry_sync_value(config_path: &Path) -> Result<Value, String> {
     let registry = read_model_registry(config_path)?;
-    Ok(registry_value(&registry))
+    let mut value = registry_value(&registry);
+    if let Some(items) = value.get_mut("providers").and_then(Value::as_array_mut) {
+        for item in items {
+            if let Some(object) = item.as_object_mut() {
+                object.insert("api_key".into(), json!(""));
+            }
+        }
+    }
+    Ok(value)
 }
 
 /// 用同步内容覆盖本地模型配置；保留 `ai` 下其他字段。
@@ -532,11 +540,10 @@ pub fn write_model_registry_value(config_path: &Path, value: &Value) -> Result<(
                 .unwrap_or("")
                 .trim()
                 .to_string();
-            crate::secrets::set(
-                config_path,
-                &provider_secret_name(id),
-                if key.is_empty() { None } else { Some(&key) },
-            )?;
+            // 远端同步文件不再携带 Key；空值不应清掉本机已保存的凭据。
+            if !key.is_empty() {
+                crate::secrets::set(config_path, &provider_secret_name(id), Some(&key))?;
+            }
             object.insert("api_key".into(), json!(""));
         }
     }
@@ -780,10 +787,13 @@ pub fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig 
         if crate::secrets::get(config_path, &secret_name).is_none() {
             let _ = crate::secrets::set(config_path, &secret_name, Some(&config.api_key));
         }
-        let _ = update_config(
-            config_path,
-            &json!({ "ai": { section_name: { "api_key": "" } } }),
-        );
+        // 只有安全存储确实拿到密钥后才清掉旧明文，避免失败时丢 key。
+        if crate::secrets::get(config_path, &secret_name).is_some() {
+            let _ = update_config(
+                config_path,
+                &json!({ "ai": { section_name: { "api_key": "" } } }),
+            );
+        }
     } else if let Some(key) = crate::secrets::get(config_path, &secret_name) {
         config.api_key = key;
     }

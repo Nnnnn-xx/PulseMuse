@@ -367,13 +367,13 @@ impl AiService {
                 }
             }
         });
-        update_config(&self.inner.config_path, &patch)?;
         let secret_name = crate::config::section_secret_name("main_model");
         crate::secrets::set(
             &self.inner.config_path,
             &secret_name,
             Some(api_key),
         )?;
+        update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }
 
@@ -394,13 +394,13 @@ impl AiService {
                 }
             }
         });
-        update_config(&self.inner.config_path, &patch)?;
         let secret_name = crate::config::section_secret_name("memory_model");
         crate::secrets::set(
             &self.inner.config_path,
             &secret_name,
             Some(api_key),
         )?;
+        update_config(&self.inner.config_path, &patch)?;
         self.get_state()
     }
 

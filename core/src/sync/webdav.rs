@@ -104,6 +104,7 @@ impl HttpWebDavClient {
         crate::model_client::ensure_tls_provider();
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| format!("初始化 WebDAV 客户端失败：{e}"))?;
         Ok(Self {
