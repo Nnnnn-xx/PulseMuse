@@ -344,7 +344,7 @@ fun ControlScreen(
                     if (!state.connected) {
                         PulseButton(
                             modifier = Modifier.weight(1f).testTag("connect-button"),
-                            enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
+                            enabled = state.deviceChosen && !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
                             onClick = { controller.connectSelected() },
                         ) {
                             Text("连接")

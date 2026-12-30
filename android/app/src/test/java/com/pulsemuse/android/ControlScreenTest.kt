@@ -64,6 +64,7 @@ class ControlScreenTest {
             ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
+        composeRule.onNodeWithTag("connect-button").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("scan-button").performClick()
         composeRule.onNodeWithTag("device-AA:BB").assertIsDisplayed()
         composeRule.onNodeWithTag("device-AA:BB").performClick()

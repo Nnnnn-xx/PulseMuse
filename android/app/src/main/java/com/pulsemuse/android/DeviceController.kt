@@ -59,6 +59,7 @@ data class ControlUiState(
     val selectedAddress: String? = null,
     val selectedName: String = "TF-ROCK",
     val deviceKind: String = "tfrock",
+    val deviceChosen: Boolean = false,
     val intensity: Int = 0,
     val scanning: Boolean = false,
     val devices: List<BleDevice> = emptyList(),
@@ -162,6 +163,7 @@ class DeviceController(
         state = state.copy(
             selectedAddress = device.address,
             selectedName = device.name,
+            deviceChosen = true,
             actionError = null,
         )
     }
