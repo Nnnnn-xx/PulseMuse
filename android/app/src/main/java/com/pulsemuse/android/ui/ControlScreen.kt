@@ -38,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -359,6 +360,8 @@ fun ControlScreen(
             }
         }
 
+        var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
+        LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -374,7 +377,7 @@ fun ControlScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Text(
-                            "强度 ${state.intensity} / 100",
+                            "强度 ${pendingIntensity.roundToInt()} / 100",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.muted,
                             modifier = Modifier.testTag("intensity-value"),
@@ -405,14 +408,14 @@ fun ControlScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Text(
-                        "${state.intensity}",
+                        "${pendingIntensity.roundToInt()}",
                         style = MaterialTheme.typography.displayMedium,
                         color = if (state.connected) colors.accent else colors.muted,
                         modifier = Modifier.testTag("intensity-number"),
                     )
                     LampSlider(
-                        value = state.intensity.toFloat(),
-                        onValueChange = { controller.setIntensity(it.roundToInt()) },
+                        value = pendingIntensity,
+                        onValueChange = { pendingIntensity = it },
                         enabled = state.connected,
                         modifier = Modifier.weight(1f).testTag("intensity-slider"),
                     )
@@ -425,7 +428,7 @@ fun ControlScreen(
                     PulseButton(
                         modifier = Modifier.weight(1f).testTag("apply-intensity"),
                         enabled = state.connected,
-                        onClick = { controller.setIntensity(state.intensity) },
+                        onClick = { controller.setIntensity(pendingIntensity.roundToInt()) },
                     ) {
                         Text("应用强度")
                     }

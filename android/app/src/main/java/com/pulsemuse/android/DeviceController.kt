@@ -362,7 +362,10 @@ class DeviceController(
         refresh()
         val current = state
         if (!current.connected) return "未连接"
-        val vibration = if (current.running == true) "震动中" else "已连接"
+        if (current.running != true && !current.wave.active) {
+            return "${current.selectedName} · 待机中"
+        }
+        val vibration = if (current.wave.active) "波形播放中" else "震动中"
         val wave = if (current.wave.active) " · ${waveProgressText(current.wave)}" else ""
         return "${current.selectedName} · $vibration · 强度 ${current.intensity} / 100$wave"
     }
