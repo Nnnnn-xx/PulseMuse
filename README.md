@@ -2,7 +2,7 @@
   <img src="./assets/readme/hero.svg" width="100%" alt="PulseMuse：让 AI 的剧情落在真实的震动上，支持 TF-ROCK 蓝牙设备控制与 AI 角色扮演">
 </p>
 
-PulseMuse 是一个 TF-ROCK 蓝牙设备的控制软件，提供 Windows 桌面端与安卓端。除了直接控制设备，它还能配合 AI 角色扮演：对话内容会触发震动，并自动整理记忆表。
+PulseMuse 是一款把 AI 角色扮演与蓝牙互动设备连接起来的软件，提供 Windows 桌面端与安卓端。它既可以直接控制设备，也能让 AI 随剧情触发震动，并自动整理记忆表。
 
 ## 截图
 
