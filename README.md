@@ -22,7 +22,7 @@ PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK。它�
 
 <p>
   <img src="docs/screenshots/android-light-control.png" width="32%" alt="安卓端控制页（浅色）">
-  <img src="docs/screenshots/android-dark-control.png" width="32%" alt="安卓端控制页（深色）">
+  <img src="docs/screenshots/android-dark-ai.png" width="32%" alt="安卓端 AI 页（深色）">
   <img src="docs/screenshots/android-appearance.png" width="32%" alt="安卓端外观设置">
 </p>
 
