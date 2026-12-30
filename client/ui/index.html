@@ -9,7 +9,7 @@
 <body>
   <div id="appRoot">
   <main class="app">
-    <aside class="rail" aria-label="主导航">
+    <header class="topbar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -18,7 +18,6 @@
         </span>
         <div class="brand-text">
           <h1>PulseMuse</h1>
-          <p class="brand-sub">设备控制 · AI 角色扮演</p>
         </div>
       </div>
       <nav class="tabs" role="tablist" aria-label="主功能">
@@ -26,7 +25,7 @@
         <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口服务</button>
         <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
       </nav>
-      <div class="rail-foot">
+      <div class="topbar-actions">
         <button type="button" class="status-pill status-pill-btn" id="statusPill" data-tone="connecting" aria-label="查看设备连接" title="查看设备连接">
           <span class="status-dot" aria-hidden="true"></span>
           <span class="status-text" id="statusText">正在连接…</span>
@@ -39,7 +38,7 @@
           设置
         </button>
       </div>
-    </aside>
+    </header>
 
 
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
