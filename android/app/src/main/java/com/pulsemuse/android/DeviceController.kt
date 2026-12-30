@@ -91,13 +91,6 @@ class DeviceController(
         private set
 
     init {
-        runCatching { coreBridge.readDeviceSelection() }.getOrNull()?.let { saved ->
-            state = state.copy(
-                selectedAddress = saved.address,
-                selectedName = saved.name,
-                deviceKind = saved.kind.ifBlank { "tfrock" },
-            )
-        }
         refresh()
     }
 

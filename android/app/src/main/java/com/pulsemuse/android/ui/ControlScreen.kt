@@ -462,9 +462,8 @@ fun ControlScreen(
                         enabled = state.connected && !active,
                         onClick = {
                             cancelSliderSync()
-                            val target = pendingIntensity.roundToInt()
-                            liveSync = target > 0
-                            controller.setIntensity(target)
+                            liveSync = true
+                            controller.setIntensity(pendingIntensity.roundToInt())
                         },
                     ) {
                         Text("启动")
