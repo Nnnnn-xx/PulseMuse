@@ -1352,12 +1352,77 @@
     }
   }
 
-  function drawHudWavePath(ctx, w, h, points, active, baselineY) {
+  function drawHudWaveBars(ctx, points, plotTop, baselineY, active) {
+    if (!points.length) return;
+    const x0 = points[0][0];
+    const x1 = points[points.length - 1][0];
+    const span = Math.max(1, x1 - x0);
+    const barCount = Math.max(18, Math.floor(span / 8));
+    const gap = 4;
+    const barW = Math.max(2, span / barCount - gap);
+    const accent = active
+      ? hudColor("--hud-wave-line", "#2563eb")
+      : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
+    const plotH = Math.max(1, baselineY - plotTop);
+    ctx.save();
+    ctx.fillStyle = accent;
+    for (let i = 0; i < barCount; i += 1) {
+      const t = barCount === 1 ? 0 : i / (barCount - 1);
+      const px = x0 + t * span;
+      let lo = 0;
+      let hi = points.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (points[mid][0] < px) lo = mid + 1;
+        else hi = mid;
+      }
+      const value = Math.max(0, Math.min(1, (baselineY - points[lo][1]) / plotH));
+      const barH = Math.max(2, value * plotH);
+      const x = px - barW / 2;
+      const r = Math.min(barW / 2, 2.5);
+      ctx.globalAlpha = active ? 0.12 + value * 0.46 : 0.1 + value * 0.16;
+      ctx.beginPath();
+      ctx.moveTo(x, baselineY);
+      ctx.lineTo(x, baselineY - barH + r);
+      ctx.quadraticCurveTo(x, baselineY - barH, x + r, baselineY - barH);
+      ctx.lineTo(x + barW - r, baselineY - barH);
+      ctx.quadraticCurveTo(x + barW, baselineY - barH, x + barW, baselineY - barH + r);
+      ctx.lineTo(x + barW, baselineY);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function traceHudSmoothPath(ctx, points) {
+    if (!points.length) return;
+    ctx.moveTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const xc = (points[i][0] + points[i + 1][0]) / 2;
+      const yc = (points[i][1] + points[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(points[i][0], points[i][1], xc, yc);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last[0], last[1]);
+  }
+
+  function drawHudWavePath(ctx, w, h, points, active, baselineY, plotTop) {
     const bottom = baselineY == null ? h : baselineY;
+    const top = plotTop == null ? 0 : plotTop;
+    if (!points.length) return;
+    drawHudWaveBars(ctx, points, top, bottom, active);
+
     ctx.beginPath();
-    ctx.moveTo(points.length ? points[0][0] : 0, bottom);
-    for (const [x, y] of points) ctx.lineTo(x, y);
-    ctx.lineTo(points.length ? points[points.length - 1][0] : w, bottom);
+    ctx.moveTo(points[0][0], bottom);
+    ctx.lineTo(points[0][0], points[0][1]);
+    for (let i = 1; i < points.length - 1; i += 1) {
+      const xc = (points[i][0] + points[i + 1][0]) / 2;
+      const yc = (points[i][1] + points[i + 1][1]) / 2;
+      ctx.quadraticCurveTo(points[i][0], points[i][1], xc, yc);
+    }
+    const last = points[points.length - 1];
+    ctx.lineTo(last[0], last[1]);
+    ctx.lineTo(last[0], bottom);
     ctx.closePath();
     const topY = points.reduce((minY, [, y]) => Math.min(minY, y), bottom);
     const gradient = ctx.createLinearGradient(0, topY, 0, bottom);
@@ -1366,18 +1431,25 @@
     ctx.fillStyle = gradient;
     ctx.fill();
 
-    ctx.beginPath();
-    points.forEach(([x, y], index) => {
-      if (index === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.strokeStyle = active
+    const lineColor = active
       ? hudColor("--hud-wave-line", "#2563eb")
       : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
-    ctx.lineWidth = 2.5;
+    ctx.save();
+    ctx.beginPath();
+    traceHudSmoothPath(ctx, points);
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
+    if (active) {
+      ctx.globalAlpha = 0.18;
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 8;
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = lineColor;
+    ctx.lineWidth = 2.25;
     ctx.stroke();
+    ctx.restore();
   }
 
   function drawAiHudWave(deviceState, control, wave) {
@@ -1447,14 +1519,42 @@
     }
     const recentActive =
       current.active || aiHudHistory.some((item) => item.active && item.t >= now - 2000);
-    drawHudWavePath(ctx, w, h, points, recentActive, padT + plotH);
-
-    ctx.fillStyle = recentActive
+    const lineColor = recentActive
       ? hudColor("--hud-wave-line", "#2563eb")
       : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
+    drawHudWavePath(ctx, w, h, points, recentActive, padT + plotH, padT);
+
+    ctx.save();
+    ctx.strokeStyle = lineColor;
+    ctx.globalAlpha = recentActive ? 0.32 : 0.16;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
     ctx.beginPath();
-    ctx.arc(currentX, currentY, 3, 0, Math.PI * 2);
+    ctx.moveTo(currentX, padT);
+    ctx.lineTo(currentX, padT + plotH);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.fillStyle = lineColor;
+    if (recentActive) {
+      const pulse = (Math.sin(now / 300) + 1) / 2;
+      ctx.save();
+      ctx.globalAlpha = 0.28 * (1 - pulse * 0.5);
+      ctx.beginPath();
+      ctx.arc(currentX, currentY, 7 + pulse * 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.beginPath();
+    ctx.arc(currentX, currentY, 3.5, 0, Math.PI * 2);
     ctx.fill();
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = hudColor("--hud-wave-bg", "#ffffff");
+    ctx.beginPath();
+    ctx.arc(currentX, currentY, 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
 
     ctx.fillStyle = hudColor("--hud-muted", "rgba(37, 99, 235, 0.55)");
     ctx.font = '10px "Segoe UI", "Noto Sans SC", sans-serif';

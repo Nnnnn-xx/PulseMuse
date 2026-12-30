@@ -35,9 +35,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -677,7 +679,36 @@ private fun DeviceWaveform(
             history?.samples ?: emptyList(),
             dynamic,
         )
-        if (points.isEmpty() || !active) return@Canvas
+        if (points.isEmpty()) return@Canvas
+
+        val baseY = height - 1f
+        val barColor = if (active) colors.accent else colors.muted
+        val barCount = (width / 9f).roundToInt().coerceIn(12, 48)
+        val barWidth = (width / barCount - 4f).coerceAtLeast(1.5f)
+        for (i in 0 until barCount) {
+            val t = if (barCount == 1) 0f else i / (barCount - 1).toFloat()
+            val idx = (t * (points.size - 1)).roundToInt().coerceIn(0, points.size - 1)
+            val value = ((baseY - points[idx].y) / height).coerceIn(0f, 1f)
+            val barHeight = (value * height).coerceAtLeast(2.dp.toPx())
+            val x = (t * width - barWidth / 2f).coerceAtLeast(0f)
+            drawRoundRect(
+                color = barColor.copy(
+                    alpha = if (active) 0.16f + value * 0.5f else 0.10f + value * 0.16f,
+                ),
+                topLeft = Offset(x, baseY - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+            )
+        }
+        if (!active) {
+            drawLine(
+                color = colors.borderStrong.copy(alpha = 0.6f),
+                start = Offset(0f, baseY),
+                end = Offset(width, baseY),
+                strokeWidth = 1.5f,
+            )
+            return@Canvas
+        }
 
         val line = Path()
         val fill = Path()
@@ -703,13 +734,21 @@ private fun DeviceWaveform(
         )
         drawPath(
             line,
-            color = lineColor.copy(alpha = 0.18f),
-            style = Stroke(width = 7f),
+            color = lineColor.copy(alpha = 0.2f),
+            style = Stroke(width = 8f),
         )
         drawPath(line, lineColor, style = Stroke(width = 2.5f))
         val last = points.last()
-        drawCircle(lineColor.copy(alpha = 0.22f), radius = 8f, center = last)
-        drawCircle(lineColor, radius = 3.5f, center = last)
+        drawLine(
+            color = lineColor.copy(alpha = 0.3f),
+            start = Offset(width, 0f),
+            end = Offset(width, height),
+            strokeWidth = 1f,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 6f)),
+        )
+        drawCircle(lineColor.copy(alpha = 0.24f), radius = 9f, center = last)
+        drawCircle(lineColor, radius = 4f, center = last)
+        drawCircle(colors.bg, radius = 1.6f, center = last)
     }
 }
 
