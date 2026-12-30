@@ -277,6 +277,24 @@
   font-variant-numeric: tabular-nums;
 }
 
+.memory-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+}
+
+.memory-heading-actions[hidden] {
+  display: none;
+}
+
+.memory-heading-actions .btn-mini {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
 .memory-controls {
   display: flex;
   align-items: center;

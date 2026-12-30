@@ -16,6 +16,9 @@
   const memoryInjectionMode = $("memoryInjectionMode");
   const memoryRulesBtn = $("memoryRulesBtn");
   const memoryAddRowBtn = $("memoryAddRowBtn");
+  const memoryHeadingActions = $("memoryHeadingActions");
+  const memoryCollapseAllBtn = $("memoryCollapseAllBtn");
+  const memoryExpandAllBtn = $("memoryExpandAllBtn");
   const memoryGridWrap = $("memoryGridWrap");
   const memoryGrid = $("memoryGrid");
   const memoryGridHead = $("memoryGridHead");
@@ -512,6 +515,7 @@
     const singleRowFull = Boolean(tableDef.single_row) && rows.length > 0;
     memoryAddRowBtn.disabled = singleRowFull || Boolean(draft);
     memoryAddRowBtn.title = singleRowFull ? "该表为单行表，请直接编辑现有行" : "";
+    memoryHeadingActions.hidden = Boolean(tableDef.single_row) || rows.length === 0;
     renderGrid();
   }
 
@@ -849,6 +853,16 @@
 
   memoryRulesBtn.addEventListener("click", openRulesModal);
   memoryAddRowBtn.addEventListener("click", startDraftRow);
+  memoryCollapseAllBtn.addEventListener("click", () => {
+    if (!tableDef || tableDef.single_row) return;
+    rows.forEach((row) => collapsedRows.add(`${tableDef.id}:${row.row_id}`));
+    renderGrid();
+  });
+  memoryExpandAllBtn.addEventListener("click", () => {
+    if (!tableDef || tableDef.single_row) return;
+    rows.forEach((row) => collapsedRows.delete(`${tableDef.id}:${row.row_id}`));
+    renderGrid();
+  });
   memoryRefreshBtn.addEventListener("click", () => {
     if (!api || sessionId == null) return;
     queueMutation(async () => {
