@@ -49,6 +49,7 @@ class DeviceStatusBarTest {
         error = null,
         battery = 80u,
         running = running,
+        intensity = null,
         connected = connected,
         selectedAddress = "AA:BB",
         selectedName = "TF-ROCK",

@@ -366,7 +366,7 @@ fun ControlScreen(
         val active = state.running == true || state.wave.active
         val scope = rememberCoroutineScope()
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
-        var liveSync by remember { mutableStateOf(false) }
+        var liveSync by remember { mutableStateOf(active) }
         var sliderJob by remember { mutableStateOf<Job?>(null) }
         fun cancelSliderSync() {
             sliderJob?.cancel()
@@ -374,10 +374,8 @@ fun ControlScreen(
         }
         LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
         LaunchedEffect(active, state.connected) {
-            if (!active || !state.connected) {
-                cancelSliderSync()
-                liveSync = false
-            }
+            liveSync = active && state.connected
+            if (!liveSync) cancelSliderSync()
         }
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(

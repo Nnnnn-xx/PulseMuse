@@ -82,6 +82,7 @@ class DeviceControllerTest {
             error = null,
             battery = 77u,
             running = true,
+            intensity = 55u,
             connected = true,
             selectedAddress = "AA:BB",
             selectedName = "TF-ROCK",
@@ -108,6 +109,7 @@ class DeviceControllerTest {
         assertEquals("connected", controller.state.phase)
         assertEquals(77, controller.state.battery)
         assertEquals(true, controller.state.running)
+        assertEquals(55, controller.state.intensity)
         assertEquals("AA:BB", controller.state.selectedAddress)
         assertEquals(4, controller.state.mode)
         assertEquals(true, controller.state.heating)
@@ -320,6 +322,7 @@ class DeviceControllerTest {
         error = null,
         battery = 80u,
         running = true,
+        intensity = 40u,
         connected = true,
         selectedAddress = "AA:BB",
         selectedName = "TF-ROCK",

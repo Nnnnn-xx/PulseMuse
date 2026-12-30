@@ -36,15 +36,17 @@ fun rememberSoundPermissionUi(): SoundPermissionUi {
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        val callback = pending
-        pending = null
         if (!granted) {
+            val callback = pending
+            pending = null
             callback?.invoke(SoundConsentResult(Activity.RESULT_CANCELED, null))
             return@rememberLauncherForActivityResult
         }
         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
             as? MediaProjectionManager
         if (manager == null) {
+            val callback = pending
+            pending = null
             callback?.invoke(SoundConsentResult(Activity.RESULT_CANCELED, null))
             return@rememberLauncherForActivityResult
         }

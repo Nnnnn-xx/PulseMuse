@@ -22,6 +22,7 @@ class FakeDeviceControlBridge(
         error = null,
         battery = null,
         running = null,
+        intensity = null,
         connected = false,
         selectedAddress = null,
         selectedName = "TF-ROCK",

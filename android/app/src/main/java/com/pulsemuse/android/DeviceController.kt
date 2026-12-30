@@ -108,6 +108,7 @@ class DeviceController(
                 error = snapshot.error,
                 battery = snapshot.battery?.toInt(),
                 running = snapshot.running,
+                intensity = snapshot.intensity?.toInt() ?: state.intensity,
                 connected = snapshot.connected,
                 selectedAddress = snapshot.selectedAddress ?: state.selectedAddress,
                 selectedName = snapshot.selectedName,

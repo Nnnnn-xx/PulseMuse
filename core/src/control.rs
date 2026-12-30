@@ -26,6 +26,7 @@ struct ControlState {
     error: Option<String>,
     battery: Option<u8>,
     running: Option<bool>,
+    intensity: Option<u8>,
     mode: Option<u8>,
     heating: Option<bool>,
     wave: WaveInfo,
@@ -38,6 +39,7 @@ pub struct ControlSnapshotData {
     pub error: Option<String>,
     pub battery: Option<u8>,
     pub running: Option<bool>,
+    pub intensity: Option<u8>,
     pub connected: bool,
     pub selected_address: Option<String>,
     pub selected_name: String,
@@ -130,6 +132,7 @@ impl ControlCore {
                 error: None,
                 battery: None,
                 running: None,
+                intensity: None,
                 mode: None,
                 heating: None,
                 wave: WaveInfo::default(),
@@ -176,13 +179,14 @@ impl ControlCore {
     // ------------------------------------------------------------ 状态与 API
 
     pub fn snapshot(&self) -> ControlSnapshotData {
-        let (phase, error, battery, running, mode, heating, wave) = {
+        let (phase, error, battery, running, intensity, mode, heating, wave) = {
             let st = self.inner.shared.state.lock().unwrap();
             (
                 st.phase.clone(),
                 st.error.clone(),
                 st.battery,
                 st.running,
+                st.intensity,
                 st.mode,
                 st.heating,
                 st.wave.clone(),
@@ -195,6 +199,7 @@ impl ControlCore {
             error,
             battery,
             running,
+            intensity,
             connected: self.is_connected(),
             selected_address: selected.address,
             selected_name: selected.name,
@@ -217,6 +222,7 @@ impl ControlCore {
             "error": snap.error,
             "battery": snap.battery,
             "running": snap.running,
+            "intensity": snap.intensity,
             "mode": snap.mode,
             "heating": snap.heating,
             "wave": snap.wave,
@@ -465,34 +471,7 @@ async fn worker_loop(
                     worker.shutdown(ack).await;
                     break;
                 }
-                Some(mut cmd) => {
-                    if matches!(cmd, ControlCommand::Vibrate(_)) {
-                        let mut next_cmd = None;
-                        loop {
-                            match rx.try_recv() {
-                                Ok(ControlCommand::Vibrate(level)) => {
-                                    cmd = ControlCommand::Vibrate(level);
-                                }
-                                Ok(other) => {
-                                    next_cmd = Some(other);
-                                    break;
-                                }
-                                Err(_) => break,
-                            }
-                        }
-                        worker.on_cmd(cmd).await;
-                        match next_cmd {
-                            Some(ControlCommand::Shutdown(ack)) => {
-                                worker.shutdown(ack).await;
-                                break;
-                            }
-                            Some(other) => worker.on_cmd(other).await,
-                            None => {}
-                        }
-                    } else {
-                        worker.on_cmd(cmd).await;
-                    }
-                }
+                Some(cmd) => worker.on_cmd(cmd).await,
                 None => break,
             }
         }
@@ -801,6 +780,8 @@ impl ControlMachine {
             ControlCommand::Vibrate(level) => {
                 if self.connected {
                     self.wave.stop();
+                    self.shared.state.lock().unwrap().intensity =
+                        Some((level as u16 * 2).min(100) as u8);
                     let res = match self.link.as_mut() {
                         Some(link) => link.vibrate(level, false).await,
                         None => Ok(()),
@@ -811,6 +792,7 @@ impl ControlMachine {
             ControlCommand::SetMode(mode) => {
                 if self.connected {
                     self.wave.stop();
+                    self.shared.state.lock().unwrap().intensity = Some(0);
                     let res = match self.link.as_mut() {
                         Some(link) => link.set_mode(mode).await,
                         None => Ok(()),
@@ -830,6 +812,7 @@ impl ControlMachine {
             ControlCommand::Wave(steps, loop_flag) => {
                 if self.connected && !self.shared.sound_on.load(Ordering::SeqCst) {
                     self.wave.stop();
+                    self.shared.state.lock().unwrap().intensity = Some(0);
                     let first = self.wave.start(steps, loop_flag, Instant::now());
                     let res = match self.link.as_mut() {
                         Some(link) => link.vibrate(first.level(), true).await,
@@ -841,6 +824,7 @@ impl ControlMachine {
             ControlCommand::WaveStop => {
                 if self.connected && self.wave.active() {
                     self.wave.stop();
+                    self.shared.state.lock().unwrap().intensity = Some(0);
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,
                         None => Ok(()),
@@ -851,6 +835,7 @@ impl ControlMachine {
             ControlCommand::Stop => {
                 if self.connected {
                     self.wave.stop();
+                    self.shared.state.lock().unwrap().intensity = Some(0);
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,
                         None => Ok(()),
