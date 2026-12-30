@@ -20,6 +20,7 @@ case "$(uname -s)" in
 esac
 BIN="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin"
 API=29
+TARGET_ROOT="${CARGO_TARGET_DIR:-$CORE/target}"
 
 build_abi() {
   local abi="$1" triple="$2" clang="$3"
@@ -33,7 +34,7 @@ build_abi() {
   export "RANLIB_${triple//-/_}=$BIN/llvm-ranlib"
   cargo build --release --lib --manifest-path "$CORE/Cargo.toml" --target "$triple"
   mkdir -p "$JNI_LIBS/$abi"
-  cp "$CORE/target/$triple/release/libpulsemuse_core.so" "$JNI_LIBS/$abi/"
+  cp "$TARGET_ROOT/$triple/release/libpulsemuse_core.so" "$JNI_LIBS/$abi/"
 }
 
 build_abi arm64-v8a aarch64-linux-android "aarch64-linux-android${API}-clang"
@@ -42,8 +43,8 @@ build_abi x86_64 x86_64-linux-android "x86_64-linux-android${API}-clang"
 
 # Host cdylib carries the UniFFI metadata used to generate Kotlin bindings.
 cargo build --lib --manifest-path "$CORE/Cargo.toml"
-HOST_LIB="$CORE/target/debug/pulsemuse_core.dll"
-if [ ! -f "$HOST_LIB" ]; then HOST_LIB="$CORE/target/debug/libpulsemuse_core.so"; fi
+HOST_LIB="$TARGET_ROOT/debug/pulsemuse_core.dll"
+if [ ! -f "$HOST_LIB" ]; then HOST_LIB="$TARGET_ROOT/debug/libpulsemuse_core.so"; fi
 (cd "$CORE" && cargo run --features uniffi-bindgen --bin uniffi-bindgen -- \
   generate --library "$HOST_LIB" --language kotlin --out-dir "$APP_JAVA" \
   --config "$ROOT/android/uniffi.toml" --no-format)

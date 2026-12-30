@@ -109,8 +109,9 @@ fn set_service(
     enabled: bool,
     port: Option<i64>,
     api_key: Option<String>,
+    listen: Option<String>,
 ) -> Value {
-    controller.set_service(enabled, port, api_key)
+    controller.set_service(enabled, port, api_key, listen)
 }
 
 #[tauri::command]
@@ -657,8 +658,8 @@ async fn sync_test_connection(
 }
 
 #[tauri::command]
-fn sync_get_password() -> String {
-    secret::load_sync_password(&default_config_path())
+fn sync_get_password() -> bool {
+    !secret::load_sync_password(&default_config_path()).is_empty()
 }
 
 #[tauri::command]
@@ -732,6 +733,7 @@ fn parse_args() -> (Option<String>, Option<String>) {
 }
 
 fn main() {
+    secret::register();
     let (address, name) = parse_args();
     let controller = Controller::new(address, name);
     let managed = controller.clone();

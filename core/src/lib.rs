@@ -19,6 +19,7 @@ pub mod memory;
 pub mod model_client;
 pub mod platform;
 pub mod prompts;
+pub mod secrets;
 pub mod sessions;
 pub mod settings;
 pub mod sound;

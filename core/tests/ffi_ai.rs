@@ -187,11 +187,11 @@ fn ffi_ai_provider_crud_models_roles_and_api_key_persistence() {
         .collect();
     assert_eq!(model_ids.len(), 2);
 
-    // API Key 写入应用私有目录下的 config.json。
+    // API Key 走平台安全存储，config.json 中不保留明文。
     let config_path = dir.join("config.json");
     let config: Value =
         serde_json::from_str(&std::fs::read_to_string(&config_path).unwrap()).unwrap();
-    assert_eq!(config["ai"]["providers"][0]["api_key"], "sk-secret");
+    assert_eq!(config["ai"]["providers"][0]["api_key"], "");
 
     // 编辑供应商。
     let state = parse(
@@ -243,19 +243,15 @@ fn ffi_ai_provider_crud_models_roles_and_api_key_persistence() {
 }
 
 #[test]
-fn ffi_ai_fetch_models_reads_openai_compatible_list() {
-    let server = FakeServer::start(1, |_request| {
-        (
-            "application/json".into(),
-            r#"{"data":[{"id":"b-model"},{"id":"a-model"},{"id":"a-model"}]}"#.into(),
-        )
-    });
-    let models = fetch_models(server.base_url.clone(), "sk-list".into()).unwrap();
-    assert_eq!(models, vec!["a-model".to_string(), "b-model".to_string()]);
-    let request = &server.requests()[0];
-    assert!(request.starts_with("GET /v1/models "), "{request}");
-    assert!(request.contains("Bearer sk-list"), "{request}");
-    server.join();
+fn ffi_ai_fetch_models_rejects_insecure_or_private_targets() {
+    let http_err = fetch_models("http://8.8.8.8/v1".into(), "sk-list".into())
+        .unwrap_err()
+        .to_string();
+    assert!(http_err.contains("https"), "{http_err}");
+    let lan_err = fetch_models("https://192.168.1.5/v1".into(), "sk-list".into())
+        .unwrap_err()
+        .to_string();
+    assert!(lan_err.contains("内网"), "{lan_err}");
 }
 
 #[test]
@@ -337,7 +333,7 @@ fn ffi_ai_streams_chat_through_listener_and_persists_messages() {
 
     let config: Value =
         serde_json::from_str(&std::fs::read_to_string(dir.join("config.json")).unwrap()).unwrap();
-    assert_eq!(config["ai"]["providers"][0]["api_key"], "sk-chat");
+    assert_eq!(config["ai"]["providers"][0]["api_key"], "");
 
     server.join();
     let _ = std::fs::remove_dir_all(&dir);
@@ -649,7 +645,7 @@ fn ffi_ai_control_tools_execute_immediately_on_android_device_and_mark_bubble() 
         } else {
             let sse = concat!(
                 "data: {\"choices\":[{\"delta\":{\"content\":\"剧情\"},\"finish_reason\":null}]}\n\n",
-                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"vibrate\",\"arguments\":\"{\\\"level\\\":20}\"}}]},\"finish_reason\":null}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"vibrate\",\"arguments\":\"{\\\"level\\\":25}\"}}]},\"finish_reason\":null}]}\n\n",
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":1,\"id\":\"c2\",\"type\":\"function\",\"function\":{\"name\":\"get_status\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":2,\"id\":\"c3\",\"type\":\"function\",\"function\":{\"name\":\"stop\",\"arguments\":\"{}\"}}]},\"finish_reason\":null}]}\n\n",
                 "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":3,\"id\":\"c4\",\"type\":\"function\",\"function\":{\"name\":\"wave\",\"arguments\":\"{\\\"steps\\\":[{\\\"strength\\\":30,\\\"seconds\\\":1}],\\\"loop\\\":false}\"}}]},\"finish_reason\":null}]}\n\n",
@@ -702,7 +698,7 @@ fn ffi_ai_control_tools_execute_immediately_on_android_device_and_mark_bubble() 
     wait_until(|| transport.vibrates.lock().unwrap().contains(&(15, true)));
     let vibrates = transport.vibrates.lock().unwrap().clone();
     assert!(
-        vibrates.contains(&(20, false)),
+        vibrates.contains(&(13, false)),
         "vibrate tool must reach the Android device: {vibrates:?}"
     );
     assert!(

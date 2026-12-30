@@ -11,9 +11,12 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use crate::secrets;
 use crate::settings::{load_config, update_config};
 
 pub use engine::{sync_with_client, sync_with_client_mode, SyncMode, SyncReport};
+
+const APP_PASSWORD_SECRET: &str = "sync_app_password";
 pub use webdav::{HttpWebDavClient, WebDav};
 
 fn default_true() -> bool {
@@ -53,7 +56,7 @@ impl Default for SyncItems {
     }
 }
 
-/// WebDAV 配置（不含同步密码；同步密码由 Android 安全存储保存）。
+/// WebDAV 配置：`app_password` 不落盘到 `config.json`，读写时走平台安全存储。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
 pub struct SyncSettings {
     #[serde(default)]
@@ -77,18 +80,39 @@ pub struct SyncResult {
     pub message: String,
 }
 
-/// 读取 `config.json` 中的同步设置；缺失字段使用默认值。
+/// 读取同步设置；旧版明文 `app_password` 会被迁移到安全存储并从配置中清空。
 pub fn read_sync_settings(config_path: &Path) -> SyncSettings {
     let cfg = load_config(config_path);
-    cfg.get("sync")
+    let mut settings: SyncSettings = cfg
+        .get("sync")
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let legacy = settings.app_password.trim().to_string().to_string();
+    if !legacy.is_empty() {
+        if secrets::get(config_path, APP_PASSWORD_SECRET).is_none() {
+            let _ = secrets::set(config_path, APP_PASSWORD_SECRET, Some(&legacy));
+        }
+        // 安全存储写入成功后才清掉旧明文，避免失败时丢密码。
+        if secrets::get(config_path, APP_PASSWORD_SECRET).is_some() {
+            let _ = update_config(
+                config_path,
+                &json!({ "sync": { "app_password": "" } }),
+            );
+        }
+    }
+    settings.app_password = secrets::get(config_path, APP_PASSWORD_SECRET).unwrap_or_default();
+    settings
 }
 
-/// 保存同步设置到 `config.json`；不会写入同步密码。
+/// 保存同步设置：`app_password` 写入平台安全存储，`config.json` 只保留非敏感字段。
 pub fn write_sync_settings(config_path: &Path, settings: &SyncSettings) -> Result<(), String> {
-    let value = serde_json::to_value(settings).map_err(|e| format!("序列化同步设置失败：{e}"))?;
+    let mut value =
+        serde_json::to_value(settings).map_err(|e| format!("序列化同步设置失败：{e}"))?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert("app_password".into(), json!(""));
+    }
+    secrets::set(config_path, APP_PASSWORD_SECRET, Some(&settings.app_password))?;
     update_config(config_path, &json!({ "sync": value }))
 }
 

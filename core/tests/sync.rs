@@ -452,6 +452,31 @@ fn sync_settings_round_trip_without_sync_password() {
     assert_eq!(read_sync_settings(&path), saved);
     let raw = fs::read_to_string(&path).unwrap();
     assert!(!raw.contains("sync_password"));
+    assert!(!raw.contains("app-password"));
+}
+
+#[test]
+fn legacy_plaintext_app_password_is_migrated_out_of_config() {
+    let dir = TempDir::new("legacy-app-password");
+    let path = dir.path.join("config.json");
+    fs::write(
+        &path,
+        serde_json::to_string_pretty(&json!({
+            "sync": {
+                "url": "https://dav.example/root",
+                "username": "user",
+                "app_password": "legacy-secret",
+                "items": {"skill": true}
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let settings = read_sync_settings(&path);
+    assert_eq!(settings.app_password, "legacy-secret");
+    let raw = fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("legacy-secret"));
+    assert_eq!(read_sync_settings(&path).app_password, "legacy-secret");
 }
 
 struct TestWebDavServer {
@@ -815,7 +840,11 @@ fn model_config_syncs_providers_models_roles_and_conflicts() {
     let report = sync(&b.path, &dav, "pw", &s);
     assert!(report.pulled.iter().any(|item| item == "model_config"));
     let cfg_b = read_config(&b.path);
-    assert_eq!(cfg_b["ai"]["providers"][0]["api_key"], "sk-secret");
+    assert_eq!(cfg_b["ai"]["providers"][0]["api_key"], "");
+    let registry_b =
+        pulsemuse_core::config::model_registry_value(&b.path.join("config.json")).unwrap();
+    // API Key 只保存在本机安全存储，不随 WebDAV 同步。
+    assert_eq!(registry_b["providers"][0]["api_key"], "");
     assert_eq!(cfg_b["ai"]["models"][0]["model"], "model-x");
     assert_eq!(cfg_b["ai"]["roles"]["chat"]["reasoning_effort"], "high");
     assert_eq!(cfg_b["ai"]["skill"], "保留的规则");

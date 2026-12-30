@@ -200,12 +200,21 @@
             </label>
           </div>
         </div>
-        <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。</p>
+        <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。</p>
         <div class="service-form">
           <div class="service-field">
             <label class="field-label" for="servicePort">端口</label>
             <span class="input-wrap input-wrap-port">
               <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
+            </span>
+          </div>
+          <div class="service-field">
+            <label class="field-label" for="serviceListen">监听地址</label>
+            <span class="input-wrap">
+              <select id="serviceListen">
+                <option value="127.0.0.1">仅本机（127.0.0.1）</option>
+                <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
+              </select>
             </span>
           </div>
           <div class="service-field">
@@ -653,9 +662,11 @@
               <label class="field-label" for="aiSyncPassword">同步密码</label>
               <span class="input-wrap input-wrap-key"><input type="password" id="aiSyncPassword" autocomplete="off" spellcheck="false"></span>
             </div>
+            <p class="form-hint">已设置时留空则保持不变；同步时会使用已保存的密码。</p>
           </div>
           <div class="ai-settings-block">
             <h3>同步项</h3>
+            <p class="form-hint">注意：同步会覆盖本地的 Skill、系统提示词、模型配置等内容（按勾选项），请只连接可信的 WebDAV 账号。</p>
             <div class="sync-items" id="aiSyncItems">
               <label class="sync-item"><input type="checkbox" id="aiSyncSkill" checked> Skill（共享控制规则 + 设备控制规则）</label>
               <label class="sync-item"><input type="checkbox" id="aiSyncSystemPrompt" checked> 系统提示词</label>
@@ -802,17 +813,18 @@
           <div class="ai-role-fields">
             <div class="form-field">
               <label class="field-label" for="aiMinVibrateLevel">最小震动等级</label>
-              <span class="input-wrap"><input type="number" id="aiMinVibrateLevel" min="0" max="100" step="1"></span>
+              <span class="input-wrap"><input type="number" id="aiMinVibrateLevel" min="10" max="100" step="1"></span>
             </div>
             <div class="form-field">
               <label class="field-label" for="aiMinVibrateSeconds">最小震动时长（秒）</label>
-              <span class="input-wrap"><input type="number" id="aiMinVibrateSeconds" min="1" step="1"></span>
+              <span class="input-wrap"><input type="number" id="aiMinVibrateSeconds" min="5" step="1"></span>
             </div>
             <div class="form-field">
               <label class="field-label" for="aiHeartbeatLevel">心跳震动强度</label>
               <span class="input-wrap"><input type="number" id="aiHeartbeatLevel" min="1" max="100" step="1"></span>
             </div>
           </div>
+          <p class="form-hint">安全下限：最小震动等级不低于 10，最小震动时长不低于 5 秒。开启同步后，WebDAV 上的 Skill / 系统提示词会覆盖本地内容。</p>
           <div class="modal-actions">
             <span class="form-hint" id="aiControlLimitsSaved" hidden>已保存</span>
             <button type="button" class="btn" id="aiControlLimitsSaveBtn">保存控制限制</button>

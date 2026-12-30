@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::io::Read;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -37,10 +39,70 @@ impl ServiceBackend for Controller {
     }
 }
 
+const MAX_AUTH_FAILURES: u32 = 5;
+const AUTH_LOCKOUT: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct AuthLimiter {
+    failures: u32,
+    blocked_until: Option<Instant>,
+}
+
+impl AuthLimiter {
+    fn is_blocked(&mut self, now: Instant) -> bool {
+        match self.blocked_until {
+            Some(until) if now < until => true,
+            Some(_) => {
+                self.blocked_until = None;
+                self.failures = 0;
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn record_failure(&mut self, now: Instant) {
+        self.failures += 1;
+        if self.failures >= MAX_AUTH_FAILURES {
+            self.blocked_until = Some(now + AUTH_LOCKOUT);
+            self.failures = 0;
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.failures = 0;
+    }
+}
+
+/// 按客户端地址隔离失败计数，避免任意来源用错误密钥锁死所有调用方。
+#[derive(Default)]
+struct AuthLimiters {
+    clients: HashMap<IpAddr, AuthLimiter>,
+    fallback: AuthLimiter,
+}
+
+impl AuthLimiters {
+    fn limiter_for(&mut self, ip: Option<IpAddr>, now: Instant) -> &mut AuthLimiter {
+        if self.clients.len() > 256 {
+            self.clients
+                .retain(|_, limiter| limiter.is_blocked(now) || limiter.failures > 0);
+        }
+        match ip {
+            Some(ip) => self.clients.entry(ip).or_default(),
+            None => &mut self.fallback,
+        }
+    }
+}
+
+fn request_ip(request: &Request) -> Option<IpAddr> {
+    request.remote_addr().map(|addr| addr.ip())
+}
+
 pub fn run(server: Server, backend: Arc<dyn ServiceBackend>, stop: Arc<AtomicBool>) {
+    let mut limiters = AuthLimiters::default();
     while !stop.load(Ordering::SeqCst) {
         match server.recv_timeout(Duration::from_millis(200)) {
-            Ok(Some(request)) => handle(request, backend.as_ref()),
+            Ok(Some(request)) => handle(request, backend.as_ref(), &mut limiters),
             Ok(None) => {}
             Err(_) => break,
         }
@@ -270,21 +332,34 @@ fn handle_mcp(mut request: Request, backend: &dyn ServiceBackend) {
     }
 }
 
-fn handle(request: Request, backend: &dyn ServiceBackend) {
+fn handle(request: Request, backend: &dyn ServiceBackend, limiters: &mut AuthLimiters) {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
+    let ip = request_ip(&request);
 
     let Some(route) = route(&method, &path) else {
         respond(request, 404, json!({"ok": false, "error": "未知接口"}));
         return;
     };
 
+    let now = Instant::now();
+    let limiter = limiters.limiter_for(ip, now);
+    if limiter.is_blocked(now) {
+        respond(
+            request,
+            429,
+            json!({"ok": false, "error": "鉴权失败次数过多，请稍后再试"}),
+        );
+        return;
+    }
+
     // 鉴权：X-API-Key（兼容 Authorization: Bearer），仅对已启用路径生效。
     let key = backend.api_key();
     if !key.is_empty() {
         let given = api_key_from_headers(request.headers());
         if !constant_time_eq(given.as_bytes(), key.as_bytes()) {
+            limiter.record_failure(now);
             respond(
                 request,
                 401,
@@ -292,6 +367,7 @@ fn handle(request: Request, backend: &dyn ServiceBackend) {
             );
             return;
         }
+        limiter.record_success();
     }
 
     match route {

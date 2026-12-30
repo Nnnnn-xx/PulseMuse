@@ -14,16 +14,21 @@ use pulsemuse_core::device::{
 use crate::devices::tfrock::TfRockTransport;
 use crate::platform::DesktopPlatform;
 use crate::service::{self, ServiceBackend, ServiceRuntime};
+use pulsemuse_core::secrets;
 use pulsemuse_core::settings::{default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
 use pulsemuse_core::wave::WaveStep;
 
 const DEFAULT_API_PORT: u16 = 8765;
+const DEFAULT_LISTEN: &str = "127.0.0.1";
+const SERVICE_API_KEY_SECRET: &str = "service_api_key";
+const MIN_API_KEY_LEN: usize = 16;
 
 #[derive(Clone, Serialize)]
 pub struct ServiceInfo {
     pub enabled: bool,
     pub port: u16,
+    pub listen: String,
     pub key: String,
     pub error: Option<String>,
     pub urls: Vec<String>,
@@ -65,8 +70,8 @@ fn check_api_key(value: Option<String>) -> Result<String, String> {
         return Err("鉴权密钥必须是字符串".into());
     };
     let len = key.chars().count();
-    if len < 8 {
-        return Err("鉴权密钥至少需要 8 个字符".into());
+    if len < MIN_API_KEY_LEN {
+        return Err(format!("鉴权密钥至少需要 {MIN_API_KEY_LEN} 个字符"));
     }
     if len > 256 {
         return Err("鉴权密钥不能超过 256 个字符".into());
@@ -75,6 +80,14 @@ fn check_api_key(value: Option<String>) -> Result<String, String> {
         return Err("鉴权密钥不能包含空白字符".into());
     }
     Ok(key)
+}
+
+fn check_listen(value: Option<&str>) -> Result<String, String> {
+    match value.map(str::trim) {
+        None | Some("") | Some("127.0.0.1") => Ok(DEFAULT_LISTEN.into()),
+        Some("0.0.0.0") => Ok("0.0.0.0".into()),
+        Some(_) => Err("监听地址只能是 127.0.0.1 或 0.0.0.0".into()),
+    }
 }
 
 fn load_device_selection(config_path: &Path) -> DeviceSelection {
@@ -110,7 +123,10 @@ pub async fn scan_devices(
     }
 }
 
-fn local_urls(port: u16) -> Vec<String> {
+fn local_urls(port: u16, listen: &str) -> Vec<String> {
+    if listen == DEFAULT_LISTEN {
+        return vec![format!("http://127.0.0.1:{port}")];
+    }
     let mut ips = Vec::new();
     if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
         if sock.connect("8.8.8.8:80").is_ok() {
@@ -145,10 +161,25 @@ impl Controller {
             .and_then(Value::as_i64)
             .and_then(|p| check_port(Some(p)).ok())
             .unwrap_or(DEFAULT_API_PORT);
-        let key = cfg
+        let listen = check_listen(cfg.pointer("/service/listen").and_then(Value::as_str))
+            .unwrap_or_else(|_| DEFAULT_LISTEN.into());
+        let legacy_key = cfg
             .get("api_key")
             .and_then(Value::as_str)
-            .and_then(|k| check_api_key(Some(k.to_string())).ok())
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string);
+        if let Some(legacy) = legacy_key {
+            if secrets::get(&config_path, SERVICE_API_KEY_SECRET).is_none() {
+                let _ = secrets::set(&config_path, SERVICE_API_KEY_SECRET, Some(&legacy));
+            }
+            // 只有安全存储确实拿到密钥后才清掉旧明文，避免写入失败时丢 key。
+            if secrets::get(&config_path, SERVICE_API_KEY_SECRET).is_some() {
+                let _ = update_config(&config_path, &json!({ "api_key": "" }));
+            }
+        }
+        let key = secrets::get(&config_path, SERVICE_API_KEY_SECRET)
+            .and_then(|k| check_api_key(Some(k)).ok())
             .unwrap_or_else(generate_key);
 
         let mut selection = load_device_selection(&config_path);
@@ -171,6 +202,7 @@ impl Controller {
             service: Mutex::new(ServiceInfo {
                 enabled: false,
                 port,
+                listen,
                 key,
                 error: None,
                 urls: Vec::new(),
@@ -281,7 +313,13 @@ impl Controller {
 
     /// 接口服务开关：开启后同一端口同时提供普通接口与 MCP 接口；关闭即停止监听并释放端口。
     /// 开关状态不持久化。
-    pub fn set_service(&self, enabled: bool, port: Option<i64>, api_key: Option<String>) -> Value {
+    pub fn set_service(
+        &self,
+        enabled: bool,
+        port: Option<i64>,
+        api_key: Option<String>,
+        listen: Option<String>,
+    ) -> Value {
         let _guard = self.inner.service_op.lock().unwrap();
         if !enabled {
             self.stop_service();
@@ -302,24 +340,36 @@ impl Controller {
                 return self.get_state();
             }
         };
+        let listen_val = match check_listen(listen.as_deref()) {
+            Ok(value) => value,
+            Err(e) => {
+                self.set_service_error(&e);
+                return self.get_state();
+            }
+        };
 
+        let current_listen = self.inner.service.lock().unwrap().listen.clone();
         let running = self
             .inner
             .service_runtime
             .lock()
             .unwrap()
             .port
-            .map(|running_port| running_port == port_val)
+            .map(|running_port| running_port == port_val && current_listen == listen_val)
             .unwrap_or(false);
         if !running {
             self.stop_service();
-            let server = match tiny_http::Server::http(("0.0.0.0", port_val)) {
+            let server = match tiny_http::Server::http((listen_val.as_str(), port_val)) {
                 Ok(server) => server,
                 Err(e) => {
                     self.set_service_error(&format!("无法监听端口 {port_val}：{e}"));
                     return self.get_state();
                 }
             };
+            if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
+                self.set_service_error(&format!("保存接口服务配置失败：{e}"));
+                return self.get_state();
+            }
             let stop = Arc::new(AtomicBool::new(false));
             let backend: Arc<dyn ServiceBackend> = Arc::new(self.clone());
             let stop_flag = stop.clone();
@@ -331,16 +381,19 @@ impl Controller {
             rt.stop = Some(stop);
             rt.thread = thread;
             rt.port = Some(port_val);
+        } else if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
+            self.set_service_error(&format!("保存接口服务配置失败：{e}"));
+            return self.get_state();
         }
-        let urls = local_urls(port_val);
+        let urls = local_urls(port_val, &listen_val);
         self.update_service(|st| {
             st.enabled = true;
             st.port = port_val;
+            st.listen = listen_val.clone();
             st.key = key_val.clone();
             st.error = None;
             st.urls = urls;
         });
-        self.save_config(port_val, &key_val);
         self.get_state()
     }
 
@@ -404,11 +457,16 @@ impl Controller {
         });
     }
 
-    fn save_config(&self, port: u16, key: &str) {
-        let _ = update_config(
+    fn save_config(&self, port: u16, listen: &str, key: &str) -> Result<(), String> {
+        secrets::set(
             &self.inner.config_path,
-            &json!({"port": port, "api_key": key}),
-        );
+            SERVICE_API_KEY_SECRET,
+            Some(key),
+        )?;
+        update_config(
+            &self.inner.config_path,
+            &json!({"port": port, "api_key": "", "service": {"listen": listen}}),
+        )
     }
 }
 
@@ -525,23 +583,28 @@ mod service_tests {
         let state = ctrl.get_state();
         assert_eq!(state["service"]["enabled"], false);
         assert_eq!(state["service"]["port"], 8765);
-        assert!(state["service"]["key"].as_str().unwrap().chars().count() >= 8);
+        assert_eq!(state["service"]["listen"], "127.0.0.1");
+        assert!(state["service"]["key"].as_str().unwrap().chars().count() >= 16);
 
         let port = free_port();
         let key = "{{SECRET_2k66jjbn}}";
 
-        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()));
+        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
         assert_eq!(state["service"]["enabled"], true);
         assert_eq!(state["service"]["port"], port);
+        assert_eq!(state["service"]["listen"], "127.0.0.1");
         assert_eq!(state["service"]["key"], key);
         assert!(state["service"]["error"].is_null());
-        assert!(!state["service"]["urls"].as_array().unwrap().is_empty());
+        assert_eq!(
+            state["service"]["urls"].as_array().unwrap(),
+            &vec![json!(format!("http://127.0.0.1:{port}"))]
+        );
         assert!(can_connect(port));
         let cfg = load_config(&config_path);
         assert_eq!(cfg["port"], port);
-        assert_eq!(cfg["api_key"], key);
+        assert_eq!(cfg["api_key"], "");
+        assert_eq!(cfg["service"]["listen"], "127.0.0.1");
         assert!(cfg.get("enabled").is_none());
-        assert!(cfg.get("service").is_none());
 
         let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
         assert_eq!(http_status(port, "GET", "/status", Some(key), ""), 503);
@@ -549,7 +612,7 @@ mod service_tests {
         assert_eq!(http_status(port, "POST", "/mcp", Some(key), init), 200);
         assert_eq!(http_status(port, "POST", "/mcp", None, init), 401);
 
-        let state = ctrl.set_service(false, Some(port as i64), Some(key.into()));
+        let state = ctrl.set_service(false, Some(port as i64), Some(key.into()), None);
         assert_eq!(state["service"]["enabled"], false);
         assert!(state["service"]["urls"].as_array().unwrap().is_empty());
         assert!(state["service"]["error"].is_null());
@@ -559,14 +622,14 @@ mod service_tests {
         drop(rebound);
         let cfg = load_config(&config_path);
         assert_eq!(cfg["port"], port);
-        assert_eq!(cfg["api_key"], key);
+        assert_eq!(cfg["api_key"], "");
         assert!(cfg.get("enabled").is_none());
-        assert!(cfg.get("service").is_none());
 
         let restarted = Controller::new_for_test(config_path.clone());
         let state = restarted.get_state();
         assert_eq!(state["service"]["enabled"], false);
         assert_eq!(state["service"]["port"], port);
+        assert_eq!(state["service"]["listen"], "127.0.0.1");
         assert_eq!(state["service"]["key"], key);
         assert!(!can_connect(port));
     }
@@ -579,7 +642,7 @@ mod service_tests {
         let port = free_port();
         let key = "{{SECRET_3n0d0n54}}";
 
-        let state = ctrl.set_service(true, Some(0), Some(key.into()));
+        let state = ctrl.set_service(true, Some(0), Some(key.into()), None);
         assert_eq!(state["service"]["enabled"], false);
         assert!(state["service"]["error"]
             .as_str()
@@ -587,16 +650,16 @@ mod service_tests {
             .contains("端口"));
         assert!(!config_path.exists());
 
-        let state = ctrl.set_service(true, Some(port as i64), Some("short".into()));
+        let state = ctrl.set_service(true, Some(port as i64), Some("short".into()), None);
         assert_eq!(state["service"]["enabled"], false);
         assert!(state["service"]["error"]
             .as_str()
             .unwrap()
-            .contains("至少需要 8"));
+            .contains("至少需要 16"));
         assert!(!config_path.exists());
 
-        let busy = TcpListener::bind(("0.0.0.0", port)).unwrap();
-        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()));
+        let busy = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
         assert_eq!(state["service"]["enabled"], false);
         assert!(state["service"]["error"]
             .as_str()
@@ -605,14 +668,14 @@ mod service_tests {
         assert!(!config_path.exists());
         drop(busy);
 
-        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()));
+        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
         assert_eq!(state["service"]["enabled"], true);
         assert!(can_connect(port));
-        let state = ctrl.set_service(true, Some(port as i64), Some("short".into()));
+        let state = ctrl.set_service(true, Some(port as i64), Some("short".into()), None);
         assert_eq!(state["service"]["enabled"], true);
         assert!(!state["service"]["error"].is_null());
         assert!(can_connect(port));
-        ctrl.set_service(false, None, None);
+        ctrl.set_service(false, None, None, None);
         assert!(!can_connect(port));
     }
 }
