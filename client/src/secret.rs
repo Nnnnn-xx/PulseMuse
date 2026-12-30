@@ -10,15 +10,10 @@ use windows::Win32::Security::Cryptography::{
 };
 
 const SECRETS_FILE: &str = "secrets.dat";
-const LEGACY_SYNC_FILE: &str = "sync_secret.dat";
 const SYNC_PASSWORD_SECRET: &str = "sync_password";
 
 fn secrets_path(config_path: &Path) -> PathBuf {
     config_path.with_file_name(SECRETS_FILE)
-}
-
-fn legacy_sync_path(config_path: &Path) -> PathBuf {
-    config_path.with_file_name(LEGACY_SYNC_FILE)
 }
 
 fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
@@ -143,32 +138,12 @@ pub fn save_sync_password(config_path: &Path, password: &str) -> Result<(), Stri
     } else {
         Some(password)
     };
-    secrets::set(config_path, SYNC_PASSWORD_SECRET, value)?;
-    let legacy = legacy_sync_path(config_path);
-    if legacy.exists() {
-        let _ = std::fs::remove_file(&legacy);
-    }
-    Ok(())
+    secrets::set(config_path, SYNC_PASSWORD_SECRET, value)
 }
 
-/// 读取当前 Windows 用户加密保存的同步密码；兼容并迁移旧版 `sync_secret.dat`。
+/// 读取当前 Windows 用户加密保存的同步密码。
 pub fn load_sync_password(config_path: &Path) -> String {
-    if let Some(value) = secrets::get(config_path, SYNC_PASSWORD_SECRET) {
-        return value;
-    }
-    let legacy = legacy_sync_path(config_path);
-    let Ok(encrypted) = std::fs::read(&legacy) else {
-        return String::new();
-    };
-    let Some(plain) = unprotect(&encrypted) else {
-        return String::new();
-    };
-    let password = String::from_utf8(plain).unwrap_or_default();
-    if !password.is_empty() {
-        let _ = secrets::set(config_path, SYNC_PASSWORD_SECRET, Some(&password));
-        let _ = std::fs::remove_file(&legacy);
-    }
-    password
+    secrets::get(config_path, SYNC_PASSWORD_SECRET).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -187,19 +162,4 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn migrates_legacy_sync_secret_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "pulsemuse-secret-legacy-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("config.json");
-        let legacy = legacy_sync_path(&config);
-        std::fs::write(&legacy, protect(b"old-pass").unwrap()).unwrap();
-        assert_eq!(load_sync_password(&config), "old-pass");
-        assert!(!legacy.exists());
-        assert_eq!(load_sync_password(&config), "old-pass");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

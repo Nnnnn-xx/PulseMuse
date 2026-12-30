@@ -163,21 +163,6 @@ impl Controller {
             .unwrap_or(DEFAULT_API_PORT);
         let listen = check_listen(cfg.pointer("/service/listen").and_then(Value::as_str))
             .unwrap_or_else(|_| DEFAULT_LISTEN.into());
-        let legacy_key = cfg
-            .get("api_key")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|k| !k.is_empty())
-            .map(str::to_string);
-        if let Some(legacy) = legacy_key {
-            if secrets::get(&config_path, SERVICE_API_KEY_SECRET).is_none() {
-                let _ = secrets::set(&config_path, SERVICE_API_KEY_SECRET, Some(&legacy));
-            }
-            // 只有安全存储确实拿到密钥后才清掉旧明文，避免写入失败时丢 key。
-            if secrets::get(&config_path, SERVICE_API_KEY_SECRET).is_some() {
-                let _ = update_config(&config_path, &json!({ "api_key": "" }));
-            }
-        }
         let key = secrets::get(&config_path, SERVICE_API_KEY_SECRET)
             .and_then(|k| check_api_key(Some(k)).ok())
             .unwrap_or_else(generate_key);

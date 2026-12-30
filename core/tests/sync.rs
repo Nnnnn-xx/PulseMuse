@@ -455,30 +455,6 @@ fn sync_settings_round_trip_without_sync_password() {
     assert!(!raw.contains("app-password"));
 }
 
-#[test]
-fn legacy_plaintext_app_password_is_migrated_out_of_config() {
-    let dir = TempDir::new("legacy-app-password");
-    let path = dir.path.join("config.json");
-    fs::write(
-        &path,
-        serde_json::to_string_pretty(&json!({
-            "sync": {
-                "url": "https://dav.example/root",
-                "username": "user",
-                "app_password": "legacy-secret",
-                "items": {"skill": true}
-            }
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let settings = read_sync_settings(&path);
-    assert_eq!(settings.app_password, "legacy-secret");
-    let raw = fs::read_to_string(&path).unwrap();
-    assert!(!raw.contains("legacy-secret"));
-    assert_eq!(read_sync_settings(&path).app_password, "legacy-secret");
-}
-
 struct TestWebDavServer {
     addr: SocketAddr,
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,

@@ -3015,9 +3015,16 @@
     #[test]
     fn memory_model_settings_save_copy_merge_persist_and_unconfigured_error() {
         let env = TempEnv::new("memory-settings");
+        let config_path = env.config();
         std::fs::write(
-            env.config(),
-            r#"{"port":9001,"api_key":"keep-key","ai":{"main_model":{"base_url":"https://main.example/v1","model":"main-model","api_key":"sk-main"},"extra":"keep-ai"}}"#,
+            &config_path,
+            r#"{"port":9001,"api_key":"keep-key","ai":{"main_model":{"base_url":"https://main.example/v1","model":"main-model","api_key":""},"extra":"keep-ai"}}"#,
+        )
+        .unwrap();
+        crate::secrets::set(
+            &config_path,
+            &crate::config::section_secret_name("main_model"),
+            Some("sk-main"),
         )
         .unwrap();
         let svc = service(&env);

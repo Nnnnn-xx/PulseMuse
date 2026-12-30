@@ -400,15 +400,9 @@ pub fn read_model_registry(config_path: &Path) -> Result<ModelRegistry, String> 
     }
     let mut providers = parse_providers(&cfg).unwrap_or_default();
     let models = parse_models(&cfg).unwrap_or_default();
-    let mut migrated = false;
     for provider in &mut providers {
         let secret_name = provider_secret_name(provider.id);
-        if !provider.api_key.is_empty() {
-            crate::secrets::set(config_path, &secret_name, Some(&provider.api_key))?;
-            migrated = true;
-        } else if let Some(key) = crate::secrets::get(config_path, &secret_name) {
-            provider.api_key = key;
-        }
+        provider.api_key = crate::secrets::get(config_path, &secret_name).unwrap_or_default();
     }
     let fallback = empty_role_selections();
     let roles = match cfg.pointer("/ai/roles") {
@@ -427,15 +421,11 @@ pub fn read_model_registry(config_path: &Path) -> Result<ModelRegistry, String> 
         },
         _ => fallback,
     };
-    let registry = ModelRegistry {
+    Ok(ModelRegistry {
         providers,
         models,
         roles,
-    };
-    if migrated {
-        write_model_registry(config_path, &registry)?;
-    }
-    Ok(registry)
+    })
 }
 
 fn provider_value(provider: &ProviderEntry) -> Value {
@@ -783,20 +773,7 @@ pub fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig 
     let cfg = load_config(config_path);
     let mut config = model_config_from_value(&cfg, section_name);
     let secret_name = section_secret_name(section_name);
-    if !config.api_key.is_empty() {
-        if crate::secrets::get(config_path, &secret_name).is_none() {
-            let _ = crate::secrets::set(config_path, &secret_name, Some(&config.api_key));
-        }
-        // 只有安全存储确实拿到密钥后才清掉旧明文，避免失败时丢 key。
-        if crate::secrets::get(config_path, &secret_name).is_some() {
-            let _ = update_config(
-                config_path,
-                &json!({ "ai": { section_name: { "api_key": "" } } }),
-            );
-        }
-    } else if let Some(key) = crate::secrets::get(config_path, &secret_name) {
-        config.api_key = key;
-    }
+    config.api_key = crate::secrets::get(config_path, &secret_name).unwrap_or_default();
     config
 }
 

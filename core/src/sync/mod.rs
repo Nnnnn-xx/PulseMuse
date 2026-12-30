@@ -80,7 +80,7 @@ pub struct SyncResult {
     pub message: String,
 }
 
-/// 读取同步设置；旧版明文 `app_password` 会被迁移到安全存储并从配置中清空。
+/// 读取同步设置；`app_password` 只从安全存储读取。
 pub fn read_sync_settings(config_path: &Path) -> SyncSettings {
     let cfg = load_config(config_path);
     let mut settings: SyncSettings = cfg
@@ -88,19 +88,6 @@ pub fn read_sync_settings(config_path: &Path) -> SyncSettings {
         .cloned()
         .and_then(|value| serde_json::from_value(value).ok())
         .unwrap_or_default();
-    let legacy = settings.app_password.trim().to_string().to_string();
-    if !legacy.is_empty() {
-        if secrets::get(config_path, APP_PASSWORD_SECRET).is_none() {
-            let _ = secrets::set(config_path, APP_PASSWORD_SECRET, Some(&legacy));
-        }
-        // 安全存储写入成功后才清掉旧明文，避免失败时丢密码。
-        if secrets::get(config_path, APP_PASSWORD_SECRET).is_some() {
-            let _ = update_config(
-                config_path,
-                &json!({ "sync": { "app_password": "" } }),
-            );
-        }
-    }
     settings.app_password = secrets::get(config_path, APP_PASSWORD_SECRET).unwrap_or_default();
     settings
 }
