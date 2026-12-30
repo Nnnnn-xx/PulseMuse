@@ -8,6 +8,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import com.pulsemuse.android.ui.ControlScreen
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.ControlSnapshot
@@ -179,6 +181,48 @@ class ControlScreenTest {
         assertEquals(0, controller.state.waveSteps.size)
         composeRule.onNodeWithTag("wave-stop-button").performScrollTo().performClick()
         assertEquals(1, bridge.stopWaveCalls)
+    }
+
+    @Test
+    fun draggingIntensityWhileIdleDoesNotStartDevice() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = false,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = 2u,
+            heating = false,
+            wave = WaveSnapshot(
+                active = false,
+                looping = false,
+                index = 0u,
+                total = 0u,
+                strength = 0.0,
+                remaining = 0.0,
+                elapsed = 0.0,
+                duration = 0.0,
+            ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+        composeRule.onNodeWithTag("intensity-slider").performScrollTo()
+            .performTouchInput { swipeRight() }
+        composeRule.waitForIdle()
+        assertEquals(emptyList<Int>(), bridge.intensities)
+        composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsEnabled()
+        composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsNotEnabled()
     }
 
     @Test

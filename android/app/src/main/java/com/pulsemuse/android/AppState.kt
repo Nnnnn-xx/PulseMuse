@@ -229,8 +229,30 @@ class AppState(
         }
     }
 
+    private fun configuredHeartbeatLevel(): Int =
+        promptSettings.heartbeatLevel.toInt().coerceIn(0, 100)
+
+    fun heartbeatFollowsManual(): Boolean {
+        val configured = configuredHeartbeatLevel()
+        return device.state.running == true && device.state.intensity > configured
+    }
+
+    fun heartbeatDisplayLevel(): Int {
+        val configured = configuredHeartbeatLevel()
+        return if (heartbeatFollowsManual()) device.state.intensity else configured
+    }
+
     fun toggleHeartbeat() {
-        if (heartbeatOn) stopHeartbeat() else startHeartbeat()
+        if (heartbeatOn) {
+            stopHeartbeat()
+            return
+        }
+        if (heartbeatFollowsManual()) {
+            heartbeatError = null
+            device.stop()
+            return
+        }
+        startHeartbeat()
     }
 
     private fun startHeartbeat() {
@@ -244,8 +266,12 @@ class AppState(
         heartbeatJob = scope.launch {
             while (isActive && heartbeatOn) {
                 if (device.state.connected && !device.state.soundOn && !device.state.wave.active) {
-                    device.setIntensity(promptSettings.heartbeatLevel.toInt())
-                    heartbeatSent = true
+                    val configured = configuredHeartbeatLevel()
+                    val manualAbove = device.state.running == true && device.state.intensity > configured
+                    if (!manualAbove) {
+                        device.setIntensity(configured)
+                        heartbeatSent = true
+                    }
                 }
                 delay(15_000)
             }

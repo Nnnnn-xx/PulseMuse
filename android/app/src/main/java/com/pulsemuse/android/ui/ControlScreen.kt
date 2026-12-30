@@ -362,7 +362,11 @@ fun ControlScreen(
 
         val active = state.running == true || state.wave.active
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
+        var liveSync by remember { mutableStateOf(false) }
         LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
+        LaunchedEffect(active, state.connected) {
+            if (!active || !state.connected) liveSync = false
+        }
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -418,7 +422,7 @@ fun ControlScreen(
                         value = pendingIntensity,
                         onValueChange = { next ->
                             pendingIntensity = next
-                            if (active && state.connected) {
+                            if (liveSync && state.connected) {
                                 controller.setIntensity(next.roundToInt())
                             }
                         },
@@ -434,14 +438,20 @@ fun ControlScreen(
                     PulseButton(
                         modifier = Modifier.weight(1f).testTag("apply-intensity"),
                         enabled = state.connected && !active,
-                        onClick = { controller.setIntensity(pendingIntensity.roundToInt()) },
+                        onClick = {
+                            liveSync = true
+                            controller.setIntensity(pendingIntensity.roundToInt())
+                        },
                     ) {
                         Text("启动")
                     }
                     PulseOutlinedButton(
                         modifier = Modifier.weight(1f).testTag("stop-button"),
                         enabled = state.connected && active,
-                        onClick = onStop,
+                        onClick = {
+                            liveSync = false
+                            onStop()
+                        },
                     ) {
                         Text("停止")
                     }

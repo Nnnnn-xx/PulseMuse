@@ -277,13 +277,14 @@ fun AiScreen(state: AppState) {
                                         .testTag("ai-memory-status"),
                                 )
                             }
+                            val heartbeatFollowsManual = state.heartbeatFollowsManual()
                             MiniDeviceStatusBar(
                                 controller = state.device,
                                 tables = ai.deviceHudTables,
                                 history = waveHistory,
                                 onClick = { hudExpanded = !hudExpanded },
-                                heartbeatOn = state.heartbeatOn,
-                                heartbeatLevel = state.promptSettings.heartbeatLevel.toInt(),
+                                heartbeatOn = state.heartbeatOn || heartbeatFollowsManual,
+                                heartbeatLevel = state.heartbeatDisplayLevel(),
                                 heartbeatError = state.heartbeatError,
                                 onToggleHeartbeat = { state.toggleHeartbeat() },
                             )
