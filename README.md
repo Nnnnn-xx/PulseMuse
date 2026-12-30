@@ -1,6 +1,6 @@
 # PulseMuse
 
-PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK（网易春风 App 中的“岩石训练器”）。它提供 Windows 桌面端和安卓端，除了直接控制设备，还内置 AI 角色扮演：AI 可以根据对话内容控制震动，并自动整理记忆表。
+PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK。它提供 Windows 桌面端和安卓端，除了直接控制设备，还内置 AI 角色扮演：AI 可以根据对话内容控制震动，并自动整理记忆表。
 
 ## 截图
 
@@ -38,7 +38,7 @@ PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK（网�
 
 | 设备 | 连接方式 | 功能 |
 |---|---|---|
-| TF-ROCK（网易春风“岩石训练器”） | 蓝牙 BLE | 震动、预设模式、加热、波形序列、声音共鸣 |
+| TF-ROCK | 蓝牙 BLE | 震动、预设模式、加热、波形序列、声音共鸣 |
 
 目前仅支持 TF-ROCK。
 
@@ -54,7 +54,7 @@ PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK（网�
 
 - 桌面端：运行 `dist\PulseMuse.exe`（或从源码构建：`cd client && cargo build --release`）。
 - 安卓端：安装 `dist\PulseMuse-android.apk`（或从源码构建：`cd android && gradlew.bat :app:assembleRelease`）。
-- 使用前请先关闭手机上的“春风元力”App 或断开其中的设备连接。设备无配对、无加密。
+- 使用前请确保设备未被其他设备连接（例如手机 App），否则可能无法扫描或连接。设备无配对、无加密。
 - 详细文档：[协议记录](docs/PROTOCOL.md)、[分析过程](docs/ANALYSIS.md)、[术语表](GLOSSARY.md)。
 
 ## 已知行为

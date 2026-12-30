@@ -253,20 +253,15 @@ body {
   width: 36px;
   height: 36px;
   flex: none;
-  border-radius: 50%;
-  border: 1px solid var(--accent-soft-border);
-  background: linear-gradient(
-    135deg,
-    rgba(var(--accent-rgb) / 0.24),
-    rgba(var(--accent-rgb) / 0.06)
-  );
-  color: var(--accent);
-  box-shadow: 0 0 18px var(--hero-glow);
+  border-radius: 11px;
+  overflow: hidden;
+  box-shadow: 0 4px 12px rgba(21, 18, 23, 0.18), inset 0 0 0 1px rgba(213, 156, 181, 0.18);
 }
 
 .brand-mark svg {
-  width: 20px;
-  height: 20px;
+  width: 36px;
+  height: 36px;
+  display: block;
 }
 
 .brand-text h1 {
@@ -3075,6 +3070,45 @@ body {
   .panel {
     padding: 18px 16px 28px;
   }
+}
+
+/* Mica backdrop: window is transparent, surfaces become translucent so the
+   Windows 11 backdrop shows through the whole app. */
+html[data-mica="on"],
+html[data-mica="on"] body {
+  background: transparent;
+}
+
+[data-mica="on"] {
+  --bg: rgba(255, 255, 255, 0.5);
+  --surface: rgba(255, 255, 255, 0.66);
+  --surface-2: rgba(246, 244, 247, 0.58);
+  --surface-3: rgba(236, 232, 239, 0.66);
+  --surface-4: rgba(225, 219, 229, 0.72);
+}
+
+[data-theme="dark"][data-mica="on"] {
+  --bg: rgba(11, 10, 13, 0.5);
+  --surface: rgba(20, 18, 23, 0.66);
+  --surface-2: rgba(28, 25, 32, 0.6);
+  --surface-3: rgba(38, 34, 44, 0.68);
+  --surface-4: rgba(49, 43, 57, 0.74);
+}
+
+[data-mica="on"] .app,
+[data-mica="on"] .panel,
+[data-mica="on"] .ai-chat,
+[data-mica="on"] .ai-settings-nav,
+[data-mica="on"] .ai-hud-wave-wrap {
+  background: transparent;
+}
+
+[data-mica="on"] .topbar {
+  background: rgba(255, 255, 255, 0.35);
+}
+
+[data-theme="dark"][data-mica="on"] .topbar {
+  background: rgba(20, 18, 23, 0.4);
 }
 
 /* Accent picker: one full circle swatch per accent */

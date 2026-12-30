@@ -18,6 +18,7 @@ use pulsemuse_core::model_client::{fetch_models, HttpModelClient};
 use pulsemuse_core::settings::{data_dir, default_ai_db_path, default_config_path};
 use pulsemuse_core::sync::{self, SyncSettings};
 use serde_json::{json, Value};
+use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 use events::TauriEventSink;
@@ -224,6 +225,26 @@ fn ai_set_accent(
 #[tauri::command]
 fn ai_get_accent(ai: State<'_, AiService>) -> String {
     ai.get_accent()
+}
+
+#[tauri::command]
+fn window_set_backdrop(app: tauri::AppHandle, dark: bool) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(window) = app.get_webview_window("main") {
+            let effects = EffectsBuilder::new()
+                .effect(if dark { Effect::MicaDark } else { Effect::MicaLight })
+                .state(EffectState::Active)
+                .build();
+            return window.set_effects(effects).is_ok();
+        }
+        false
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (app, dark);
+        false
+    }
 }
 
 #[tauri::command]
@@ -751,6 +772,7 @@ fn main() {
             ai_get_theme,
             ai_set_accent,
             ai_get_accent,
+            window_set_backdrop,
             ai_set_reasoning_effort,
             user_card_create,
             user_card_update,

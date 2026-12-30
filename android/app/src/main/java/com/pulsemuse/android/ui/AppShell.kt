@@ -4,13 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -56,17 +59,18 @@ fun PulseMuseApp(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .padding(horizontal = 22.dp, vertical = 6.dp),
                 ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(28.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = colors.surface,
                         border = BorderStroke(1.dp, colors.border),
                         shadowElevation = if (colors.dark) 0.dp else 6.dp,
                         tonalElevation = 0.dp,
                     ) {
                         NavigationBar(
+                            modifier = Modifier.height(56.dp),
                             containerColor = colors.surface,
                             contentColor = colors.fg,
                             tonalElevation = 0.dp,
@@ -81,9 +85,15 @@ fun PulseMuseApp(
                                         Icon(
                                             imageVector = tab.icon(),
                                             contentDescription = tab.label,
+                                            modifier = Modifier.size(22.dp),
                                         )
                                     },
-                                    label = { Text(tab.label) },
+                                    label = {
+                                        Text(
+                                            tab.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                        )
+                                    },
                                     alwaysShowLabel = true,
                                     modifier = Modifier.testTag(tab.testTag),
                                     colors = NavigationBarItemDefaults.colors(

@@ -361,9 +361,30 @@
     });
   }
 
+  let micaReady = null;
+
+  async function syncWindowBackdrop() {
+    if (!api?.window_set_backdrop) return;
+    const dark = document.documentElement.dataset.theme === "dark";
+    if (micaReady == null) {
+      try {
+        micaReady = Boolean(await api.window_set_backdrop({ dark }));
+      } catch {
+        micaReady = false;
+        return;
+      }
+      if (micaReady) document.documentElement.dataset.mica = "on";
+      return;
+    }
+    if (micaReady) {
+      api.window_set_backdrop({ dark }).catch(() => {});
+    }
+  }
+
   function applyTheme(theme) {
     currentThemePreference = window.PulseMuseTheme.apply(theme);
     renderAccentSwatches();
+    syncWindowBackdrop();
   }
 
   function applyAccent(accent) {
@@ -374,6 +395,7 @@
   applyAccent("pink");
   window.PulseMuseTheme.onChange(() => {
     renderAccentSwatches();
+    syncWindowBackdrop();
     if (aiHudCanvas) renderAiControlStatus(state);
   });
 
@@ -4777,6 +4799,7 @@
       ai_reset_system_prompt: () => invoke("ai_reset_system_prompt"),
       ai_set_theme: (theme) => invoke("ai_set_theme", { theme }),
       ai_set_accent: (accent) => invoke("ai_set_accent", { accent }),
+      window_set_backdrop: (args) => invoke("window_set_backdrop", args),
       ai_set_reasoning_effort: (effort) =>
         invoke("ai_set_reasoning_effort", { effort }),
       ai_assist_write: (kind, name, content, request) =>
@@ -4954,6 +4977,7 @@
     if (!bridge) return;
     ready = true;
     api = bridge;
+    syncWindowBackdrop();
     applyState(state);
     poll();
     ensureAiEvents();
