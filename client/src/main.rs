@@ -229,6 +229,16 @@ fn ai_get_accent(ai: State<'_, AiService>) -> String {
 }
 
 #[tauri::command]
+fn show_main_window(app: tauri::AppHandle) -> bool {
+    let Some(window) = app.get_webview_window("main") else {
+        return false;
+    };
+    let _ = window.show();
+    let _ = window.set_focus();
+    true
+}
+
+#[tauri::command]
 fn window_set_backdrop(window: tauri::WebviewWindow, dark: bool) -> bool {
     #[cfg(target_os = "windows")]
     {
@@ -749,6 +759,16 @@ fn main() {
             let ai = AiService::with_deps(db_path, config_path, model, sink, device)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(ai);
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                // 兜底：若前端未能在启动后显示窗口，避免窗口一直隐藏。
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if let Some(window) = handle.get_webview_window("main") {
+                    if !window.is_visible().unwrap_or(true) {
+                        let _ = window.show();
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -783,6 +803,7 @@ fn main() {
             ai_set_accent,
             ai_get_accent,
             window_set_backdrop,
+            show_main_window,
             ai_set_reasoning_effort,
             user_card_create,
             user_card_update,

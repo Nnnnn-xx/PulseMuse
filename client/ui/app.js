@@ -4832,6 +4832,7 @@
       ai_set_theme: (theme) => invoke("ai_set_theme", { theme }),
       ai_set_accent: (accent) => invoke("ai_set_accent", { accent }),
       window_set_backdrop: (args) => invoke("window_set_backdrop", args),
+      show_main_window: () => invoke("show_main_window"),
       ai_set_reasoning_effort: (effort) =>
         invoke("ai_set_reasoning_effort", { effort }),
       ai_assist_write: (kind, name, content, request) =>
@@ -5016,6 +5017,12 @@
     refreshAi();
     void loadSyncState();
     setInterval(poll, 100);
+    // 窗口初始隐藏，等首屏渲染完成后再显示，避免出现透明/空白窗口闪烁。
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        api?.show_main_window?.().catch(() => {});
+      });
+    });
   }
 
   paintRange(levelSlider, "level");
