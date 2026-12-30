@@ -465,7 +465,34 @@ async fn worker_loop(
                     worker.shutdown(ack).await;
                     break;
                 }
-                Some(cmd) => worker.on_cmd(cmd).await,
+                Some(mut cmd) => {
+                    if matches!(cmd, ControlCommand::Vibrate(_)) {
+                        let mut next_cmd = None;
+                        loop {
+                            match rx.try_recv() {
+                                Ok(ControlCommand::Vibrate(level)) => {
+                                    cmd = ControlCommand::Vibrate(level);
+                                }
+                                Ok(other) => {
+                                    next_cmd = Some(other);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        worker.on_cmd(cmd).await;
+                        match next_cmd {
+                            Some(ControlCommand::Shutdown(ack)) => {
+                                worker.shutdown(ack).await;
+                                break;
+                            }
+                            Some(other) => worker.on_cmd(other).await,
+                            None => {}
+                        }
+                    } else {
+                        worker.on_cmd(cmd).await;
+                    }
+                }
                 None => break,
             }
         }

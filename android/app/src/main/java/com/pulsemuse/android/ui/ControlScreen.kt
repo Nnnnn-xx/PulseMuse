@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,8 +57,10 @@ import com.pulsemuse.android.DeviceController
 import com.pulsemuse.android.ble.BlePermissions
 import com.pulsemuse.android.formatWaveSeconds
 import com.pulsemuse.android.waveProgressText
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
@@ -361,11 +364,20 @@ fun ControlScreen(
         }
 
         val active = state.running == true || state.wave.active
+        val scope = rememberCoroutineScope()
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
         var liveSync by remember { mutableStateOf(false) }
+        var sliderJob by remember { mutableStateOf<Job?>(null) }
+        fun cancelSliderSync() {
+            sliderJob?.cancel()
+            sliderJob = null
+        }
         LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
         LaunchedEffect(active, state.connected) {
-            if (!active || !state.connected) liveSync = false
+            if (!active || !state.connected) {
+                cancelSliderSync()
+                liveSync = false
+            }
         }
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -395,7 +407,10 @@ fun ControlScreen(
                         Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
                         Switch(
                             checked = state.heating == true,
-                            onCheckedChange = { controller.setHeat(it) },
+                            onCheckedChange = {
+                                cancelSliderSync()
+                                controller.setHeat(it)
+                            },
                             enabled = state.connected,
                             modifier = Modifier.testTag("heat-switch"),
                         )
@@ -423,7 +438,14 @@ fun ControlScreen(
                         onValueChange = { next ->
                             pendingIntensity = next
                             if (liveSync && state.connected) {
-                                controller.setIntensity(next.roundToInt())
+                                cancelSliderSync()
+                                val target = next.roundToInt()
+                                sliderJob = scope.launch {
+                                    delay(80)
+                                    if (liveSync && state.connected) {
+                                        controller.setIntensity(target)
+                                    }
+                                }
                             }
                         },
                         enabled = state.connected,
@@ -439,6 +461,7 @@ fun ControlScreen(
                         modifier = Modifier.weight(1f).testTag("apply-intensity"),
                         enabled = state.connected && !active,
                         onClick = {
+                            cancelSliderSync()
                             liveSync = true
                             controller.setIntensity(pendingIntensity.roundToInt())
                         },
@@ -449,6 +472,7 @@ fun ControlScreen(
                         modifier = Modifier.weight(1f).testTag("stop-button"),
                         enabled = state.connected && active,
                         onClick = {
+                            cancelSliderSync()
                             liveSync = false
                             onStop()
                         },
@@ -488,7 +512,10 @@ fun ControlScreen(
                                     .testTag("preset-$mode"),
                                 enabled = state.connected,
                                 highlighted = state.mode == mode,
-                                onClick = { controller.setMode(mode) },
+                                onClick = {
+                                    cancelSliderSync()
+                                    controller.setMode(mode)
+                                },
                             ) {
                                 Text(mode.toString())
                             }
@@ -611,14 +638,20 @@ fun ControlScreen(
                     PulseButton(
                         modifier = Modifier.testTag("wave-play-button"),
                         enabled = state.connected && state.waveSteps.isNotEmpty(),
-                        onClick = { controller.playWave() },
+                        onClick = {
+                            cancelSliderSync()
+                            controller.playWave()
+                        },
                     ) {
                         Text("播放波形")
                     }
                     PulseOutlinedButton(
                         modifier = Modifier.testTag("wave-stop-button"),
                         enabled = state.connected,
-                        onClick = { controller.stopWave() },
+                        onClick = {
+                            cancelSliderSync()
+                            controller.stopWave()
+                        },
                     ) {
                         Text("停止波形")
                     }
@@ -647,7 +680,10 @@ fun ControlScreen(
                 PulseButton(
                     modifier = Modifier.testTag("sound-toggle"),
                     enabled = state.connected,
-                    onClick = { controller.toggleSound(soundPermissions) },
+                    onClick = {
+                        cancelSliderSync()
+                        controller.toggleSound(soundPermissions)
+                    },
                 ) {
                     Text(if (state.soundOn) "关闭声音共鸣" else "开启声音共鸣")
                 }
