@@ -295,11 +295,6 @@ private fun ThemeSelector(state: AppState) {
                     }
                 }
             }
-            Text(
-                state.accent.label,
-                style = MaterialTheme.typography.titleSmall,
-                color = colors.fg,
-            )
         }
         state.accentError?.let { message ->
             Text(
