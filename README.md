@@ -1,4 +1,4 @@
-# PulseMuse
+<h1><img src="docs/logo.svg" alt="PulseMuse" width="36" height="36"> PulseMuse</h1>
 
 PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK。它提供 Windows 桌面端和安卓端，除了直接控制设备，还内置 AI 角色扮演：AI 可以根据对话内容控制震动，并自动整理记忆表。
 
