@@ -66,7 +66,7 @@ PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK。它�
 ## 致谢
 
 - [Tauri](https://tauri.app/)：桌面端框架
-- [Rust](https://www.rust-lang.org/) 及 crates：tokio、serde、rusqlite、reqwest、rustls、btleplug、uniffi、aes-gcm、tiny_http 等
+- Rust 生态的第三方库（crates）：tokio、serde、rusqlite、reqwest、rustls、btleplug、uniffi、aes-gcm、tiny_http 等
 - [Jetpack Compose](https://developer.android.com/jetpack/compose) 与 Material 3：安卓端界面
 - [UniFFI](https://mozilla.github.io/uniffi-rs/)：Rust 核心与安卓端的绑定
 
