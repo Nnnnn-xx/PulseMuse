@@ -9,7 +9,7 @@
 <body>
   <div id="appRoot">
   <main class="app">
-    <header class="topbar">
+    <aside class="rail" aria-label="主导航">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
@@ -21,12 +21,12 @@
           <p class="brand-sub">设备控制 · AI 角色扮演</p>
         </div>
       </div>
-      <div class="tabs" role="tablist" aria-label="主功能">
+      <nav class="tabs" role="tablist" aria-label="主功能">
         <button type="button" class="tab" id="tab-control" role="tab" aria-selected="true" aria-controls="panel-control" tabindex="0">控制</button>
         <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口服务</button>
         <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
-      </div>
-      <div class="topbar-actions">
+      </nav>
+      <div class="rail-foot">
         <button type="button" class="status-pill status-pill-btn" id="statusPill" data-tone="connecting" aria-label="查看设备连接" title="查看设备连接">
           <span class="status-dot" aria-hidden="true"></span>
           <span class="status-text" id="statusText">正在连接…</span>
@@ -39,10 +39,32 @@
           设置
         </button>
       </div>
-    </header>
+    </aside>
 
 
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
+      <section class="card hero-intensity" aria-labelledby="manualTitle">
+        <div class="hero-head">
+          <div>
+            <h2 id="manualTitle">手动强度</h2>
+            <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
+          </div>
+          <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
+        </div>
+        <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
+        <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
+        <div class="scale-ends"><span>0</span><span>100</span></div>
+        <div class="actions">
+          <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
+          <button type="button" class="btn" id="stopBtn" disabled>停止</button>
+          <label class="switch actions-switch">
+            <input type="checkbox" id="heatToggle" disabled>
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-label">加热</span>
+          </label>
+        </div>
+      </section>
+
       <div class="control-grid">
         <div class="control-col">
           <section class="card" aria-labelledby="deviceTitle">
@@ -64,25 +86,6 @@
             <div class="modal-actions device-actions">
               <span class="form-hint" id="deviceScanHint"></span>
               <button type="button" class="btn btn-primary" id="deviceConnectBtn" disabled>连接所选设备</button>
-            </div>
-          </section>
-
-          <section class="card" aria-labelledby="manualTitle">
-            <div class="card-head">
-              <h2 id="manualTitle">手动强度</h2>
-              <output class="value" id="levelValue" for="levelSlider">40 / 100</output>
-            </div>
-            <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
-            <input type="range" class="slider" id="levelSlider" min="0" max="100" step="1" value="40">
-            <div class="scale-ends"><span>0</span><span>100</span></div>
-            <div class="actions">
-              <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
-              <button type="button" class="btn" id="stopBtn" disabled>停止</button>
-              <label class="switch actions-switch">
-                <input type="checkbox" id="heatToggle" disabled>
-                <span class="switch-track" aria-hidden="true"></span>
-                <span class="switch-label">加热</span>
-              </label>
             </div>
           </section>
 
@@ -386,7 +389,7 @@
       <div class="modal-head">
         <div>
           <h2 id="aiSettingsTitle">设置</h2>
-          <p class="modal-subtitle">通用、模型与角色、对话与记忆、内容分开配置</p>
+          <p class="modal-subtitle">通用、模型与角色、对话与记忆、同步、内容分开配置</p>
         </div>
         <button type="button" class="icon-btn" id="aiSettingsClose" aria-label="关闭设置">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>

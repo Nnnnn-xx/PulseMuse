@@ -9,11 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -90,7 +87,7 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(
+                    PulseButton(
                         onClick = { scope.launch { ai.updateMemoryNow() } },
                         enabled = !ai.memoryUpdating,
                         modifier = Modifier.testTag("memory-update-now"),
@@ -176,7 +173,7 @@ fun MemoryScreen(state: AppState, onBack: () -> Unit) {
                             onCancel = { adding = false },
                         )
                     } else {
-                        Button(
+                        PulseButton(
                             onClick = { adding = true },
                             enabled = !(detail.singleRow && ai.memoryRows.isNotEmpty()),
                             modifier = Modifier.testTag("memory-add-row"),
@@ -212,7 +209,7 @@ private fun MemoryRowEditor(
     var values by remember(row.rowId, row.fields) {
         mutableStateOf(columns.associate { it.name to (row.fields[it.name] ?: "") })
     }
-    Card(modifier = Modifier.fillMaxWidth().testTag("memory-row-${row.rowId}")) {
+    PulseCard(modifier = Modifier.fillMaxWidth().testTag("memory-row-${row.rowId}")) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -229,7 +226,7 @@ private fun MemoryRowEditor(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                PulseButton(
                     onClick = { onSave(values) },
                     modifier = Modifier.testTag("memory-save-${row.rowId}"),
                 ) { Text("保存") }
@@ -251,7 +248,7 @@ private fun MemoryDraftEditor(
     var values by remember(columns) {
         mutableStateOf(columns.associate { it.name to it.defaultValue })
     }
-    Card(modifier = Modifier.fillMaxWidth().testTag("memory-draft-row")) {
+    PulseCard(modifier = Modifier.fillMaxWidth().testTag("memory-draft-row")) {
         Column(
             modifier = Modifier.padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -268,7 +265,7 @@ private fun MemoryDraftEditor(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                PulseButton(
                     onClick = { onSave(values) },
                     modifier = Modifier.testTag("memory-draft-save"),
                 ) { Text("保存") }

@@ -1982,15 +1982,18 @@ async function runPhase2(ctx, ids) {
   await waitExpr(main, `!document.getElementById('aiHudPanel').hidden && document.getElementById('aiHudTitle').textContent.includes('已停止')`, 5000, "AI control status panel shows applied stop after reply");
   const hudPanel = await main.evaluate(`(() => {
     const panel = document.getElementById('aiHudPanel');
+    const root = getComputedStyle(document.documentElement);
     return {
       backgroundImage: getComputedStyle(panel).backgroundImage,
-      pink: getComputedStyle(document.documentElement).getPropertyValue('--hud-pink').trim(),
+      pink: root.getPropertyValue('--hud-pink').trim(),
+      accent: root.getPropertyValue('--accent').trim(),
       canvasWidth: document.getElementById('aiHudCanvas').getBoundingClientRect().width,
       canvasHeight: document.getElementById('aiHudCanvas').getBoundingClientRect().height,
     };
   })()`);
-  assert(hudPanel.backgroundImage.includes("gradient"), `HUD panel uses blue gradient: ${hudPanel.backgroundImage}`);
-  eq(hudPanel.pink, "#2563eb", "HUD accent uses blue");
+  assert(hudPanel.backgroundImage === "none", `HUD panel is a flat tonal surface: ${hudPanel.backgroundImage}`);
+  assert(hudPanel.accent.length > 0, "theme accent token is defined");
+  eq(hudPanel.pink, hudPanel.accent, "HUD accent follows the theme accent");
   assert(hudPanel.canvasWidth > 0 && hudPanel.canvasHeight > 0, `HUD waveform canvas visible: ${JSON.stringify(hudPanel)}`);
   await waitExpr(main, `document.getElementById('aiHudTables').children.length >= 9`, 5000, "HUD shows memory tables");
   assert((await getText(main, "aiHudTables")).includes("主角信息"), "HUD shows memory table names");

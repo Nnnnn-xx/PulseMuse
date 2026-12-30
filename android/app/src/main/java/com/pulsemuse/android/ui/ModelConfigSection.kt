@@ -10,15 +10,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -85,7 +81,7 @@ fun ModelConfigSection(ai: AiState) {
             Text("尚未添加供应商", style = MaterialTheme.typography.bodySmall)
         }
         snapshot.providers.forEach { provider ->
-            Card(modifier = Modifier.fillMaxWidth().testTag("provider-${provider.id}")) {
+            PulseCard(modifier = Modifier.fillMaxWidth().testTag("provider-${provider.id}")) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(provider.name, style = MaterialTheme.typography.titleSmall)
                     Text(provider.baseUrl, style = MaterialTheme.typography.bodySmall)
@@ -196,7 +192,7 @@ internal fun MemorySettingsSection(ai: AiState, snapshot: AiSnapshot) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("context-budget-input"),
         )
-        Button(
+        PulseButton(
             onClick = {
                 val intervalValue = interval.trim().toIntOrNull()
                 val refValue = refLayers.trim().toIntOrNull()
@@ -226,7 +222,7 @@ private fun RoleRow(ai: AiState, key: String, label: String, snapshot: AiSnapsho
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
         Box {
-            OutlinedButton(
+            PulseOutlinedButton(
                 onClick = { expanded = true },
                 modifier = Modifier.testTag("role-model-$key"),
             ) {
@@ -283,6 +279,7 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
             .toSet()
     }
 
+    val colors = pulseColors
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -293,8 +290,10 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
                 .padding(16.dp)
                 .imePadding()
                 .testTag("provider-editor"),
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 3.dp,
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surface,
+            border = androidx.compose.foundation.BorderStroke(1.dp, colors.border),
+            tonalElevation = 0.dp,
         ) {
             Column(
                 modifier = Modifier
@@ -324,7 +323,7 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
                 label = { Text("API Key") },
                 modifier = Modifier.fillMaxWidth().testTag("provider-api-key"),
             )
-            Button(
+            PulseButton(
                 onClick = {
                     fetching = true
                     scope.launch {
@@ -396,7 +395,7 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
+                PulseButton(
                     onClick = {
                         val saved = ai.saveProvider(
                             provider?.id,

@@ -16,14 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +41,8 @@ enum class SettingsGroupKey {
     MODEL,
     DIALOG_MEMORY,
     WEBDAV,
+    CONTENT,
+    DEVICE,
     ABOUT,
 }
 
@@ -54,10 +53,12 @@ data class SettingsGroup(
 )
 
 val SETTINGS_GROUPS = listOf(
-    SettingsGroup(SettingsGroupKey.GENERAL, "通用", "界面主题与应用偏好"),
+    SettingsGroup(SettingsGroupKey.GENERAL, "通用", "外观"),
     SettingsGroup(SettingsGroupKey.MODEL, "模型与角色", "供应商、模型列表与角色分配"),
-    SettingsGroup(SettingsGroupKey.DIALOG_MEMORY, "对话与记忆", "上下文与记忆、系统提示词、控制规则"),
-    SettingsGroup(SettingsGroupKey.WEBDAV, "同步", "WebDAV 地址、同步密码与同步项"),
+    SettingsGroup(SettingsGroupKey.DIALOG_MEMORY, "对话与记忆", "上下文与记忆、系统提示词、共享控制规则、控制规则"),
+    SettingsGroup(SettingsGroupKey.WEBDAV, "同步", "WebDAV 同步"),
+    SettingsGroup(SettingsGroupKey.CONTENT, "内容", "主角卡、人设、世界书与 AI 写卡"),
+    SettingsGroup(SettingsGroupKey.DEVICE, "设备", "设备状态栏"),
     SettingsGroup(SettingsGroupKey.ABOUT, "关于", "版本与应用私有目录"),
 )
 
@@ -69,9 +70,13 @@ private val THEME_OPTIONS = listOf(
 
 @Composable
 fun SettingsScreen(state: AppState) {
+    val colors = pulseColors
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp).testTag("screen-settings"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 16.dp)
+            .testTag("screen-settings"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
             Text("设置", style = MaterialTheme.typography.headlineMedium)
@@ -84,8 +89,9 @@ fun SettingsScreen(state: AppState) {
 
 @Composable
 private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
+    val colors = pulseColors
     var expanded by remember { mutableStateOf(false) }
-    Card(modifier = Modifier.fillMaxWidth().testTag("settings-group-${group.title}")) {
+    PulseCard(modifier = Modifier.fillMaxWidth().testTag("settings-group-${group.title}")) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier
@@ -100,17 +106,21 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
                     Text(
                         group.summary,
                         style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
                         modifier = Modifier.padding(top = 4.dp),
                     )
                 }
                 Icon(
                     if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                     contentDescription = if (expanded) "收起" else "展开",
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = colors.accent,
                 )
             }
             if (expanded) {
-                HorizontalDivider(modifier = Modifier.padding(top = 8.dp))
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = colors.borderSoft,
+                )
                 when (group.key) {
                     SettingsGroupKey.GENERAL -> ThemeSelector(state)
                     SettingsGroupKey.MODEL -> ModelConfigSection(state.ai)
@@ -121,11 +131,20 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
                         SettingsSubsection("系统提示词") {
                             SystemPromptSettings(state)
                         }
+                        SettingsSubsection("共享控制规则") {
+                            SharedSkillSettings(state)
+                        }
                         SettingsSubsection("控制规则") {
-                            SkillSettings(state)
+                            ControlSkillSettings(state)
                         }
                     }
                     SettingsGroupKey.WEBDAV -> WebDavSettings(state)
+                    SettingsGroupKey.CONTENT -> {
+                        Column(modifier = Modifier.padding(top = 12.dp)) {
+                            RoleLibrarySection(state.ai)
+                        }
+                    }
+                    SettingsGroupKey.DEVICE -> DeviceStatusSettings(state)
                     SettingsGroupKey.ABOUT -> AboutDetails(state)
                 }
             }
@@ -135,17 +154,15 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
 
 @Composable
 private fun SettingsSubsection(title: String, content: @Composable () -> Unit) {
+    val colors = pulseColors
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
+        shape = RoundedCornerShape(10.dp),
+        color = colors.surface2,
+        border = BorderStroke(1.dp, colors.borderSoft),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(title, style = MaterialTheme.typography.titleSmall, color = colors.fg)
             Column(modifier = Modifier.padding(top = 4.dp)) {
                 content()
             }
@@ -155,12 +172,13 @@ private fun SettingsSubsection(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun ThemeSelector(state: AppState) {
+    val colors = pulseColors
     Column(modifier = Modifier.padding(top = 12.dp)) {
         Text("界面主题", style = MaterialTheme.typography.labelLarge)
         Text(
             "选择后立即生效。",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.muted,
         )
         Row(
             modifier = Modifier.padding(top = 8.dp),
@@ -188,6 +206,7 @@ private fun ThemeSelector(state: AppState) {
 
 @Composable
 private fun WebDavSettings(state: AppState) {
+    val colors = pulseColors
     var url by remember(state.syncSettings) { mutableStateOf(state.syncSettings.url) }
     var username by remember(state.syncSettings) { mutableStateOf(state.syncSettings.username) }
     var appPassword by remember(state.syncSettings) { mutableStateOf(state.syncSettings.appPassword) }
@@ -201,7 +220,7 @@ private fun WebDavSettings(state: AppState) {
         Text(
             "会在 WebDAV 地址下创建 PulseMuse 文件夹，所有同步文件都放在里面。",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.muted,
         )
         OutlinedTextField(
             value = url,
@@ -226,11 +245,11 @@ private fun WebDavSettings(state: AppState) {
             modifier = Modifier.fillMaxWidth().testTag("webdav-app-password"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            PulseButton(
                 onClick = { state.saveSyncSettings(url, username, appPassword, items) },
                 modifier = Modifier.testTag("webdav-save"),
             ) { Text("保存配置") }
-            Button(
+            PulseButton(
                 onClick = { state.testConnection(url, username, appPassword) },
                 modifier = Modifier.testTag("webdav-test"),
             ) { Text("测试连接") }
@@ -253,7 +272,7 @@ private fun WebDavSettings(state: AppState) {
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth().testTag("sync-password"),
         )
-        Button(
+        PulseButton(
             onClick = { state.saveSyncPassword(syncPassword) },
             modifier = Modifier.testTag("sync-password-save"),
         ) { Text("保存同步密码") }
@@ -262,7 +281,7 @@ private fun WebDavSettings(state: AppState) {
         Text(
             "同步项和 WebDAV 连接信息需点击“保存配置”后生效；同步、上传、下载都会使用当前填写内容，不会自动同步。",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.muted,
         )
         SyncItemRow(
             label = "Skill（共享控制规则 + 设备控制规则）",
@@ -301,21 +320,21 @@ private fun WebDavSettings(state: AppState) {
         ) { items = items.copy(modelConfig = it) }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            PulseButton(
                 onClick = {
                     state.syncNowWithSettings(url, username, appPassword, syncPassword, items)
                 },
                 enabled = !state.syncing,
                 modifier = Modifier.testTag("sync-now"),
             ) { Text(if (state.syncing) "同步中…" else "同步") }
-            Button(
+            PulseButton(
                 onClick = {
                     state.uploadWithSettings(url, username, appPassword, syncPassword, items)
                 },
                 enabled = !state.syncing,
                 modifier = Modifier.testTag("sync-upload"),
             ) { Text("上传") }
-            Button(
+            PulseButton(
                 onClick = {
                     state.downloadWithSettings(url, username, appPassword, syncPassword, items)
                 },
@@ -343,21 +362,57 @@ private fun SyncItemRow(
     testTag: String,
     onChange: (Boolean) -> Unit,
 ) {
+    val colors = pulseColors
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(
             checked = checked,
             onCheckedChange = onChange,
             modifier = Modifier.testTag(testTag),
         )
-        Text(label, style = MaterialTheme.typography.bodySmall)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = colors.fg)
     }
 }
 
 @Composable
-private fun SkillSettings(state: AppState) {
+private fun SharedSkillSettings(state: AppState) {
+    val colors = pulseColors
     var sharedSkill by remember(state.promptSettings) {
         mutableStateOf(state.promptSettings.sharedSkill)
     }
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "修改后需点击对应保存按钮才会生效。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.muted,
+        )
+        OutlinedTextField(
+            value = sharedSkill,
+            onValueChange = { sharedSkill = it },
+            label = { Text("共享控制规则") },
+            modifier = Modifier.fillMaxWidth().height(140.dp).testTag("shared-skill-input"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PulseButton(
+                onClick = { state.saveSharedSkill(sharedSkill) },
+                modifier = Modifier.testTag("save-shared-skill"),
+            ) { Text("保存共享控制规则") }
+            PulseButton(
+                onClick = {
+                    state.resetSharedSkill()
+                    sharedSkill = state.promptSettings.sharedSkill
+                },
+                modifier = Modifier.testTag("reset-shared-skill"),
+            ) { Text("恢复默认") }
+        }
+    }
+}
+
+@Composable
+private fun ControlSkillSettings(state: AppState) {
+    val colors = pulseColors
     var skill by remember(state.promptSettings) {
         mutableStateOf(state.promptSettings.skill)
     }
@@ -377,7 +432,7 @@ private fun SkillSettings(state: AppState) {
         Text(
             "修改后需点击对应保存按钮才会生效。",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.muted,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
@@ -402,7 +457,7 @@ private fun SkillSettings(state: AppState) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("heartbeat-level"),
         )
-        Button(
+        PulseButton(
             onClick = {
                 val level = minLevel.trim().toLongOrNull()
                 val seconds = minSeconds.trim().toDoubleOrNull()
@@ -414,36 +469,17 @@ private fun SkillSettings(state: AppState) {
             modifier = Modifier.testTag("save-control-limits"),
         ) { Text("保存控制限制") }
         OutlinedTextField(
-            value = sharedSkill,
-            onValueChange = { sharedSkill = it },
-            label = { Text("共享控制规则") },
-            modifier = Modifier.fillMaxWidth().height(140.dp).testTag("shared-skill-input"),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = { state.saveSharedSkill(sharedSkill) },
-                modifier = Modifier.testTag("save-shared-skill"),
-            ) { Text("保存共享控制规则") }
-            Button(
-                onClick = {
-                    state.resetSharedSkill()
-                    sharedSkill = state.promptSettings.sharedSkill
-                },
-                modifier = Modifier.testTag("reset-shared-skill"),
-            ) { Text("恢复默认") }
-        }
-        OutlinedTextField(
             value = skill,
             onValueChange = { skill = it },
             label = { Text("设备控制规则（Skill）") },
             modifier = Modifier.fillMaxWidth().height(140.dp).testTag("skill-input"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            PulseButton(
                 onClick = { state.saveDeviceSkill(skill) },
                 modifier = Modifier.testTag("save-device-skill"),
             ) { Text("保存设备控制规则") }
-            Button(
+            PulseButton(
                 onClick = {
                     state.resetDeviceSkill()
                     skill = state.promptSettings.skill
@@ -456,6 +492,7 @@ private fun SkillSettings(state: AppState) {
 
 @Composable
 private fun SystemPromptSettings(state: AppState) {
+    val colors = pulseColors
     var systemPrompt by remember(state.promptSettings) {
         mutableStateOf(state.promptSettings.systemPrompt)
     }
@@ -466,7 +503,7 @@ private fun SystemPromptSettings(state: AppState) {
         Text(
             "修改后需点击“保存系统提示词”才会生效。",
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = colors.muted,
         )
         OutlinedTextField(
             value = systemPrompt,
@@ -475,11 +512,11 @@ private fun SystemPromptSettings(state: AppState) {
             modifier = Modifier.fillMaxWidth().height(160.dp).testTag("system-prompt-input"),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
+            PulseButton(
                 onClick = { state.saveSystemPrompt(systemPrompt) },
                 modifier = Modifier.testTag("save-system-prompt"),
             ) { Text("保存系统提示词") }
-            Button(
+            PulseButton(
                 onClick = {
                     state.resetSystemPrompt()
                     systemPrompt = state.promptSettings.systemPrompt
@@ -491,9 +528,60 @@ private fun SystemPromptSettings(state: AppState) {
 }
 
 @Composable
+private fun DeviceStatusSettings(state: AppState) {
+    val colors = pulseColors
+    val device = state.device.state
+    Column(
+        modifier = Modifier.padding(top = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("设备状态栏", style = MaterialTheme.typography.labelLarge)
+        Text(
+            "AI 对话页输入框上方始终显示当前强度、波形、倒计时与记忆表，点击可展开完整状态栏。",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.muted,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("连接状态", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+            Text(
+                phaseLabel(device.phase) +
+                    (device.battery?.let { " · 电量 $it%" } ?: ""),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (device.connected) colors.ok else colors.muted,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("心跳", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+            Text(
+                if (state.heartbeatOn) "已开启" else "未开启",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (state.heartbeatOn) colors.accent else colors.muted,
+            )
+        }
+    }
+}
+
+@Composable
 private fun AboutDetails(state: AppState) {
+    val colors = pulseColors
     Column(modifier = Modifier.padding(top = 8.dp)) {
-        Text("核心版本：${state.coreVersion}", style = MaterialTheme.typography.bodySmall)
-        Text("配置路径：${state.configPath}", style = MaterialTheme.typography.bodySmall)
+        Text(
+            "核心版本：${state.coreVersion}",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.muted,
+        )
+        Text(
+            "配置路径：${state.configPath}",
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.muted,
+        )
     }
 }

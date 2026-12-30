@@ -502,10 +502,10 @@
         ? Math.max(0, Math.min(100, step.strength))
         : 0;
       seg.style.flexGrow = String(seconds);
-      seg.style.background = `rgba(37, 99, 235, ${(
-        0.22 +
-        0.78 * (strength / 100)
-      ).toFixed(2)})`;
+      seg.style.setProperty(
+        "--wave-alpha",
+        (0.22 + 0.78 * (strength / 100)).toFixed(2)
+      );
       seg.title = `第 ${i + 1} 步 · ${Math.round(strength)}% · ${seconds} 秒`;
       wavePreview.appendChild(seg);
     });

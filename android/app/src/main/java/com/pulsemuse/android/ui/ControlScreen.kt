@@ -2,6 +2,7 @@ package com.pulsemuse.android.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -16,18 +17,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +41,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -87,6 +92,81 @@ fun phaseLabel(phase: String): String = when (phase) {
     else -> "未连接"
 }
 
+/** Nightstand signature: 6dp amber lamp band with a glowing round thumb. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LampSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = pulseColors
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = 0f..100f,
+        enabled = enabled,
+        modifier = modifier,
+        colors = SliderDefaults.colors(
+            thumbColor = colors.accent,
+            activeTrackColor = colors.accent,
+            inactiveTrackColor = colors.track,
+            disabledThumbColor = colors.muted,
+            disabledActiveTrackColor = colors.muted.copy(alpha = 0.5f),
+            disabledInactiveTrackColor = colors.track,
+        ),
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .background(colors.accent.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .background(colors.surface, CircleShape)
+                        .border(
+                            2.dp,
+                            if (enabled) colors.accent else colors.muted,
+                            CircleShape,
+                        ),
+                )
+            }
+        },
+        track = { sliderState ->
+            val range = sliderState.valueRange
+            val fraction = if (range.endInclusive > range.start) {
+                ((sliderState.value - range.start) / (range.endInclusive - range.start))
+                    .coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(colors.track),
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(colors.accent.copy(alpha = 0.45f), colors.accent),
+                                ),
+                            ),
+                    )
+                }
+            }
+        },
+    )
+}
+
 @Composable
 fun ControlScreen(
     controller: DeviceController,
@@ -96,6 +176,7 @@ fun ControlScreen(
     onStop: () -> Unit = { controller.stop() },
 ) {
     val state = controller.state
+    val colors = pulseColors
     if (polling) {
         LaunchedEffect(controller) {
             while (isActive) {
@@ -108,21 +189,21 @@ fun ControlScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
             .testTag("screen-control"),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("控制", style = MaterialTheme.typography.headlineMedium)
 
         if (!permissions.granted) {
-            Card(modifier = Modifier.fillMaxWidth().testTag("permission-explanation")) {
+            PulseCard(modifier = Modifier.fillMaxWidth().testTag("permission-explanation")) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("蓝牙权限说明", style = MaterialTheme.typography.titleMedium)
                     Text(BlePermissions.EXPLANATION, style = MaterialTheme.typography.bodyMedium)
-                    Button(
+                    PulseButton(
                         modifier = Modifier.testTag("request-permissions"),
                         onClick = permissions::requestPermissions,
                     ) {
@@ -134,14 +215,14 @@ fun ControlScreen(
         }
 
         if (!permissions.bluetoothEnabled) {
-            Card(modifier = Modifier.fillMaxWidth().testTag("bluetooth-disabled")) {
+            PulseCard(modifier = Modifier.fillMaxWidth().testTag("bluetooth-disabled")) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("蓝牙未开启", style = MaterialTheme.typography.titleMedium)
                     Text("请开启蓝牙后扫描并连接设备。", style = MaterialTheme.typography.bodyMedium)
-                    Button(
+                    PulseButton(
                         modifier = Modifier.testTag("enable-bluetooth"),
                         onClick = permissions::enableBluetooth,
                     ) {
@@ -151,7 +232,90 @@ fun ControlScreen(
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        PulseCard(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "当前强度",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "强度 ${state.intensity} / 100",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("intensity-value"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        "${state.intensity}",
+                        style = MaterialTheme.typography.displayMedium,
+                        color = if (state.connected) colors.accent else colors.muted,
+                        modifier = Modifier.testTag("intensity-number"),
+                    )
+                    LampSlider(
+                        value = state.intensity.toFloat(),
+                        onValueChange = { controller.setIntensity(it.roundToInt()) },
+                        enabled = state.connected,
+                        modifier = Modifier.weight(1f).testTag("intensity-slider"),
+                    )
+                    Text("加热", style = MaterialTheme.typography.bodySmall, color = colors.muted)
+                    Switch(
+                        checked = state.heating == true,
+                        onCheckedChange = { controller.setHeat(it) },
+                        enabled = state.connected,
+                        modifier = Modifier.testTag("heat-switch"),
+                    )
+                    Text(
+                        if (state.heating == true) "开" else "关",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("heat-value"),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PulseButton(
+                        modifier = Modifier.weight(1f).testTag("apply-intensity"),
+                        enabled = state.connected,
+                        onClick = { controller.setIntensity(state.intensity) },
+                    ) {
+                        Text("应用强度")
+                    }
+                    PulseOutlinedButton(
+                        modifier = Modifier.weight(1f).testTag("stop-button"),
+                        enabled = state.connected,
+                        onClick = onStop,
+                    ) {
+                        Text("停止")
+                    }
+                }
+                state.actionError?.let { message ->
+                    Text(
+                        message,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.testTag("action-error"),
+                    )
+                }
+            }
+        }
+
+        PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -169,16 +333,8 @@ fun ControlScreen(
                         "未连接设备"
                     },
                     style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted,
                 )
-                Text("设备类型", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.deviceKind == "tfrock",
-                        onClick = { controller.selectDeviceKind("tfrock") },
-                        label = { Text("TF-ROCK") },
-                        modifier = Modifier.testTag("device-kind-tfrock"),
-                    )
-                }
                 state.error?.let { message ->
                     Text(
                         message,
@@ -191,33 +347,9 @@ fun ControlScreen(
                     Text(
                         "已连接，无需重复扫描。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.muted,
                         modifier = Modifier.testTag("connected-hint"),
                     )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        modifier = Modifier.weight(1f).testTag("scan-button"),
-                        enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
-                        onClick = { controller.scan() },
-                    ) {
-                        Text(
-                            when {
-                                state.scanning -> "扫描中…"
-                                state.connected -> "重新扫描"
-                                else -> "扫描设备"
-                            }
-                        )
-                    }
-                    if (!state.connected) {
-                        Button(
-                            modifier = Modifier.weight(1f).testTag("connect-button"),
-                            enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
-                            onClick = { controller.connectSelected() },
-                        ) {
-                            Text("连接")
-                        }
-                    }
                 }
                 state.scanError?.let { message ->
                     Text(
@@ -259,6 +391,7 @@ fun ControlScreen(
                                         Text(
                                             device.address + (device.rssi?.let { " · RSSI $it" } ?: ""),
                                             style = MaterialTheme.typography.bodySmall,
+                                            color = colors.muted,
                                         )
                                     }
                                 }
@@ -270,45 +403,43 @@ fun ControlScreen(
                         )
                     }
                 }
-            }
-        }
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("手动强度", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "强度 ${state.intensity} / 100",
-                    modifier = Modifier.testTag("intensity-value"),
-                )
-                Slider(
-                    value = state.intensity.toFloat(),
-                    onValueChange = { controller.setIntensity(it.roundToInt()) },
-                    valueRange = 0f..100f,
-                    enabled = state.connected,
-                    modifier = Modifier.testTag("intensity-slider"),
-                )
-                Button(
-                    modifier = Modifier.testTag("stop-button"),
-                    enabled = state.connected,
-                    onClick = onStop,
-                ) {
-                    Text("停止")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PulseButton(
+                        modifier = Modifier.weight(1f).testTag("scan-button"),
+                        enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
+                        onClick = { controller.scan() },
+                    ) {
+                        Text(
+                            when {
+                                state.scanning -> "扫描中…"
+                                state.connected -> "重新扫描"
+                                else -> "扫描设备"
+                            }
+                        )
+                    }
+                    if (!state.connected) {
+                        PulseButton(
+                            modifier = Modifier.weight(1f).testTag("connect-button"),
+                            enabled = !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
+                            onClick = { controller.connectSelected() },
+                        ) {
+                            Text("连接")
+                        }
+                    }
                 }
-                state.actionError?.let { message ->
-                    Text(
-                        message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("action-error"),
+                Text("设备类型", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.deviceKind == "tfrock",
+                        onClick = { controller.selectDeviceKind("tfrock") },
+                        label = { Text("TF-ROCK") },
+                        modifier = Modifier.testTag("device-kind-tfrock"),
                     )
                 }
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -316,16 +447,19 @@ fun ControlScreen(
                 Text("预设模式", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "当前模式：${state.mode ?: "-"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted,
                     modifier = Modifier.testTag("mode-value"),
                 )
                 (1..10).chunked(5).forEach { rowModes ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         rowModes.forEach { mode ->
-                            OutlinedButton(
+                            PulseOutlinedButton(
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("preset-$mode"),
                                 enabled = state.connected,
+                                highlighted = state.mode == mode,
                                 onClick = { controller.setMode(mode) },
                             ) {
                                 Text(mode.toString())
@@ -333,26 +467,10 @@ fun ControlScreen(
                         }
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("加热")
-                    Switch(
-                        checked = state.heating == true,
-                        onCheckedChange = { controller.setHeat(it) },
-                        enabled = state.connected,
-                        modifier = Modifier.testTag("heat-switch"),
-                    )
-                    Text(
-                        if (state.heating == true) "开" else "关",
-                        modifier = Modifier.testTag("heat-value"),
-                    )
-                }
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -383,7 +501,7 @@ fun ControlScreen(
                             .testTag("wave-seconds-input"),
                     )
                 }
-                Button(
+                PulseButton(
                     modifier = Modifier.testTag("wave-add-step"),
                     onClick = {
                         controller.addWaveStep(
@@ -398,17 +516,25 @@ fun ControlScreen(
                     Text(
                         "尚未添加步骤",
                         style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
                         modifier = Modifier.testTag("wave-empty"),
                     )
                 }
                 state.waveSteps.forEachIndexed { index, step ->
+                    val playing = state.wave.active && state.wave.index.toInt() == index
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (playing) colors.accentSoft else Color.Transparent)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             "步骤 ${index + 1}：强度 ${step.strength.roundToInt()} · " +
                                 "${formatWaveSeconds(step.seconds)}s",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (playing) colors.accent else colors.fg,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("wave-step-$index"),
@@ -419,6 +545,9 @@ fun ControlScreen(
                         ) {
                             Text("删除")
                         }
+                    }
+                    if (index < state.waveSteps.lastIndex) {
+                        HorizontalDivider(color = colors.borderSoft)
                     }
                 }
                 Row(
@@ -433,14 +562,14 @@ fun ControlScreen(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    PulseButton(
                         modifier = Modifier.testTag("wave-play-button"),
                         enabled = state.connected && state.waveSteps.isNotEmpty(),
                         onClick = { controller.playWave() },
                     ) {
                         Text("播放波形")
                     }
-                    OutlinedButton(
+                    PulseOutlinedButton(
                         modifier = Modifier.testTag("wave-stop-button"),
                         enabled = state.connected,
                         onClick = { controller.stopWave() },
@@ -450,12 +579,14 @@ fun ControlScreen(
                 }
                 Text(
                     waveProgressText(state.wave),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted,
                     modifier = Modifier.testTag("wave-progress"),
                 )
             }
         }
 
-        Card(modifier = Modifier.fillMaxWidth().testTag("sound-card")) {
+        PulseCard(modifier = Modifier.fillMaxWidth().testTag("sound-card")) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -465,8 +596,9 @@ fun ControlScreen(
                     "使用系统音频采集（MediaProjection + AudioPlaybackCapture）驱动震动；" +
                         "每次开启都需要授权，不会自动改用麦克风。",
                     style = MaterialTheme.typography.bodySmall,
+                    color = colors.muted,
                 )
-                Button(
+                PulseButton(
                     modifier = Modifier.testTag("sound-toggle"),
                     enabled = state.connected,
                     onClick = { controller.toggleSound(soundPermissions) },

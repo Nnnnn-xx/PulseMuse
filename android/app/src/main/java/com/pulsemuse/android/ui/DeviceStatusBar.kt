@@ -173,13 +173,15 @@ fun MiniDeviceStatusBar(
     val location = globalRow?.fields?.get("当前详细地点").orEmpty().ifBlank { "--" }
     val time = globalRow?.fields?.get("当前时间").orEmpty().ifBlank { "--" }
 
+    val colors = pulseColors
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .testTag("device-status-mini"),
         shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-        color = Color.Transparent,
+        color = colors.surface2,
+        border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -223,8 +225,11 @@ fun MiniDeviceStatusBar(
                             )
                             Text(
                                 "${view.strength}",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                                ),
                                 fontWeight = FontWeight.SemiBold,
+                                color = colors.accent,
                                 modifier = Modifier.testTag("device-status-intensity"),
                             )
                         }
@@ -319,10 +324,12 @@ fun FullDeviceStatusBar(
     val view = deriveDeviceHudView(device)
     var expandedTables by remember { mutableStateOf(setOf<String>()) }
 
+    val colors = pulseColors
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border),
         tonalElevation = 0.dp,
     ) {
         Column(
@@ -381,7 +388,7 @@ fun FullDeviceStatusBar(
                 Text("模式 ${view.mode}", style = MaterialTheme.typography.bodySmall)
                 Text("循环 ${view.loop}", style = MaterialTheme.typography.bodySmall)
             }
-            HorizontalDivider()
+            HorizontalDivider(color = colors.borderSoft)
 
             Text(
                 "记忆表",
@@ -397,12 +404,9 @@ fun FullDeviceStatusBar(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("device-status-table-${table.summary.id}"),
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        border = BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surface2,
+                        border = BorderStroke(1.dp, colors.borderSoft),
                     ) {
                         Column(
                             modifier = Modifier.padding(10.dp),
@@ -435,7 +439,8 @@ fun FullDeviceStatusBar(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                    color = colors.accentSoft,
+                                    border = BorderStroke(1.dp, colors.accentBorder),
                                 ) {
                                     Text(
                                         "${table.rows.size} 行",
@@ -459,12 +464,9 @@ fun FullDeviceStatusBar(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("device-status-row-${table.summary.id}-${row.rowId}"),
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                            ),
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = colors.surface,
+                                            border = BorderStroke(1.dp, colors.borderSoft),
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(10.dp),
@@ -528,16 +530,12 @@ private fun DeviceWaveform(
     history: WaveHistory? = null,
     modifier: Modifier = Modifier,
 ) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val lineColor = if (active) {
-        if (dark) Color(0xFF60A5FA) else Color(0xFF1D4ED8)
+    val colors = pulseColors
+    val lineColor = if (active) colors.accent else colors.borderStrong
+    val gridColor = if (active) {
+        colors.accent.copy(alpha = 0.20f)
     } else {
-        MaterialTheme.colorScheme.outline
-    }
-    val gridColor = if (dark) {
-        Color(0xFF93C5FD).copy(alpha = 0.28f)
-    } else {
-        Color(0xFF93C5FD).copy(alpha = 0.55f)
+        colors.borderSoft
     }
 
     Canvas(modifier = modifier) {
@@ -547,11 +545,11 @@ private fun DeviceWaveform(
         if (showFrame) {
             val corner = CornerRadius(8.dp.toPx(), 8.dp.toPx())
             drawRoundRect(
-                color = lineColor.copy(alpha = 0.04f),
+                color = colors.surface,
                 cornerRadius = corner,
             )
             drawRoundRect(
-                color = lineColor.copy(alpha = 0.16f),
+                color = colors.border,
                 cornerRadius = corner,
                 style = Stroke(width = 1f),
             )

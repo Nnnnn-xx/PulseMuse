@@ -36,7 +36,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -136,7 +135,10 @@ fun AiScreen(state: AppState) {
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().imePadding().testTag("screen-ai")) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(pulseColors.surface)
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(
@@ -187,7 +189,7 @@ fun AiScreen(state: AppState) {
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(top = 8.dp),
                     )
-                    Button(
+                    PulseButton(
                         onClick = { showNewSession = true },
                         modifier = Modifier.padding(top = 16.dp).testTag("ai-create-session"),
                     ) {
@@ -292,7 +294,7 @@ fun AiScreen(state: AppState) {
                                         Text("停止")
                                     }
                                 } else {
-                                    Button(
+                                    PulseButton(
                                         onClick = {
                                             val text = input
                                             state.aiDraftInput = ""
@@ -326,10 +328,11 @@ fun AiScreen(state: AppState) {
         }
 
         if (drawerOpen) {
+            val colors = pulseColors
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.32f))
+                    .background(colors.overlay)
                     .clickable { drawerOpen = false },
             )
             Surface(
@@ -339,7 +342,10 @@ fun AiScreen(state: AppState) {
                     .align(Alignment.CenterStart)
                     .pointerInput(Unit) { detectTapGestures { } }
                     .testTag("session-drawer-sheet"),
-                tonalElevation = 3.dp,
+                shape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp),
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border),
+                tonalElevation = 0.dp,
             ) {
                 SessionDrawerContent(
                     ai = ai,
@@ -394,10 +400,11 @@ fun AiScreen(state: AppState) {
 
 @Composable
 private fun ModalOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val colors = pulseColors
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.32f))
+            .background(colors.overlay)
             .clickable { onDismiss() },
     )
     Box(
@@ -409,8 +416,10 @@ private fun ModalOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit)
                 .fillMaxWidth()
                 .widthIn(max = 360.dp)
                 .pointerInput(Unit) { detectTapGestures { } },
-            shape = RoundedCornerShape(16.dp),
-            tonalElevation = 6.dp,
+            shape = RoundedCornerShape(12.dp),
+            color = colors.surface,
+            border = BorderStroke(1.dp, colors.border),
+            tonalElevation = 0.dp,
         ) {
             content()
         }
@@ -457,6 +466,7 @@ private fun SessionDrawerContent(
         Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             ai.snapshot.sessions.forEach { session ->
                 val selected = session.id == ai.activeSessionId
+                val colors = pulseColors
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -464,18 +474,19 @@ private fun SessionDrawerContent(
                         .clickable { onSelect(session.id) }
                         .testTag("drawer-session-${session.id}"),
                     shape = RoundedCornerShape(8.dp),
-                    color = if (selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    },
+                    color = if (selected) colors.accentSoft else colors.surface2,
+                    border = BorderStroke(1.dp, if (selected) colors.accentBorder else colors.borderSoft),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(session.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                session.name,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = if (selected) colors.accent else colors.fg,
+                            )
                             val subtitle = listOfNotNull(
                                 session.personaName.ifBlank { null },
                                 session.userCardName,
@@ -485,6 +496,7 @@ private fun SessionDrawerContent(
                                 Text(
                                     subtitle,
                                     style = MaterialTheme.typography.bodySmall,
+                                    color = colors.muted,
                                 )
                             }
                         }
@@ -735,15 +747,16 @@ private fun RoleLibraryPanel(ai: AiState, onDismiss: () -> Unit) {
 @Composable
 fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
     val isUser = message.role == "user"
+    val colors = pulseColors
     val bubbleColor = if (isUser) {
-        MaterialTheme.colorScheme.primary
+        colors.accent
     } else {
-        MaterialTheme.colorScheme.surfaceVariant
+        colors.surface2
     }
     val contentColor = if (isUser) {
-        MaterialTheme.colorScheme.onPrimary
+        colors.onAccent
     } else {
-        MaterialTheme.colorScheme.onSurface
+        colors.fg
     }
     val shape = RoundedCornerShape(
         topStart = if (isUser) 16.dp else 4.dp,
@@ -757,11 +770,7 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
             .testTag(if (isUser) "ai-message-user" else "ai-message-assistant"),
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
     ) {
-        val controlColor = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
-            Color(0xFFFF7AB0)
-        } else {
-            Color(0xFFE83E8C)
-        }
+        val controlColor = colors.accent
         Surface(
             modifier = Modifier
                 .widthIn(max = 320.dp)
@@ -776,7 +785,7 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                     if (message.hasControl) {
                         controlColor
                     } else {
-                        MaterialTheme.colorScheme.outlineVariant
+                        colors.border
                     },
                 )
             },
@@ -814,22 +823,22 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                         MarkdownContent(
                             text = message.content,
                             contentColor = contentColor,
-                            dialogueColor = if (isUser) contentColor else MaterialTheme.colorScheme.primary,
+                            dialogueColor = if (isUser) contentColor else colors.accent,
                             actionColor = if (isUser) {
                                 contentColor.copy(alpha = 0.85f)
                             } else {
-                                MaterialTheme.colorScheme.tertiary
+                                colors.muted
                             },
-                            linkColor = if (isUser) contentColor else MaterialTheme.colorScheme.primary,
+                            linkColor = if (isUser) contentColor else colors.accent,
                             codeBackground = if (isUser) {
                                 contentColor.copy(alpha = 0.2f)
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                colors.surface
                             },
                             highlightColor = if (isUser) {
                                 contentColor.copy(alpha = 0.25f)
                             } else {
-                                Color(0x47FACC15)
+                                colors.accent.copy(alpha = 0.28f)
                             },
                         )
                     }

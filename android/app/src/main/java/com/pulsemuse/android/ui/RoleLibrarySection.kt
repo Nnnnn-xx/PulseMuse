@@ -5,12 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -158,13 +154,13 @@ fun RoleLibrarySection(ai: AiState, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Button(
+                    PulseButton(
                         onClick = { editor = CardEditorTarget(tab, null, "", "", "") },
                         modifier = Modifier.testTag("role-add"),
                     ) {
                         Text("新增${tab.label}")
                     }
-                    OutlinedButton(
+                    PulseOutlinedButton(
                         onClick = {
                             ai.clearAssist()
                             assistOpen = true
@@ -234,7 +230,7 @@ private fun AssistPanel(
         AssistPick(it.id, it.name, it.content, it.opening)
     }
 
-    Card(
+    PulseCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
@@ -333,7 +329,7 @@ private fun AssistPanel(
                     modifier = Modifier.testTag("assist-save-error"),
                 )
             }
-            Button(
+            PulseButton(
                 onClick = {
                     scope.launch {
                         ai.assistWrite(
@@ -387,7 +383,7 @@ private fun AssistPanel(
                     ) {
                         Text("放弃")
                     }
-                    Button(
+                    PulseButton(
                         onClick = {
                             val saved = kindTab.save(
                                 ai,
@@ -437,7 +433,7 @@ private fun LibraryCardRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(
+    PulseCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
@@ -483,7 +479,7 @@ private fun CardEditorPanel(
     val isPersona = target.tab.supportsOpening
     val title = if (target.id == null) "新增${target.tab.label}" else "编辑${target.tab.label}"
 
-    Card(
+    PulseCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
@@ -557,7 +553,7 @@ private fun CardDeletePanel(
     target: CardDeleteTarget,
     onDismiss: () -> Unit,
 ) {
-    Card(
+    PulseCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 8.dp)
