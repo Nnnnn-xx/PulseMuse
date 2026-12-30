@@ -212,9 +212,12 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
         transport.vibrates.lock().unwrap().clone(),
         vec![(25, false), (50, false), (1, false), (0, false)]
     );
+    wait_until(|| control.snapshot().intensity == Some(0));
+    assert_eq!(control.snapshot().running, Some(false));
 
     control.stop().unwrap();
     wait_until(|| transport.stop_calls.load(Ordering::SeqCst) == 1);
+    wait_until(|| control.snapshot().running == Some(false));
 
     control.shutdown();
     wait_until(|| transport.disconnect_calls.load(Ordering::SeqCst) >= 1);

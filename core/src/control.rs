@@ -780,8 +780,11 @@ impl ControlMachine {
             ControlCommand::Vibrate(level) => {
                 if self.connected {
                     self.wave.stop();
-                    self.shared.state.lock().unwrap().intensity =
-                        Some((level as u16 * 2).min(100) as u8);
+                    {
+                        let mut st = self.shared.state.lock().unwrap();
+                        st.intensity = Some((level as u16 * 2).min(100) as u8);
+                        st.running = Some(level > 0);
+                    }
                     let res = match self.link.as_mut() {
                         Some(link) => link.vibrate(level, false).await,
                         None => Ok(()),
@@ -792,7 +795,11 @@ impl ControlMachine {
             ControlCommand::SetMode(mode) => {
                 if self.connected {
                     self.wave.stop();
-                    self.shared.state.lock().unwrap().intensity = Some(0);
+                    {
+                        let mut st = self.shared.state.lock().unwrap();
+                        st.intensity = Some(0);
+                        st.running = Some(true);
+                    }
                     let res = match self.link.as_mut() {
                         Some(link) => link.set_mode(mode).await,
                         None => Ok(()),
@@ -812,7 +819,11 @@ impl ControlMachine {
             ControlCommand::Wave(steps, loop_flag) => {
                 if self.connected && !self.shared.sound_on.load(Ordering::SeqCst) {
                     self.wave.stop();
-                    self.shared.state.lock().unwrap().intensity = Some(0);
+                    {
+                        let mut st = self.shared.state.lock().unwrap();
+                        st.intensity = Some(0);
+                        st.running = Some(true);
+                    }
                     let first = self.wave.start(steps, loop_flag, Instant::now());
                     let res = match self.link.as_mut() {
                         Some(link) => link.vibrate(first.level(), true).await,
@@ -824,7 +835,11 @@ impl ControlMachine {
             ControlCommand::WaveStop => {
                 if self.connected && self.wave.active() {
                     self.wave.stop();
-                    self.shared.state.lock().unwrap().intensity = Some(0);
+                    {
+                        let mut st = self.shared.state.lock().unwrap();
+                        st.intensity = Some(0);
+                        st.running = Some(false);
+                    }
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,
                         None => Ok(()),
@@ -835,7 +850,11 @@ impl ControlMachine {
             ControlCommand::Stop => {
                 if self.connected {
                     self.wave.stop();
-                    self.shared.state.lock().unwrap().intensity = Some(0);
+                    {
+                        let mut st = self.shared.state.lock().unwrap();
+                        st.intensity = Some(0);
+                        st.running = Some(false);
+                    }
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,
                         None => Ok(()),
