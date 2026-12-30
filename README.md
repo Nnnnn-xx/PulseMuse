@@ -63,6 +63,17 @@ PulseMuse 是一个蓝牙互动设备控制软件，当前支持 TF-ROCK。它�
 - 声音共鸣采集系统默认播放设备，切换输出设备后可重新开关声音共鸣。
 - 扫描不到设备时，先确认系统蓝牙已打开；刚断开后设备可能需要几秒才会重新广播。
 
+## 致谢
+
+- [Tauri](https://tauri.app/)：桌面端框架
+- [Rust](https://www.rust-lang.org/) 及 crates：tokio、serde、rusqlite、reqwest、rustls、btleplug、uniffi、aes-gcm、tiny_http 等
+- [Jetpack Compose](https://developer.android.com/jetpack/compose) 与 Material 3：安卓端界面
+- [UniFFI](https://mozilla.github.io/uniffi-rs/)：Rust 核心与安卓端的绑定
+
+## 许可协议
+
+本项目采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）授权。您可以自由使用、修改和分发，但分发衍生作品或通过网络提供服务时，需要以相同协议公开源代码。
+
 ## TODO
 
 - 适配更多型号
