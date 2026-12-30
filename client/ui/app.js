@@ -161,6 +161,15 @@
   const aiHudMode = $("aiHudMode");
   const aiHudLoop = $("aiHudLoop");
   const aiHudMemoryMeta = $("aiHudMemoryMeta");
+  const aiHudMemoryActions = $("aiHudMemoryActions");
+  const aiHudCollapseAllBtn = $("aiHudCollapseAllBtn");
+  const aiHudExpandAllBtn = $("aiHudExpandAllBtn");
+  const aiHudCollapsed = new Set();
+  const aiHudExpanded = new Set();
+
+  function aiHudRowCollapsed(key) {
+    return aiHudMemory.rows.length > 5 ? !aiHudExpanded.has(key) : aiHudCollapsed.has(key);
+  }
   const aiHudTables = $("aiHudTables");
   const aiHudRows = $("aiHudRows");
   const aiContextBudget = $("aiContextBudget");
@@ -1854,6 +1863,7 @@
       aiHudTables.appendChild(button);
     }
     if (!aiHudMemory.selectedId) return;
+    aiHudMemoryActions.hidden = aiHudMemory.rows.length <= 1;
     if (!aiHudMemory.rows.length) {
       const empty = document.createElement("div");
       empty.className = "ai-hud-empty";
@@ -1865,8 +1875,10 @@
       ? selected.columns.map((column) => column.name)
       : [];
     for (const row of aiHudMemory.rows) {
+      const rowKey = `${aiHudMemory.selectedId}:${row.row_id}`;
+      const initiallyCollapsed = aiHudRowCollapsed(rowKey);
       const div = document.createElement("div");
-      div.className = "ai-hud-row";
+      div.className = initiallyCollapsed ? "ai-hud-row is-collapsed" : "ai-hud-row";
       const entries = [];
       const seen = new Set();
       for (const name of columnOrder) {
@@ -1880,9 +1892,41 @@
         if (key === "row_id" || key === "updated_at" || seen.has(key)) continue;
         if (value != null && String(value).trim() !== "") entries.push([key, value]);
       }
-      if (!entries.length) {
-        div.textContent = "（空行）";
-      } else {
+      const head = document.createElement("button");
+      head.type = "button";
+      head.className = "ai-hud-row-head";
+      head.setAttribute("aria-expanded", String(!initiallyCollapsed));
+      const chevron = document.createElement("span");
+      chevron.className = "ai-hud-row-chevron";
+      chevron.innerHTML =
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+      const idSpan = document.createElement("span");
+      idSpan.className = "ai-hud-row-id";
+      idSpan.textContent = `#${row.row_id}`;
+      const summary = document.createElement("span");
+      summary.className = "ai-hud-row-summary";
+      const summaryParts = entries
+        .filter(([, value]) => {
+          const text = String(value).trim();
+          return text.length <= 24 && !text.includes("\n");
+        })
+        .slice(0, 2)
+        .map(([key, value]) => `${key}：${String(value).trim()}`);
+      summary.textContent = summaryParts.join(" · ") || "（空行）";
+      head.append(chevron, idSpan, summary);
+      head.addEventListener("click", () => {
+        const collapsed = div.classList.toggle("is-collapsed");
+        head.setAttribute("aria-expanded", String(!collapsed));
+        if (collapsed) {
+          aiHudCollapsed.add(rowKey);
+          aiHudExpanded.delete(rowKey);
+        } else {
+          aiHudCollapsed.delete(rowKey);
+          aiHudExpanded.add(rowKey);
+        }
+      });
+      div.appendChild(head);
+      if (entries.length) {
         const fields = document.createElement("div");
         fields.className = "ai-hud-row-fields";
         for (const [key, value] of entries) {
@@ -3630,6 +3674,24 @@
   });
 
 
+  aiHudCollapseAllBtn.addEventListener("click", () => {
+    if (!aiHudMemory.selectedId) return;
+    for (const row of aiHudMemory.rows) {
+      const key = `${aiHudMemory.selectedId}:${row.row_id}`;
+      aiHudCollapsed.add(key);
+      aiHudExpanded.delete(key);
+    }
+    renderAiHudMemory();
+  });
+  aiHudExpandAllBtn.addEventListener("click", () => {
+    if (!aiHudMemory.selectedId) return;
+    for (const row of aiHudMemory.rows) {
+      const key = `${aiHudMemory.selectedId}:${row.row_id}`;
+      aiHudCollapsed.delete(key);
+      aiHudExpanded.add(key);
+    }
+    renderAiHudMemory();
+  });
   aiHudStopBtn.addEventListener("click", async () => {
     if (!api) return;
     aiHudStopBtn.disabled = true;

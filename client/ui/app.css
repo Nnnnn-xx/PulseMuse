@@ -2580,12 +2580,45 @@ body {
 
 .ai-hud-memory-head {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
   flex: none;
   gap: 10px;
   font-size: 12px;
   font-weight: 600;
+}
+
+.ai-hud-memory-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-hud-memory-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 8px;
+}
+
+.ai-hud-memory-actions[hidden] {
+  display: none;
+}
+
+.ai-hud-mem-action {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ai-hud-mem-action:hover {
+  text-decoration: underline;
 }
 
 .ai-hud-memory-meta {
@@ -2647,7 +2680,7 @@ body {
 }
 
 .ai-hud-row {
-  padding: 10px;
+  flex: none;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-sm);
   background: var(--surface-2);
@@ -2655,12 +2688,71 @@ body {
   font-size: 12px;
   line-height: 1.5;
   overflow-wrap: anywhere;
+  overflow: hidden;
+}
+
+.ai-hud-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ai-hud-row-head:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent-ring);
+}
+
+.ai-hud-row-chevron {
+  display: inline-flex;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  color: var(--muted);
+  transform: rotate(90deg);
+  transition: transform 0.15s ease;
+}
+
+.ai-hud-row-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+
+.ai-hud-row.is-collapsed .ai-hud-row-chevron {
+  transform: rotate(0deg);
+}
+
+.ai-hud-row-id {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-hud-row-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 .ai-hud-row-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px 10px;
+  padding: 0 10px 10px;
+}
+
+.ai-hud-row.is-collapsed .ai-hud-row-fields {
+  display: none;
 }
 
 .ai-hud-row-field {

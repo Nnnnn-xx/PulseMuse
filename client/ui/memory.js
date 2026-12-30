@@ -377,6 +377,11 @@
 
   let fieldSeq = 0;
   const collapsedRows = new Set();
+  const expandedRows = new Set();
+
+  function isRowCollapsed(key, rowCount) {
+    return rowCount > 5 ? !expandedRows.has(key) : collapsedRows.has(key);
+  }
 
   function rowSummary(row, def) {
     const parts = [];
@@ -442,7 +447,7 @@
 
   function createRecordCard(row, def) {
     const key = `${def.id}:${row.row_id}`;
-    const collapsed = collapsedRows.has(key);
+    const collapsed = isRowCollapsed(key, rows.length);
     const card = document.createElement("article");
     card.className = collapsed ? "memory-record is-collapsed" : "memory-record";
     card.dataset.rowId = String(row.row_id);
@@ -464,8 +469,13 @@
     toggle.addEventListener("click", () => {
       const nowCollapsed = card.classList.toggle("is-collapsed");
       toggle.setAttribute("aria-expanded", String(!nowCollapsed));
-      if (nowCollapsed) collapsedRows.add(key);
-      else collapsedRows.delete(key);
+      if (nowCollapsed) {
+        collapsedRows.add(key);
+        expandedRows.delete(key);
+      } else {
+        collapsedRows.delete(key);
+        expandedRows.add(key);
+      }
     });
     const delBtn = document.createElement("button");
     delBtn.type = "button";
@@ -855,12 +865,20 @@
   memoryAddRowBtn.addEventListener("click", startDraftRow);
   memoryCollapseAllBtn.addEventListener("click", () => {
     if (!tableDef || tableDef.single_row) return;
-    rows.forEach((row) => collapsedRows.add(`${tableDef.id}:${row.row_id}`));
+    rows.forEach((row) => {
+      const key = `${tableDef.id}:${row.row_id}`;
+      collapsedRows.add(key);
+      expandedRows.delete(key);
+    });
     renderGrid();
   });
   memoryExpandAllBtn.addEventListener("click", () => {
     if (!tableDef || tableDef.single_row) return;
-    rows.forEach((row) => collapsedRows.delete(`${tableDef.id}:${row.row_id}`));
+    rows.forEach((row) => {
+      const key = `${tableDef.id}:${row.row_id}`;
+      collapsedRows.delete(key);
+      expandedRows.add(key);
+    });
     renderGrid();
   });
   memoryRefreshBtn.addEventListener("click", () => {

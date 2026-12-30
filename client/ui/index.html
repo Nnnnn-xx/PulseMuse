@@ -382,8 +382,14 @@
               </div>
               <div class="ai-hud-memory">
                 <div class="ai-hud-memory-head">
-                  <span>记忆表</span>
-                  <span class="ai-hud-memory-meta" id="aiHudMemoryMeta"></span>
+                  <div class="ai-hud-memory-title">
+                    <span>记忆表</span>
+                    <span class="ai-hud-memory-meta" id="aiHudMemoryMeta"></span>
+                  </div>
+                  <div class="ai-hud-memory-actions" id="aiHudMemoryActions" hidden>
+                    <button type="button" class="ai-hud-mem-action" id="aiHudCollapseAllBtn">全部收起</button>
+                    <button type="button" class="ai-hud-mem-action" id="aiHudExpandAllBtn">全部展开</button>
+                  </div>
                 </div>
                 <div class="ai-hud-tables" id="aiHudTables"></div>
                 <div class="ai-hud-rows" id="aiHudRows"></div>
