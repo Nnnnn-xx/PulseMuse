@@ -437,12 +437,12 @@
             <p class="form-hint">选择后立即生效。</p>
           </div>
           <div class="form-field">
-            <label class="field-label" for="aiAccentSelect">主题色</label>
-            <select id="aiAccentSelect" class="select">
-              <option value="pink">粉色</option>
-              <option value="blue">浅蓝</option>
-            </select>
-            <p class="form-hint">浅色与深色模式下都可选粉色或浅蓝。</p>
+            <span class="field-label">主题色</span>
+            <div class="accent-picker" role="radiogroup" aria-label="主题色">
+              <button type="button" class="accent-half accent-pink" data-accent-choice="pink" role="radio" aria-checked="true" aria-label="粉色" title="粉色"></button>
+              <button type="button" class="accent-half accent-blue" data-accent-choice="blue" role="radio" aria-checked="false" aria-label="浅蓝" title="浅蓝"></button>
+            </div>
+            <p class="form-hint">点击圆形色块切换粉色或浅蓝，浅色与深色模式通用。</p>
           </div>
         </section>
 

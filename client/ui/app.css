@@ -16,6 +16,8 @@
   --accent: #b51f55;
   --accent-hover: #991844;
   --accent-rgb: 181 31 85;
+  --swatch-pink: #b51f55;
+  --swatch-blue: #2563eb;
   --accent-soft: rgba(181, 31, 85, 0.08);
   --accent-soft-border: rgba(181, 31, 85, 0.28);
   --accent-ring: rgba(181, 31, 85, 0.2);
@@ -87,6 +89,8 @@
   --accent: #d59cb5;
   --accent-hover: #e0adc3;
   --accent-rgb: 213 156 181;
+  --swatch-pink: #d59cb5;
+  --swatch-blue: #6ea8ff;
   --accent-soft: rgba(213, 156, 181, 0.16);
   --accent-soft-border: rgba(213, 156, 181, 0.4);
   --accent-ring: rgba(213, 156, 181, 0.28);
@@ -3066,6 +3070,58 @@ body {
   .panel {
     padding: 18px 16px 28px;
   }
+}
+
+/* Accent picker: split circle with one swatch per accent */
+.accent-picker {
+  display: inline-flex;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 2px solid var(--border);
+  box-shadow: 0 0 0 3px var(--surface), 0 6px 18px rgba(21, 18, 23, 0.14);
+  cursor: pointer;
+}
+
+.accent-half {
+  position: relative;
+  width: 50%;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.accent-pink {
+  background: var(--swatch-pink);
+}
+
+.accent-blue {
+  background: var(--swatch-blue);
+}
+
+.accent-half::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 0 2px rgba(21, 18, 23, 0.16);
+  transform: translate(-50%, -50%) scale(0);
+  transition: transform 0.15s ease;
+}
+
+.accent-half[aria-checked="true"]::after {
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.accent-half:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -88,7 +88,7 @@
   const aiInput = $("aiInput");
   const aiReasoningEffort = $("aiReasoningEffort");
   const aiThemeSelect = $("aiThemeSelect");
-  const aiAccentSelect = $("aiAccentSelect");
+  const accentPicker = document.querySelector(".accent-picker");
   const aiSendBtn = $("aiSendBtn");
   const aiStopBtn = $("aiStopBtn");
   const aiRegenerateBtn = $("aiRegenerateBtn");
@@ -2976,8 +2976,11 @@
     aiReasoningEffort.value = aiState.reasoning_effort || "low";
     aiThemeSelect.value = aiState.theme || "system";
     applyTheme(aiState.theme || "system");
-    if (aiAccentSelect) aiAccentSelect.value = aiState.accent || "pink";
-    applyAccent(aiState.accent || "pink");
+    const accent = aiState.accent === "blue" ? "blue" : "pink";
+    applyAccent(accent);
+    accentPicker?.querySelectorAll("[data-accent-choice]").forEach((button) => {
+      button.setAttribute("aria-checked", String(button.dataset.accentChoice === accent));
+    });
     const sessions = aiState.sessions;
     const preferred =
       options.preferSessionId != null
@@ -4400,18 +4403,25 @@
       showAiError(errText(err));
     }
   });
-  aiAccentSelect.addEventListener("change", async () => {
-    if (!api) return;
-    const previous = aiState.accent || "pink";
-    const value = aiAccentSelect.value;
+  accentPicker?.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-accent-choice]");
+    if (!button || !api) return;
+    const value = button.dataset.accentChoice === "blue" ? "blue" : "pink";
+    const previous = aiState.accent === "blue" ? "blue" : "pink";
+    if (value === previous) return;
     applyAccent(value);
+    accentPicker.querySelectorAll("[data-accent-choice]").forEach((item) => {
+      item.setAttribute("aria-checked", String(item.dataset.accentChoice === value));
+    });
     try {
       const next = await api.ai_set_accent(value);
       if (next) applyAiState(next);
       hideAiError();
     } catch (err) {
-      aiAccentSelect.value = previous;
       applyAccent(previous);
+      accentPicker.querySelectorAll("[data-accent-choice]").forEach((item) => {
+        item.setAttribute("aria-checked", String(item.dataset.accentChoice === previous));
+      });
       showAiError(errText(err));
     }
   });

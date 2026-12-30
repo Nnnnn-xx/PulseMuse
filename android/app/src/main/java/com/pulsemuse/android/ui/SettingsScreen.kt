@@ -1,17 +1,23 @@
 package com.pulsemuse.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -30,6 +36,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -213,16 +221,46 @@ private fun ThemeSelector(state: AppState) {
         )
         Row(
             modifier = Modifier.padding(top = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AccentChoice.entries.forEach { choice ->
-                FilterChip(
-                    modifier = Modifier.testTag("accent-${choice.value}"),
-                    selected = state.accent == choice,
-                    onClick = { state.selectAccent(choice) },
-                    label = { Text(choice.label) },
-                )
+            val pink = if (colors.dark) Color(0xFFD59CB5) else Color(0xFFB51F55)
+            val blue = if (colors.dark) Color(0xFF6EA8FF) else Color(0xFF2563EB)
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .border(2.dp, colors.border, CircleShape)
+                    .padding(3.dp)
+                    .clip(CircleShape),
+            ) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    listOf(AccentChoice.PINK to pink, AccentChoice.BLUE to blue).forEach { (choice, color) ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .background(color)
+                                .clickable { state.selectAccent(choice) }
+                                .testTag("accent-${choice.value}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (state.accent == choice) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White),
+                                )
+                            }
+                        }
+                    }
+                }
             }
+            Text(
+                state.accent.label,
+                style = MaterialTheme.typography.titleSmall,
+                color = colors.fg,
+            )
         }
         state.accentError?.let { message ->
             Text(
