@@ -8,6 +8,111 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+const TAILSCALE_DNS_ADMIN_URL: &str = "https://login.tailscale.com/admin/dns";
+const TAILSCALE_ACL_ADMIN_URL: &str = "https://login.tailscale.com/admin/acls";
+
+/// Funnel 操作失败：面向用户的明确原因，必要时附带 Tailscale 管理后台链接。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FunnelError {
+    pub message: String,
+    pub help_url: Option<String>,
+}
+
+impl FunnelError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            help_url: None,
+        }
+    }
+
+    pub fn with_help(message: impl Into<String>, help_url: &str) -> Self {
+        Self {
+            message: message.into(),
+            help_url: Some(help_url.into()),
+        }
+    }
+}
+
+fn normalize_funnel_origin(raw: &str) -> Option<String> {
+    let trimmed = raw
+        .trim()
+        .trim_end_matches(|c: char| matches!(c, '/' | '.' | ',' | ';' | ')' | ']' | '|'));
+    let rest = trimmed.strip_prefix("https://")?;
+    let host = rest.split('/').next()?;
+    if host.is_empty()
+        || !host.ends_with(".ts.net")
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    {
+        return None;
+    }
+    Some(format!("https://{}", host.to_ascii_lowercase()))
+}
+
+fn extract_funnel_origin(text: &str) -> Option<String> {
+    for token in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | ',' | ';' | '|'
+            )
+    }) {
+        let Some(index) = token.find("https://") else {
+            continue;
+        };
+        if let Some(origin) = normalize_funnel_origin(&token[index..]) {
+            return Some(origin);
+        }
+    }
+    None
+}
+
+fn classify_funnel_error(detail: &str) -> FunnelError {
+    let raw = detail.trim();
+    let lower = raw.to_lowercase();
+    let message = if raw.is_empty() {
+        "内置 Tailscale 未返回具体错误".to_string()
+    } else {
+        raw.to_string()
+    };
+    if lower.contains("magicdns") || lower.contains("magic dns") {
+        return FunnelError::with_help(
+            format!("Tailscale 未开启 MagicDNS：{message}"),
+            TAILSCALE_DNS_ADMIN_URL,
+        );
+    }
+    let https_missing = lower.contains("https")
+        && (lower.contains("not enabled")
+            || lower.contains("disabled")
+            || lower.contains("enable https")
+            || lower.contains("certificate")
+            || lower.contains("tls"));
+    if https_missing {
+        return FunnelError::with_help(
+            format!("Tailscale 未开启 HTTPS 证书：{message}"),
+            TAILSCALE_DNS_ADMIN_URL,
+        );
+    }
+    let funnel_missing = lower.contains("funnel")
+        && (lower.contains("not enabled")
+            || lower.contains("disabled")
+            || lower.contains("not allowed")
+            || lower.contains("not authorized")
+            || lower.contains("attribute")
+            || lower.contains("acls")
+            || lower.contains("permission")
+            || lower.contains("policy"));
+    if funnel_missing {
+        return FunnelError::with_help(
+            format!("Tailscale 未开启节点 Funnel 属性：{message}"),
+            TAILSCALE_ACL_ADMIN_URL,
+        );
+    }
+    FunnelError::new(format!("开启 Tailscale Funnel 失败：{message}"))
+}
+
 /// 分享隧道接缝：真实实现驱动随包内置的用户的 Tailscale 实例，测试用假实现替换。
 pub trait Tunnel: Send + Sync {
     /// 登录态是否已保存在本地状态目录，后续开启分享无需再次登录。
@@ -18,9 +123,15 @@ pub trait Tunnel: Send + Sync {
     fn poll_login(&self) -> Result<bool, String>;
     /// 为接口服务的本地端口启动隧道。
     fn start(&self, local_port: u16) -> Result<(), String>;
+    /// 为接口服务的本地端口开启 Funnel。
+    fn enable_funnel(&self, local_port: u16) -> Result<(), FunnelError>;
+    /// 解析当前 Funnel 的公网 HTTPS 源站地址，例如 `https://host.tailnet.ts.net`。
+    fn funnel_origin(&self) -> Result<String, FunnelError>;
+    /// 关闭 Funnel。
+    fn disable_funnel(&self) -> Result<(), String>;
     /// 关闭隧道并终止专用实例。
     fn stop(&self) -> Result<(), String>;
-    /// 启动时清理上次异常退出残留的专用实例。
+    /// 启动时清理上次异常退出残留的专用实例与 Funnel。
     fn cleanup_orphan(&self) -> Result<(), String>;
 }
 
@@ -134,6 +245,7 @@ pub struct RealTunnel {
     socket: String,
     daemon: Mutex<Option<Child>>,
     login_child: Mutex<Option<Child>>,
+    funnel_origin: Mutex<Option<String>>,
 }
 
 impl RealTunnel {
@@ -150,6 +262,7 @@ impl RealTunnel {
             socket,
             daemon: Mutex::new(None),
             login_child: Mutex::new(None),
+            funnel_origin: Mutex::new(None),
         }
     }
 
@@ -192,6 +305,22 @@ impl RealTunnel {
     fn status_json(&self) -> Result<Value, String> {
         let out = self.run_cli(&["status", "--json"])?;
         serde_json::from_str(&out).map_err(|e| format!("内置 Tailscale 状态不是合法 JSON：{e}"))
+    }
+
+    fn resolve_funnel_origin(&self) -> Result<String, FunnelError> {
+        if let Some(origin) = self.funnel_origin.lock().unwrap().clone() {
+            return Ok(origin);
+        }
+        let out = self
+            .run_cli(&["funnel", "status"])
+            .map_err(|e| classify_funnel_error(&e))?;
+        extract_funnel_origin(&out)
+            .ok_or_else(|| FunnelError::new("无法从内置 Tailscale Funnel 状态中解析公网地址"))
+    }
+
+    fn reset_funnel_best_effort(&self) {
+        let _ = self.run_cli(&["funnel", "reset"]);
+        *self.funnel_origin.lock().unwrap() = None;
     }
 
     fn backend_state(&self) -> Result<String, String> {
@@ -354,6 +483,8 @@ impl Tunnel for RealTunnel {
         }
         if self.wait_backend_state("Running", Duration::from_secs(20))? {
             self.mark_logged_in();
+            // 清理上次异常退出可能持久化的 Funnel 配置，之后由 enable_funnel 重新开启。
+            self.reset_funnel_best_effort();
             Ok(())
         } else {
             Err(format!(
@@ -363,7 +494,47 @@ impl Tunnel for RealTunnel {
         }
     }
 
+    fn enable_funnel(&self, local_port: u16) -> Result<(), FunnelError> {
+        self.ensure_daemon().map_err(FunnelError::new)?;
+        if self.backend_state().map_err(FunnelError::new)? != "Running" {
+            self.spawn_login_up().map_err(FunnelError::new)?;
+            if !self
+                .wait_backend_state("Running", Duration::from_secs(20))
+                .map_err(FunnelError::new)?
+            {
+                return Err(FunnelError::new(format!(
+                    "内置 Tailscale 实例未进入运行状态（当前：{}）",
+                    self.backend_state().unwrap_or_else(|e| e)
+                )));
+            }
+            self.mark_logged_in();
+        }
+        *self.funnel_origin.lock().unwrap() = None;
+        let port = local_port.to_string();
+        let out = self
+            .run_cli(&["funnel", "--bg", port.as_str()])
+            .map_err(|e| classify_funnel_error(&e))?;
+        let origin = match extract_funnel_origin(&out) {
+            Some(origin) => origin,
+            None => self.resolve_funnel_origin()?,
+        };
+        *self.funnel_origin.lock().unwrap() = Some(origin);
+        Ok(())
+    }
+
+    fn funnel_origin(&self) -> Result<String, FunnelError> {
+        self.resolve_funnel_origin()
+    }
+
+    fn disable_funnel(&self) -> Result<(), String> {
+        *self.funnel_origin.lock().unwrap() = None;
+        self.run_cli(&["funnel", "reset"]).map(|_| ())
+    }
+
     fn stop(&self) -> Result<(), String> {
+        if self.funnel_origin.lock().unwrap().take().is_some() {
+            let _ = self.run_cli(&["funnel", "reset"]);
+        }
         if let Some(mut child) = self.login_child.lock().unwrap().take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -388,6 +559,11 @@ impl Tunnel for RealTunnel {
     }
 
     fn cleanup_orphan(&self) -> Result<(), String> {
+        *self.funnel_origin.lock().unwrap() = None;
+        // 若上次残留实例仍在响应专用控制管道，先关闭其 Funnel，再终止进程。
+        if self.status_json().is_ok() {
+            let _ = self.run_cli(&["funnel", "reset"]);
+        }
         let pid_path = self.pid_path();
         if let Ok(text) = fs::read_to_string(&pid_path) {
             if let Ok(pid) = text.trim().parse::<u32>() {
@@ -440,6 +616,58 @@ mod tests {
         assert!(open_url("file:///C:/Windows/System32/calc.exe").is_err());
         assert!(open_url("javascript:alert(1)").is_err());
     }
+
+    #[test]
+    fn extracts_origin_from_funnel_cli_output() {
+        let enable_output = "Available on the internet:\n\nhttps://my-device.tailnet-name.ts.net/\n|-- proxy http://127.0.0.1:3000\n";
+        assert_eq!(
+            extract_funnel_origin(enable_output).as_deref(),
+            Some("https://my-device.tailnet-name.ts.net")
+        );
+        let status_output = "# Funnel on:\n#\t- https://My-Device.Tailnet.ts.net\n\nhttps://my-device.tailnet.ts.net (Funnel on)\n";
+        assert_eq!(
+            extract_funnel_origin(status_output).as_deref(),
+            Some("https://my-device.tailnet.ts.net")
+        );
+        assert_eq!(
+            normalize_funnel_origin("https://my-device.tailnet.ts.net:443/path").as_deref(),
+            None,
+            "Funnel public URLs do not carry custom ports"
+        );
+        assert_eq!(extract_funnel_origin("Available on the internet:\n"), None);
+    }
+
+    #[test]
+    fn rejects_non_ts_net_funnel_origins() {
+        assert_eq!(normalize_funnel_origin("http://host.tailnet.ts.net"), None);
+        assert_eq!(
+            normalize_funnel_origin("https://host.tailnet.ts.net.evil.example"),
+            None
+        );
+        assert_eq!(normalize_funnel_origin("https://host.example.com"), None);
+        assert_eq!(normalize_funnel_origin("https://"), None);
+    }
+
+    #[test]
+    fn classifies_funnel_preconditions_with_admin_console_links() {
+        let https = classify_funnel_error("HTTPS is not enabled in your tailnet");
+        assert!(https.message.contains("HTTPS"));
+        assert_eq!(https.help_url.as_deref(), Some(TAILSCALE_DNS_ADMIN_URL));
+
+        let magic = classify_funnel_error("MagicDNS is not enabled for this tailnet");
+        assert!(magic.message.contains("MagicDNS"));
+        assert_eq!(magic.help_url.as_deref(), Some(TAILSCALE_DNS_ADMIN_URL));
+
+        let attr = classify_funnel_error(
+            "Funnel is not enabled on your tailnet; missing funnel node attribute in ACL policy",
+        );
+        assert!(attr.message.contains("Funnel"));
+        assert_eq!(attr.help_url.as_deref(), Some(TAILSCALE_ACL_ADMIN_URL));
+
+        let generic = classify_funnel_error("connect to tailscaled failed");
+        assert!(generic.message.contains("connect to tailscaled failed"));
+        assert_eq!(generic.help_url, None);
+    }
 }
 
 /// 测试用可替换隧道实现：记录生命周期调用并按需模拟登录/启动/失败/残留。
@@ -456,12 +684,20 @@ struct FakeState {
     login_error: Option<String>,
     poll_error: Option<String>,
     start_error: Option<String>,
+    funnel_error: Option<FunnelError>,
+    funnel_origin_error: Option<FunnelError>,
+    funnel_origin: String,
+    funnel_enabled: bool,
     login_started: u32,
     start_calls: u32,
     started_ports: Vec<u16>,
+    funnel_enable_calls: u32,
+    funnel_disable_calls: u32,
+    funnel_ports: Vec<u16>,
     stop_calls: u32,
     cleanup_calls: u32,
     orphan_running: bool,
+    orphan_funnel_running: bool,
 }
 
 #[cfg(test)]
@@ -474,12 +710,20 @@ impl Default for FakeTunnel {
                 login_error: None,
                 poll_error: None,
                 start_error: None,
+                funnel_error: None,
+                funnel_origin_error: None,
+                funnel_origin: "https://node.tailnet.ts.net".into(),
+                funnel_enabled: false,
                 login_started: 0,
                 start_calls: 0,
                 started_ports: Vec::new(),
+                funnel_enable_calls: 0,
+                funnel_disable_calls: 0,
+                funnel_ports: Vec::new(),
                 stop_calls: 0,
                 cleanup_calls: 0,
                 orphan_running: false,
+                orphan_funnel_running: false,
             })),
         }
     }
@@ -515,12 +759,57 @@ impl FakeTunnel {
         self.inner.lock().unwrap().start_error = None;
     }
 
+    pub fn fail_funnel(&self, msg: &str, help_url: Option<&str>) {
+        self.inner.lock().unwrap().funnel_error = Some(FunnelError {
+            message: msg.into(),
+            help_url: help_url.map(str::to_string),
+        });
+    }
+
+    pub fn clear_funnel_failure(&self) {
+        let mut state = self.inner.lock().unwrap();
+        state.funnel_error = None;
+        state.funnel_origin_error = None;
+    }
+
+    pub fn fail_funnel_origin(&self, msg: &str) {
+        self.inner.lock().unwrap().funnel_origin_error = Some(FunnelError::new(msg));
+    }
+
+    pub fn set_funnel_origin(&self, origin: &str) {
+        self.inner.lock().unwrap().funnel_origin = origin.trim_end_matches('/').into();
+    }
+
+    pub fn funnel_enabled(&self) -> bool {
+        self.inner.lock().unwrap().funnel_enabled
+    }
+
+    pub fn funnel_ports(&self) -> Vec<u16> {
+        self.inner.lock().unwrap().funnel_ports.clone()
+    }
+
+    pub fn funnel_enable_calls(&self) -> u32 {
+        self.inner.lock().unwrap().funnel_enable_calls
+    }
+
+    pub fn funnel_disable_calls(&self) -> u32 {
+        self.inner.lock().unwrap().funnel_disable_calls
+    }
+
     pub fn set_orphan(&self, running: bool) {
         self.inner.lock().unwrap().orphan_running = running;
     }
 
+    pub fn set_orphan_funnel(&self, running: bool) {
+        self.inner.lock().unwrap().orphan_funnel_running = running;
+    }
+
     pub fn orphan_running(&self) -> bool {
         self.inner.lock().unwrap().orphan_running
+    }
+
+    pub fn orphan_funnel_running(&self) -> bool {
+        self.inner.lock().unwrap().orphan_funnel_running
     }
 
     pub fn login_started(&self) -> u32 {
@@ -586,6 +875,33 @@ impl Tunnel for FakeTunnel {
         Ok(())
     }
 
+    fn enable_funnel(&self, local_port: u16) -> Result<(), FunnelError> {
+        let mut state = self.inner.lock().unwrap();
+        state.funnel_enable_calls += 1;
+        if let Some(err) = state.funnel_error.clone() {
+            state.funnel_enabled = false;
+            return Err(err);
+        }
+        state.funnel_ports.push(local_port);
+        state.funnel_enabled = true;
+        Ok(())
+    }
+
+    fn funnel_origin(&self) -> Result<String, FunnelError> {
+        let state = self.inner.lock().unwrap();
+        if let Some(err) = state.funnel_origin_error.clone() {
+            return Err(err);
+        }
+        Ok(state.funnel_origin.clone())
+    }
+
+    fn disable_funnel(&self) -> Result<(), String> {
+        let mut state = self.inner.lock().unwrap();
+        state.funnel_disable_calls += 1;
+        state.funnel_enabled = false;
+        Ok(())
+    }
+
     fn stop(&self) -> Result<(), String> {
         let mut state = self.inner.lock().unwrap();
         state.stop_calls += 1;
@@ -596,6 +912,7 @@ impl Tunnel for FakeTunnel {
         let mut state = self.inner.lock().unwrap();
         state.cleanup_calls += 1;
         state.orphan_running = false;
+        state.orphan_funnel_running = false;
         Ok(())
     }
 }

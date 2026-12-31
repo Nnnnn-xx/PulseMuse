@@ -1961,6 +1961,22 @@ body {
   display: none;
 }
 
+.share-help {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.share-help[hidden] {
+  display: none;
+}
+
 .share-login-title {
   margin: 0;
   font-weight: 600;

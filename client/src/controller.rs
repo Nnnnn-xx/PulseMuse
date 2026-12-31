@@ -476,6 +476,15 @@ impl Controller {
         open_url(&url)
     }
 
+    /// 用系统默认浏览器打开远程分享错误提示中的 Tailscale 管理后台链接。
+    pub fn open_share_help(&self) -> Result<(), String> {
+        let status = self.inner.share_control.status();
+        let url = status
+            .help_url
+            .ok_or_else(|| "当前没有需要打开的 Tailscale 管理后台链接".to_string())?;
+        open_url(&url)
+    }
+
     /// 断开当前访客并释放名额，分享票据仍保持有效，访客需重新打开分享链接。
     pub fn disconnect_guest(&self) -> Value {
         self.inner.share.disconnect_guest();
@@ -485,19 +494,19 @@ impl Controller {
     // ------------------------------------------------------------ 内部
 
     fn share_info(&self) -> Value {
-        let urls = self.inner.service.lock().unwrap().urls.clone();
         let snapshot = self.inner.share.snapshot();
         let status = self.inner.share_control.status();
-        let active = status.phase == SharePhase::Running && snapshot.active;
-        let link = if active {
+        let link = if status.phase == SharePhase::Running && snapshot.active {
             snapshot.ticket.as_ref().and_then(|ticket| {
-                urls.first().map(|url| {
-                    format!("{}/share#t={ticket}", url.trim_end_matches('/'))
-                })
+                status
+                    .origin
+                    .as_ref()
+                    .map(|origin| format!("{}/share#t={ticket}", origin.trim_end_matches('/')))
             })
         } else {
             None
         };
+        let active = link.is_some();
         json!({
             "active": active,
             "link": link,
@@ -505,6 +514,7 @@ impl Controller {
             "state": status.phase.as_str(),
             "login_url": status.login_url,
             "error": status.error,
+            "help_url": status.help_url,
         })
     }
 
@@ -816,7 +826,9 @@ mod service_tests {
     fn share_requires_service_is_volatile_and_ends_with_service_or_shutdown() {
         let temp = TempDir::new("share");
         let config_path = temp.config_path();
-        let ctrl = Controller::new_for_test(config_path.clone());
+        let fake = crate::tunnel::FakeTunnel::default();
+        let ctrl =
+            Controller::new_for_test_with_tunnel(config_path.clone(), Arc::new(fake.clone()));
         let port = free_port();
         let key = "{{SECRET_4f1v8h2c}}";
 
@@ -831,10 +843,13 @@ mod service_tests {
         let state = ctrl.set_share(true);
         assert_eq!(state["share"]["active"], true);
         assert_eq!(state["share"]["guest_online"], false);
+        assert_eq!(fake.started_ports(), vec![port]);
+        assert!(fake.funnel_enabled());
+        assert_eq!(fake.funnel_ports(), vec![port]);
         let link = state["share"]["link"].as_str().unwrap().to_string();
-        let prefix = format!("http://127.0.0.1:{port}/share#t=");
-        assert!(link.starts_with(&prefix), "unexpected link {link}");
-        let ticket = link.strip_prefix(&prefix).unwrap().to_string();
+        let prefix = "https://node.tailnet.ts.net/share#t=";
+        assert!(link.starts_with(prefix), "unexpected link {link}");
+        let ticket = link.strip_prefix(prefix).unwrap().to_string();
         assert!(ticket.len() >= 32);
 
         let (status, cookie) = http_exchange(port, &ticket);
@@ -855,8 +870,12 @@ mod service_tests {
         assert_eq!(state["share"]["active"], false);
         assert!(state["share"]["link"].is_null());
         assert_eq!(state["share"]["guest_online"], false);
+        assert!(!fake.funnel_enabled(), "closing share must turn Funnel off");
         let (status, _) = http_exchange(port, &ticket);
-        assert_eq!(status, 401, "closed share ticket must be invalid immediately");
+        assert_eq!(
+            status, 401,
+            "closed share ticket must be invalid immediately"
+        );
 
         let state = ctrl.set_share(true);
         let new_link = state["share"]["link"].as_str().unwrap().to_string();
@@ -866,6 +885,10 @@ mod service_tests {
         let state = ctrl.set_service(false, Some(port as i64), Some(key.into()), None);
         assert_eq!(state["share"]["active"], false);
         assert!(state["share"]["link"].is_null());
+        assert!(
+            !fake.funnel_enabled(),
+            "closing service must turn Funnel off"
+        );
         assert!(!can_connect(port));
 
         // 重新开启接口服务不恢复分享；应用重启也不恢复。
@@ -877,6 +900,7 @@ mod service_tests {
         ctrl.shutdown();
         let state = ctrl.get_state();
         assert_eq!(state["share"]["active"], false);
+        assert!(!fake.funnel_enabled(), "app exit must turn Funnel off");
         assert!(!can_connect(port));
 
         let restarted = Controller::new_for_test(config_path);
@@ -934,9 +958,11 @@ mod service_tests {
         let state = ctrl.get_state();
         assert_eq!(state["share"]["active"], true);
         let link = state["share"]["link"].as_str().unwrap();
-        assert!(link.starts_with(&format!("http://127.0.0.1:{port}/share#t=")));
+        assert!(link.starts_with("https://node.tailnet.ts.net/share#t="));
         assert_eq!(fake.start_calls(), 1);
         assert_eq!(fake.started_ports(), vec![port]);
+        assert!(fake.funnel_enabled());
+        assert_eq!(fake.funnel_ports(), vec![port]);
         assert!(state["share"]["login_url"].is_null());
         ctrl.shutdown();
     }
@@ -987,27 +1013,33 @@ mod service_tests {
         assert_eq!(state["share"]["state"], "running");
         assert_eq!(state["share"]["active"], true);
         assert!(state["share"]["error"].is_null());
+        assert!(fake.funnel_enabled());
 
         let before = fake.stop_calls();
+        let before_funnel = fake.funnel_disable_calls();
         let state = ctrl.set_share(false);
         assert_eq!(state["share"]["state"], "off");
         assert_eq!(state["share"]["active"], false);
         assert!(fake.stop_calls() > before, "closing share must stop tunnel");
+        assert!(fake.funnel_disable_calls() > before_funnel);
+        assert!(!fake.funnel_enabled(), "closing share must turn Funnel off");
 
-        // 关闭接口服务同样清理隧道实例。
+        // 关闭接口服务同样清理隧道实例与 Funnel。
         ctrl.set_share(true);
         let before = fake.stop_calls();
         let state = ctrl.set_service(false, Some(port as i64), Some(key.into()), None);
         assert_eq!(state["share"]["state"], "off");
         assert!(fake.stop_calls() > before);
+        assert!(!fake.funnel_enabled());
 
-        // 退出应用同样终止隧道实例。
+        // 退出应用同样终止隧道实例并关闭 Funnel。
         ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
         ctrl.set_share(true);
         let before = fake.stop_calls();
         ctrl.shutdown();
         assert_eq!(ctrl.get_state()["share"]["state"], "off");
         assert!(fake.stop_calls() > before, "app exit must terminate tunnel");
+        assert!(!fake.funnel_enabled(), "app exit must turn Funnel off");
     }
 
     #[test]
@@ -1077,12 +1109,85 @@ mod service_tests {
     }
 
     #[test]
-    fn startup_cleans_orphan_tunnel_instance() {
+    fn funnel_precondition_failure_shows_reason_help_url_and_retry_recovers() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.fail_funnel(
+            "Tailscale 未开启 HTTPS 证书，请先在管理后台启用 HTTPS",
+            Some("https://login.tailscale.com/admin/dns"),
+        );
+        let (_temp, ctrl) = test_controller_with_fake("share-funnel-precondition", &fake);
+        let port = free_port();
+        let key = "funnel-precondition-test-key";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["state"], "error");
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+        assert!(state["share"].get("link").is_some());
+        assert!(state["share"]["error"].as_str().unwrap().contains("HTTPS"));
+        assert_eq!(
+            state["share"]["help_url"],
+            "https://login.tailscale.com/admin/dns"
+        );
+        assert!(!fake.funnel_enabled());
+        assert_eq!(fake.funnel_enable_calls(), 1);
+        assert!(fake.funnel_disable_calls() >= 1);
+        assert_eq!(fake.funnel_ports(), Vec::<u16>::new());
+        assert!(state["share"]["login_url"].is_null());
+
+        fake.clear_funnel_failure();
+        let state = ctrl.retry_share();
+        assert_eq!(state["share"]["state"], "running");
+        assert_eq!(state["share"]["active"], true);
+        assert!(state["share"]["error"].is_null());
+        assert!(state["share"]["help_url"].is_null());
+        let link = state["share"]["link"].as_str().unwrap();
+        assert!(link.starts_with("https://node.tailnet.ts.net/share#t="));
+        assert!(fake.funnel_enabled());
+        assert_eq!(fake.funnel_enable_calls(), 2);
+        assert_eq!(fake.funnel_ports(), vec![port]);
+
+        let state = ctrl.set_share(false);
+        assert_eq!(state["share"]["state"], "off");
+        assert!(state["share"]["link"].is_null());
+        assert!(!fake.funnel_enabled());
+    }
+
+    #[test]
+    fn funnel_origin_resolution_failure_clears_funnel_and_does_not_expose_link() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.fail_funnel_origin("无法从内置 Tailscale 输出解析公网地址");
+        let (_temp, ctrl) = test_controller_with_fake("share-funnel-origin", &fake);
+        let port = free_port();
+        let key = "funnel-origin-test-key";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["state"], "error");
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+        assert!(state["share"]["error"].as_str().unwrap().contains("解析"));
+        assert!(
+            !fake.funnel_enabled(),
+            "failed origin resolution must disable Funnel"
+        );
+        ctrl.shutdown();
+    }
+
+    #[test]
+    fn startup_cleans_orphan_tunnel_instance_and_funnel() {
         let fake = crate::tunnel::FakeTunnel::default();
         fake.set_orphan(true);
+        fake.set_orphan_funnel(true);
         let (_temp, ctrl) = test_controller_with_fake("share-orphan", &fake);
         assert_eq!(fake.cleanup_calls(), 1);
         assert!(!fake.orphan_running(), "orphan instance must be cleaned on startup");
+        assert!(
+            !fake.orphan_funnel_running(),
+            "orphan Funnel must be cleaned on startup"
+        );
         assert!(ctrl.open_share_login().is_err());
+        assert!(ctrl.open_share_help().is_err());
     }
 }
