@@ -349,6 +349,46 @@ fn control_core_disconnect_on_link_error_and_reconnects() {
 }
 
 #[test]
+fn control_core_disconnect_stops_output_and_stays_disconnected() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = ControlCore::new_idle(
+        transport.clone(),
+        sound.clone(),
+        platform,
+        DeviceSelection::default(),
+    );
+    core.reconnect();
+    wait_until(|| core.is_connected());
+
+    core.vibrate(10).unwrap();
+    core.set_sound(true);
+    wait_until(|| sound.started.load(Ordering::SeqCst));
+
+    let state = core.disconnect();
+    assert_eq!(state["phase"], "disconnected");
+    assert_eq!(state["sound_on"], false);
+    wait_until(|| transport.calls().iter().any(|call| call == "disconnect"));
+    wait_until(|| {
+        let st = core.get_state();
+        st["phase"] == "disconnected" && st["running"] == false && st["wave"]["active"] == false
+    });
+    let connects_after_disconnect = transport.connects.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2500));
+    assert_eq!(
+        transport.connects.load(Ordering::SeqCst),
+        connects_after_disconnect
+    );
+    assert_eq!(core.get_state()["error"], serde_json::Value::Null);
+
+    core.reconnect();
+    wait_until(|| core.is_connected());
+    assert!(transport.connects.load(Ordering::SeqCst) > connects_after_disconnect);
+    core.shutdown();
+}
+
+#[test]
 fn control_core_connect_device_updates_selection_and_reconnects() {
     let transport = Arc::new(FakeTransport::new(None));
     let sound = Arc::new(FakeSound::default());

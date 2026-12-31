@@ -118,14 +118,24 @@ fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
             durationText = duration,
         )
     }
-    val active = state.running == true && state.intensity > 0
+    val presetMode = state.mode?.let { "预设 $it" }
+    if (state.running == true) {
+        return DeviceHudView(
+            active = true,
+            strength = state.intensity.coerceIn(0, 100),
+            countdown = "∞",
+            mode = presetMode ?: "手动",
+            loop = "关",
+            durationText = "持续",
+        )
+    }
     return DeviceHudView(
-        active = active,
+        active = false,
         strength = state.intensity.coerceIn(0, 100),
-        countdown = if (active) "∞" else "--",
-        mode = if (active) "手动" else "待机",
+        countdown = "--",
+        mode = presetMode ?: "待机",
         loop = "关",
-        durationText = if (active) "持续" else "--",
+        durationText = "--",
     )
 }
 
@@ -622,7 +632,7 @@ private fun HudStatTile(
 }
 
 @Composable
-private fun DeviceWaveform(
+internal fun DeviceWaveform(
     wave: WaveProgress,
     steps: List<WaveStepSpec>,
     strength: Double,

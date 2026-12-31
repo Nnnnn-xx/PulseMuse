@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -51,6 +53,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.DeviceController
@@ -97,6 +101,225 @@ fun phaseLabel(phase: String): String = when (phase) {
     "connected" -> "已连接"
     "connecting" -> "连接中…"
     else -> "未连接"
+}
+
+private enum class ControlTab(val label: String, val tag: String) {
+    Intensity("强度", "control-tab-intensity"),
+    Wave("序列", "control-tab-wave"),
+    Sound("声音共鸣", "control-tab-sound"),
+}
+
+@Composable
+private fun ControlModeTabs(
+    selected: ControlTab,
+    running: Set<ControlTab>,
+    onSelect: (ControlTab) -> Unit,
+) {
+    val colors = pulseColors
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(999.dp),
+        color = colors.surface2,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Row(
+            modifier = Modifier.padding(4.dp).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            ControlTab.values().forEach { tab ->
+                val isSelected = tab == selected
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.Tab,
+                            onClick = { onSelect(tab) },
+                        )
+                        .testTag(tab.tag),
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (isSelected) colors.accentSoft else Color.Transparent,
+                    border = if (isSelected) BorderStroke(1.dp, colors.accentBorder) else null,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            tab.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) colors.accent else colors.muted,
+                            maxLines = 1,
+                        )
+                        if (tab in running) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(colors.accent, CircleShape),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ControlDashboardStat(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    accent: Boolean = false,
+) {
+    val colors = pulseColors
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+        Text(
+            value,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = if (accent) FontFamily.Serif else FontFamily.Default,
+            color = if (accent) colors.accent else colors.fg,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun ControlDashboardCard(
+    controller: DeviceController,
+    history: WaveHistory,
+    onDisconnect: () -> Unit,
+    onStop: () -> Unit,
+) {
+    val device = controller.state
+    val view = deriveDeviceHudView(device)
+    val colors = pulseColors
+    PulseCard(modifier = Modifier.fillMaxWidth().testTag("control-dashboard")) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(if (view.active) colors.accent else colors.ok, CircleShape),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        device.selectedName.ifBlank { "TF-ROCK" },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Text(
+                        device.selectedAddress ?: "--",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("dashboard-address"),
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.surface2,
+                    border = BorderStroke(1.dp, colors.border),
+                ) {
+                    Text(
+                        device.battery?.let { "$it%" } ?: "--",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag("dashboard-battery"),
+                    )
+                }
+            }
+            Text(
+                "状态：${phaseLabel(device.phase)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.muted,
+                modifier = Modifier.testTag("connection-status"),
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface2,
+                border = BorderStroke(1.dp, colors.borderSoft),
+            ) {
+                DeviceWaveform(
+                    wave = device.wave,
+                    steps = device.waveSteps,
+                    strength = view.strength / 100.0,
+                    active = view.active,
+                    showGrid = true,
+                    showFrame = false,
+                    dynamic = true,
+                    history = history,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(96.dp)
+                        .padding(8.dp)
+                        .testTag("dashboard-waveform"),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ControlDashboardStat(
+                    "强度",
+                    "${view.strength} / 100",
+                    Modifier.weight(1.2f).testTag("dashboard-strength"),
+                    accent = true,
+                )
+                ControlDashboardStat(
+                    "进度",
+                    view.countdown,
+                    Modifier.weight(1f).testTag("dashboard-countdown"),
+                )
+                ControlDashboardStat(
+                    "模式",
+                    view.mode,
+                    Modifier.weight(1f).testTag("dashboard-mode"),
+                )
+                ControlDashboardStat(
+                    "循环",
+                    view.loop,
+                    Modifier.weight(0.8f).testTag("dashboard-loop"),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PulseOutlinedButton(
+                    modifier = Modifier.weight(1f).testTag("dashboard-stop"),
+                    enabled = view.active,
+                    onClick = onStop,
+                ) {
+                    Text("停止")
+                }
+                PulseButton(
+                    modifier = Modifier.weight(1f).testTag("dashboard-disconnect"),
+                    onClick = onDisconnect,
+                ) {
+                    Text("断开连接")
+                }
+            }
+        }
+    }
 }
 
 /** Nightstand signature: 6dp amber lamp band with a glowing round thumb. */
@@ -184,6 +407,14 @@ fun ControlScreen(
 ) {
     val state = controller.state
     val colors = pulseColors
+    val waveHistory = remember { WaveHistory() }
+    val hudView = deriveDeviceHudView(state)
+    RecordWaveHistory(
+        active = hudView.active,
+        strength = hudView.strength / 100f,
+        history = waveHistory,
+    )
+    var activeTab by remember { mutableStateOf(ControlTab.Intensity) }
     if (polling) {
         LaunchedEffect(controller) {
             while (isActive) {
@@ -239,7 +470,14 @@ fun ControlScreen(
             }
         }
 
-        PulseCard(modifier = Modifier.fillMaxWidth()) {
+        if (state.connected) {
+            ControlDashboardCard(
+                controller = controller,
+                history = waveHistory,
+                onDisconnect = { controller.disconnect() },
+                onStop = onStop,
+            )
+        } else PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -251,12 +489,10 @@ fun ControlScreen(
                     modifier = Modifier.testTag("connection-status"),
                 )
                 Text(
-                    when {
-                        state.connected && !state.selectedAddress.isNullOrBlank() ->
-                            "当前设备：${state.selectedName}（${state.selectedAddress}）"
-                        !state.selectedAddress.isNullOrBlank() ->
-                            "已选择：${state.selectedName}（${state.selectedAddress}）"
-                        else -> "请先扫描并选择设备"
+                    if (!state.selectedAddress.isNullOrBlank()) {
+                        "已选择：${state.selectedName}（${state.selectedAddress}）"
+                    } else {
+                        "请先扫描并选择设备"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted,
@@ -267,14 +503,6 @@ fun ControlScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.testTag("connection-error"),
-                    )
-                }
-                if (state.connected) {
-                    Text(
-                        "已连接，无需重复扫描。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.muted,
-                        modifier = Modifier.testTag("connected-hint"),
                     )
                 }
                 state.scanError?.let { message ->
@@ -335,22 +563,14 @@ fun ControlScreen(
                         enabled = !state.scanning && permissions.bluetoothEnabled && state.phase != "connecting",
                         onClick = { controller.scan() },
                     ) {
-                        Text(
-                            when {
-                                state.scanning -> "扫描中…"
-                                state.connected -> "重新扫描"
-                                else -> "扫描设备"
-                            }
-                        )
+                        Text(if (state.scanning) "扫描中…" else "扫描设备")
                     }
-                    if (!state.connected) {
-                        PulseButton(
-                            modifier = Modifier.weight(1f).testTag("connect-button"),
-                            enabled = state.deviceChosen && !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
-                            onClick = { controller.connectSelected() },
-                        ) {
-                            Text("连接")
-                        }
+                    PulseButton(
+                        modifier = Modifier.weight(1f).testTag("connect-button"),
+                        enabled = state.deviceChosen && !state.selectedAddress.isNullOrBlank() && state.phase != "connecting",
+                        onClick = { controller.connectSelected() },
+                    ) {
+                        Text("连接")
                     }
                 }
                 Text("设备类型", style = MaterialTheme.typography.labelLarge)
@@ -365,11 +585,34 @@ fun ControlScreen(
             }
         }
 
+        ControlModeTabs(
+            selected = activeTab,
+            running = setOfNotNull(
+                ControlTab.Intensity.takeIf {
+                    state.running == true && !state.wave.active && !state.soundOn
+                },
+                ControlTab.Wave.takeIf { state.wave.active },
+                ControlTab.Sound.takeIf { state.soundOn },
+            ),
+            onSelect = { activeTab = it },
+        )
+
+        state.actionError?.let { message ->
+            Text(
+                message,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("action-error"),
+            )
+        }
+
         val active = state.running == true || state.wave.active
         val scope = rememberCoroutineScope()
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
         var liveSync by remember { mutableStateOf(false) }
         var sliderJob by remember { mutableStateOf<Job?>(null) }
+        var strengthText by remember { mutableStateOf("30") }
+        var secondsText by remember { mutableStateOf("5") }
         fun cancelSliderSync() {
             sliderJob?.cancel()
             sliderJob = null
@@ -381,6 +624,7 @@ fun ControlScreen(
                 liveSync = false
             }
         }
+        if (activeTab == ControlTab.Intensity) {
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -482,14 +726,6 @@ fun ControlScreen(
                         Text("停止")
                     }
                 }
-                state.actionError?.let { message ->
-                    Text(
-                        message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.testTag("action-error"),
-                    )
-                }
             }
         }
 
@@ -526,15 +762,15 @@ fun ControlScreen(
                 }
             }
         }
+        }
 
+        if (activeTab == ControlTab.Wave) {
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("波形序列", style = MaterialTheme.typography.titleMedium)
-                var strengthText by remember { mutableStateOf("30") }
-                var secondsText by remember { mutableStateOf("5") }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -666,7 +902,9 @@ fun ControlScreen(
                 )
             }
         }
+        }
 
+        if (activeTab == ControlTab.Sound) {
         PulseCard(modifier = Modifier.fillMaxWidth().testTag("sound-card")) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -717,6 +955,7 @@ fun ControlScreen(
                     )
                 }
             }
+        }
         }
     }
 }

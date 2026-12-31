@@ -294,6 +294,50 @@ class DeviceControllerTest {
     }
 
     @Test
+    fun unexpectedDisconnectRaisesNoticeUntilConsumed() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = connectedSnapshot()
+        controller.refresh()
+        assertNull(controller.disconnectNotice)
+
+        val dropped = connectedSnapshot().copy(
+            phase = "disconnected",
+            error = "连接断开（设备已断开）",
+            connected = false,
+            running = false,
+        )
+        bridge.snapshotValue = dropped
+        controller.refresh()
+        assertEquals("设备连接已断开，请重新连接", controller.disconnectNotice)
+        assertNull(controller.state.error)
+
+        controller.clearDisconnectNotice()
+        assertNull(controller.disconnectNotice)
+        controller.refresh()
+        assertNull(controller.disconnectNotice)
+        assertNull(controller.state.error)
+    }
+
+    @Test
+    fun manualDisconnectDoesNotRaiseNotice() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = connectedSnapshot()
+        controller.refresh()
+
+        bridge.snapshotValue = connectedSnapshot().copy(
+            phase = "disconnected",
+            error = null,
+            connected = false,
+            running = false,
+        )
+        controller.disconnect()
+        assertEquals(1, bridge.disconnectCalls)
+        assertNull(controller.disconnectNotice)
+    }
+
+    @Test
     fun refreshUpdatesSoundLevelAndCoreError() {
         val bridge = FakeDeviceControlBridge()
         val controller = testDeviceController(bridge = bridge)

@@ -26,6 +26,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -35,9 +36,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AppState
+import android.widget.Toast
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 enum class AppTab(val label: String, val testTag: String) {
     CONTROL("控制", "tab-control"),
@@ -60,6 +65,22 @@ fun PulseMuseApp(
     PulseMuseTheme(state.theme, state.accent) {
         val colors = pulseColors
         var selected by rememberSaveable { mutableStateOf(AppTab.CONTROL) }
+        val context = LocalContext.current
+        LaunchedEffect(selected) {
+            if (selected == AppTab.SETTINGS) {
+                while (isActive) {
+                    state.device.refresh()
+                    delay(300)
+                }
+            }
+        }
+        LaunchedEffect(state.device.disconnectNotice) {
+            val notice = state.device.disconnectNotice
+            if (notice != null) {
+                Toast.makeText(context, notice, Toast.LENGTH_LONG).show()
+                state.device.clearDisconnectNotice()
+            }
+        }
         Scaffold(
             containerColor = colors.bg,
             bottomBar = {

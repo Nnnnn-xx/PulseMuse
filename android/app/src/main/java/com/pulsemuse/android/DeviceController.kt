@@ -90,14 +90,24 @@ class DeviceController(
     var state by mutableStateOf(ControlUiState())
         private set
 
+    var disconnectNotice by mutableStateOf<String?>(null)
+        private set
+
+    private var wasConnected = false
+    private var suppressedDropError: String? = null
+
     init {
         refresh()
+    }
+
+    fun clearDisconnectNotice() {
+        disconnectNotice = null
     }
 
     fun refresh() {
         try {
             val snapshot = bridge.snapshot()
-            state = state.copy(
+            var next = state.copy(
                 phase = snapshot.phase,
                 error = snapshot.error,
                 battery = snapshot.battery?.toInt(),
@@ -129,6 +139,20 @@ class DeviceController(
                 soundDb = snapshot.soundDb,
                 soundRunning = snapshot.soundRunning,
             )
+            if (wasConnected && !next.connected && next.error != null) {
+                disconnectNotice = "设备连接已断开，请重新连接"
+                suppressedDropError = next.error
+            }
+            if (suppressedDropError != null) {
+                if (next.error == suppressedDropError) {
+                    next = next.copy(error = null)
+                    if (next.connected || next.phase == "connecting") suppressedDropError = null
+                } else {
+                    suppressedDropError = null
+                }
+            }
+            wasConnected = next.connected
+            state = next
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "读取设备状态失败"))
         }
@@ -221,6 +245,17 @@ class DeviceController(
          }
          soundCapture.release()
      }
+
+    fun disconnect() {
+        state = state.copy(actionError = null)
+        try {
+            bridge.disconnect()
+            soundCapture.release()
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "断开连接失败"))
+        }
+        refresh()
+    }
 
     /** Toggle sound resonance; enabling always asks for MediaProjection consent. */
     fun toggleSound(permission: SoundPermissionUi) {

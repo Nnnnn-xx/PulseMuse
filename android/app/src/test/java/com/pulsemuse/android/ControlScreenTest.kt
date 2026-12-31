@@ -1,13 +1,18 @@
 package com.pulsemuse.android
 
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import com.pulsemuse.android.ui.ControlScreen
@@ -111,8 +116,11 @@ class ControlScreenTest {
             ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
-        composeRule.onNodeWithText("状态：已连接 · 电量 80%").assertIsDisplayed()
-        composeRule.onNodeWithTag("connected-hint").assertIsDisplayed()
+        composeRule.onNodeWithText("状态：已连接").assertIsDisplayed()
+        composeRule.onNodeWithTag("control-dashboard").assertIsDisplayed()
+        composeRule.onNodeWithText("80%").assertExists()
+        composeRule.onNodeWithTag("dashboard-waveform").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard-stop").assertIsNotEnabled()
         composeRule.onNodeWithTag("device-AA:BB").assertDoesNotExist()
         composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertIsEnabled()
         composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsEnabled()
@@ -169,6 +177,7 @@ class ControlScreenTest {
         composeRule.onNodeWithTag("heat-switch").performScrollTo().performClick()
         assertEquals(listOf(true), bridge.heats)
 
+        composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
         composeRule.onNodeWithTag("wave-add-step").performScrollTo().performClick()
         assertEquals(1, controller.state.waveSteps.size)
         composeRule.onNodeWithTag("wave-loop-switch").performScrollTo().performClick()
@@ -239,8 +248,199 @@ class ControlScreenTest {
         composeRule.onNodeWithText("状态：未连接").assertIsDisplayed()
         composeRule.onNodeWithTag("intensity-slider").assertIsNotEnabled()
         composeRule.onNodeWithTag("stop-button").assertIsNotEnabled()
+        composeRule.onNodeWithTag("control-tab-sound").performScrollTo().performClick()
         composeRule.onNodeWithTag("sound-toggle").assertIsNotEnabled()
+        composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wave-add-step").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("control-tab-intensity").performScrollTo().performClick()
+        composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun dashboardShowsLiveWaveInfoAndDisconnects() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = true,
+            intensity = 0u,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = null,
+            heating = false,
+            wave = WaveSnapshot(
+                active = true,
+                looping = true,
+                index = 1u,
+                total = 2u,
+                strength = 60.0,
+                remaining = 12.5,
+                elapsed = 17.5,
+                duration = 30.0,
+            ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("control-dashboard").assertIsDisplayed()
+        composeRule.onNodeWithTag("dashboard-strength").assertExists()
+        composeRule.onNodeWithText("60 / 100").assertExists()
+        composeRule.onNodeWithText("波形").assertExists()
+        composeRule.onNodeWithText("17/∞").assertExists()
+        composeRule.onNodeWithText("80%").assertExists()
+        composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled().performClick()
+        assertEquals(1, bridge.stopCalls)
+
+        composeRule.onNodeWithTag("dashboard-disconnect").performClick()
+        assertEquals(1, bridge.disconnectCalls)
+        bridge.snapshotValue = bridge.snapshotValue.copy(
+            phase = "disconnected",
+            connected = false,
+            running = false,
+            wave = bridge.snapshotValue.wave.copy(active = false),
+        )
+        controller.refresh()
+        composeRule.onNodeWithTag("control-dashboard").assertDoesNotExist()
+        composeRule.onNodeWithTag("scan-button").assertIsDisplayed()
+    }
+
+    @Test
+    fun dashboardShowsPresetModeAndStopEnabled() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = true,
+            intensity = 0u,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = 3u,
+            heating = false,
+            wave = WaveSnapshot(
+                active = false,
+                looping = false,
+                index = 0u,
+                total = 0u,
+                strength = 0.0,
+                remaining = 0.0,
+                elapsed = 0.0,
+                duration = 0.0,
+            ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("control-dashboard").assertIsDisplayed()
+        composeRule.onNodeWithText("预设 3").assertExists()
+        composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled()
+    }
+
+    @Test
+    fun dashboardShowsWaveProgressAndSoundOutput() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = connectedWaveSnapshot(looping = false, strength = 40.0)
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithText("5/20 秒").assertExists()
+        composeRule.onNodeWithText("40 / 100").assertExists()
+
+        bridge.snapshotValue = connectedWaveSnapshot(active = false).copy(
+            soundOn = true,
+            soundRunning = true,
+            soundLevel = 22,
+            soundDb = -14.0,
+        )
+        controller.refresh()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("44 / 100").assertExists()
+        composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled()
+    }
+
+    @Test
+    fun waveTabShowsActionErrorAndKeepsInputsAcrossTabs() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = connectedWaveSnapshot(active = false)
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wave-strength-input").performScrollTo()
+            .performTextReplacement("200")
+        composeRule.onNodeWithTag("wave-seconds-input").performScrollTo()
+            .performTextReplacement("9")
+        composeRule.onNodeWithTag("wave-add-step").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("action-error").assertExists()
+        composeRule.onNodeWithText("强度必须在 0–100 之间").assertExists()
+
+        composeRule.onNodeWithTag("control-tab-intensity").performScrollTo().performClick()
+        composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wave-strength-input").performScrollTo().assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("200")),
+        )
+        composeRule.onNodeWithTag("wave-seconds-input").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("9")),
+        )
+    }
+
+    private fun connectedWaveSnapshot(
+        active: Boolean = true,
+        looping: Boolean = false,
+        strength: Double = 60.0,
+    ) = ControlSnapshot(
+        phase = "connected",
+        error = null,
+        battery = 80u,
+        running = true,
+        intensity = 0u,
+        connected = true,
+        selectedAddress = "AA:BB",
+        selectedName = "TF-ROCK",
+        mode = null,
+        heating = false,
+        wave = WaveSnapshot(
+            active = active,
+            looping = looping,
+            index = if (active) 1u else 0u,
+            total = if (active) 2u else 0u,
+            strength = strength,
+            remaining = 15.0,
+            elapsed = 5.0,
+            duration = 20.0,
+        ),
+        soundOn = false,
+        soundError = null,
+        soundLevel = 0,
+        soundDb = -120.0,
+        soundRunning = false,
+    )
 
     @Test
     fun soundToggleRequestsConsentAndShowsDeniedError() {
@@ -280,6 +480,7 @@ class ControlScreenTest {
             ControlScreen(controller, FakeBluetoothPermissionUi(), soundPermissions, polling = false)
         }
 
+        composeRule.onNodeWithTag("control-tab-sound").performScrollTo().performClick()
         composeRule.onNodeWithTag("sound-toggle").performScrollTo().performClick()
         assertEquals(1, soundPermissions.requestCalls)
         soundPermissions.deny()
@@ -325,6 +526,7 @@ class ControlScreenTest {
             ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
         }
 
+        composeRule.onNodeWithTag("control-tab-sound").performScrollTo().performClick()
         composeRule.onNodeWithTag("sensitivity-slider").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("敏感度 50 / 100").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("实时音量 30 / 50").performScrollTo().assertIsDisplayed()

@@ -987,6 +987,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_connect_device(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_disconnect(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat(
@@ -1171,6 +1173,8 @@ internal object UniffiLib {
     external fun uniffi_pulsemuse_core_fn_constructor_androidcontrol_new(`transport`: Long,`foreground`: Long,`sound`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Long
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_connect_device(`ptr`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_reconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1615,6 +1619,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_connect_device() and 0xFFFF) != 58370) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_disconnect() and 0xFFFF) != 23438) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect() and 0xFFFF) != 57007) {
@@ -3500,6 +3507,8 @@ public interface AndroidControlInterface {
     
     fun `connectDevice`(`address`: kotlin.String?, `name`: kotlin.String, `kind`: kotlin.String)
     
+    fun `disconnect`()
+    
     fun `reconnect`()
     
     fun `setHeat`(`on`: kotlin.Boolean)
@@ -3665,6 +3674,18 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         FfiConverterOptionalString.lower(`address`),
         FfiConverterString.lower(`name`),
         FfiConverterString.lower(`kind`),_status)
+}
+    }
+    
+    
+
+    override fun `disconnect`()
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_disconnect(
+        it,
+        _status)
 }
     }
     

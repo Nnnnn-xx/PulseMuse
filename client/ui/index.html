@@ -44,146 +44,232 @@
 
 
     <section class="panel" id="panel-control" role="tabpanel" aria-labelledby="tab-control">
-      <div class="control-grid">
-        <div class="control-col">
-          <section class="card" aria-labelledby="deviceTitle">
+      <div class="control-stage">
+        <section class="card device-zone" aria-labelledby="deviceTitle">
+          <div class="device-connect" id="deviceConnectView">
             <div class="card-head">
               <h2 id="deviceTitle">设备连接</h2>
               <span class="hint" id="deviceSelectedSummary">未选择设备</span>
             </div>
             <p class="card-desc">选择要连接的蓝牙设备与类型；扫描后点击设备再连接。</p>
-            <div class="device-form">
-              <div class="service-field">
-                <label class="field-label" for="deviceKind">设备类型</label>
-                <select id="deviceKind" class="select">
-                  <option value="tfrock">TF-ROCK</option>
-                </select>
+            <div class="connect-row">
+              <div class="device-form">
+                <div class="service-field">
+                  <label class="field-label" for="deviceKind">设备类型</label>
+                  <select id="deviceKind" class="select">
+                    <option value="tfrock">TF-ROCK</option>
+                  </select>
+                </div>
+                <button type="button" class="btn btn-ghost" id="deviceScanBtn">扫描设备</button>
               </div>
-              <button type="button" class="btn btn-ghost" id="deviceScanBtn">扫描设备</button>
+              <div class="modal-actions device-actions">
+                <span class="form-hint" id="deviceScanHint"></span>
+                <button type="button" class="btn btn-primary" id="deviceConnectBtn" disabled>连接所选设备</button>
+              </div>
             </div>
             <div class="device-list" id="deviceList" hidden></div>
-            <div class="modal-actions device-actions">
-              <span class="form-hint" id="deviceScanHint"></span>
-              <button type="button" class="btn btn-primary" id="deviceConnectBtn" disabled>连接所选设备</button>
-            </div>
-          </section>
+          </div>
 
-          <section class="card hero-intensity" aria-labelledby="manualTitle">
-            <div class="hero-head">
-              <div>
-                <h2 id="manualTitle">手动强度</h2>
-                <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
+          <div class="device-dashboard" id="deviceDashboardView" hidden>
+            <div class="dash-main">
+              <div class="dash-head">
+                <h2 id="dashTitle">设备待机</h2>
+                <span class="dash-summary" id="dashSummary">已连接，等待控制指令</span>
               </div>
-              <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
+              <div class="dash-wave-wrap">
+                <canvas id="dashWaveCanvas" aria-label="震动波形"></canvas>
+              </div>
+              <div class="dash-stats">
+                <div class="dash-stat"><span>强度</span><strong id="dashLevel">--</strong></div>
+                <div class="dash-stat"><span>进度</span><strong id="dashRemaining">--</strong></div>
+                <div class="dash-stat"><span>模式</span><strong id="dashMode">待机</strong></div>
+                <div class="dash-stat"><span>循环</span><strong id="dashLoop">关</strong></div>
+              </div>
             </div>
-            <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
-            <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
-            <div class="scale-ends"><span>0</span><span>100</span></div>
-            <div class="actions">
-              <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
-              <button type="button" class="btn" id="stopBtn" disabled>停止</button>
-              <label class="switch actions-switch">
-                <input type="checkbox" id="heatToggle" disabled>
-                <span class="switch-track" aria-hidden="true"></span>
-                <span class="switch-label">加热</span>
-              </label>
-            </div>
-          </section>
+            <aside class="dash-side">
+              <div class="dash-device">
+                <span class="dash-device-dot" aria-hidden="true"></span>
+                <div class="dash-device-text">
+                  <strong id="dashDeviceName">TF-ROCK</strong>
+                  <span id="dashDeviceAddress">--</span>
+                </div>
+                <span class="dash-battery" id="dashBattery">--</span>
+              </div>
+              <div class="dash-countdown">
+                <span class="dash-countdown-label">剩余时间</span>
+                <strong id="dashCountdown">--</strong>
+              </div>
+              <div class="dash-actions">
+                <button type="button" class="btn btn-primary" id="dashStopBtn" disabled>停止</button>
+                <button type="button" class="btn btn-ghost" id="dashDisconnectBtn">断开连接</button>
+              </div>
+            </aside>
+          </div>
+        </section>
 
-          <section class="card" aria-labelledby="modesTitle">
-            <div class="card-head">
-              <h2 id="modesTitle">预设模式</h2>
-              <span class="hint">1–10 档</span>
-            </div>
-            <div class="modes" id="modes" role="group" aria-label="预设模式"></div>
-          </section>
-        </div>
-
-        <div class="control-col">
-          <section class="card" aria-labelledby="waveTitle">
-            <div class="card-head">
-              <h2 id="waveTitle">播放序列</h2>
-              <label class="switch">
-                <input type="checkbox" id="waveLoop" aria-label="循环播放波形">
-                <span class="switch-track" aria-hidden="true"></span>
-                <span class="switch-label">循环</span>
-              </label>
-            </div>
-            <p class="card-desc">按顺序输出每一步的强度与时长，可单步执行，也可组合多步。</p>
-            <div class="wave-preview" id="wavePreview" aria-hidden="true"></div>
-            <div class="wave-steps" id="waveSteps"></div>
-            <div class="wave-mid">
-              <button type="button" class="btn btn-ghost" id="addStepBtn" disabled>
+        <section class="card control-console" aria-label="控制台">
+          <div class="console-bar">
+            <div class="console-modes" role="group" aria-label="控制模式">
+              <button type="button" class="console-mode" data-control-pane="intensity" aria-pressed="true" id="consoleModeIntensity">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14"/>
+                  <path d="M6 4v6M6 14v6M12 4v10M12 18v2M18 4v2M18 10v10"/>
+                  <circle cx="6" cy="12" r="2"/>
+                  <circle cx="12" cy="16" r="2"/>
+                  <circle cx="18" cy="8" r="2"/>
                 </svg>
-                添加步骤
+                强度
+              </button>
+              <button type="button" class="console-mode" data-control-pane="wave" aria-pressed="false" id="consoleModeWave">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M3 12c2.4 0 2.4-6 4.8-6s2.4 12 4.8 12 2.4-8 4.8-8 2.4 2 3.6 2"/>
+                </svg>
+                序列
+              </button>
+              <button type="button" class="console-mode" data-control-pane="sound" aria-pressed="false" id="consoleModeSound">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/>
+                  <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>
+                </svg>
+                声音共鸣
               </button>
             </div>
-            <div class="wave-foot">
-              <button type="button" class="btn btn-primary" id="wavePlayBtn" disabled>播放波形</button>
-              <span class="wave-status" id="waveStatus">未播放</span>
-            </div>
-            <div class="alert alert-inline" id="waveAlert" role="alert" hidden>
-              <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9"/>
-                <path d="M12 8v5M12 16.5v.01"/>
-              </svg>
-              <span class="alert-text" id="waveError"></span>
-            </div>
-          </section>
+          </div>
 
-          <section class="card" aria-labelledby="soundTitle">
-            <div class="card-head">
-              <h2 id="soundTitle">声音共鸣</h2>
-              <label class="switch">
-                <input type="checkbox" id="soundToggle" aria-label="开启声音共鸣">
-                <span class="switch-track" aria-hidden="true"></span>
-              </label>
+          <div class="console-pane" id="controlPaneIntensity" role="region" aria-label="强度控制">
+            <div class="pane-grid pane-intensity">
+              <section class="pane-section" aria-labelledby="manualTitle">
+                <div class="hero-head">
+                  <div>
+                    <h2 id="manualTitle">手动强度</h2>
+                    <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
+                  </div>
+                  <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
+                </div>
+                <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
+                <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
+                <div class="scale-ends"><span>0</span><span>100</span></div>
+                <div class="actions">
+                  <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
+                  <button type="button" class="btn" id="stopBtn" disabled>停止</button>
+                  <label class="switch actions-switch">
+                    <input type="checkbox" id="heatToggle" disabled>
+                    <span class="switch-track" aria-hidden="true"></span>
+                    <span class="switch-label">加热</span>
+                  </label>
+                </div>
+              </section>
+              <section class="pane-section" aria-labelledby="modesTitle">
+                <div class="card-head">
+                  <h2 id="modesTitle">预设模式</h2>
+                  <span class="hint">1–10 档</span>
+                </div>
+                <p class="card-desc">点击档位立即切换到对应预设模式。</p>
+                <div class="modes" id="modes" role="group" aria-label="预设模式"></div>
+              </section>
             </div>
-            <p class="card-desc">开启后按系统输出音量实时调整震动强度，静音时停止输出。</p>
+          </div>
 
-            <div class="source">
-              <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/>
-                <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>
-              </svg>
-              <span class="source-label">音频源</span>
-              <span class="source-name" id="deviceName">系统默认扬声器</span>
+          <div class="console-pane" id="controlPaneWave" role="region" aria-label="播放序列" hidden>
+            <div class="pane-grid pane-wave">
+              <section class="pane-section" aria-labelledby="waveTitle">
+                <div class="card-head">
+                  <h2 id="waveTitle">播放序列</h2>
+                  <label class="switch">
+                    <input type="checkbox" id="waveLoop" aria-label="循环播放波形">
+                    <span class="switch-track" aria-hidden="true"></span>
+                    <span class="switch-label">循环</span>
+                  </label>
+                </div>
+                <p class="card-desc">按顺序输出每一步的强度与时长，可单步执行，也可组合多步。</p>
+                <div class="wave-preview" id="wavePreview" aria-hidden="true"></div>
+                <div class="wave-steps" id="waveSteps"></div>
+              </section>
+              <section class="pane-section wave-side" aria-label="序列控制">
+                <div class="wave-summary">
+                  <div class="wave-summary-item">
+                    <span>步骤</span>
+                    <strong id="waveStepCount">3</strong>
+                  </div>
+                  <div class="wave-summary-item">
+                    <span>总时长</span>
+                    <strong id="waveTotalDuration">35 秒</strong>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-block" id="addStepBtn" disabled>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                    <path d="M12 5v14M5 12h14"/>
+                  </svg>
+                  添加步骤
+                </button>
+                <div class="wave-foot">
+                  <button type="button" class="btn btn-primary" id="wavePlayBtn" disabled>播放波形</button>
+                  <span class="wave-status" id="waveStatus">未播放</span>
+                </div>
+                <div class="alert alert-inline" id="waveAlert" role="alert" hidden>
+                  <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="M12 8v5M12 16.5v.01"/>
+                  </svg>
+                  <span class="alert-text" id="waveError"></span>
+                </div>
+              </section>
             </div>
+          </div>
 
-            <div class="meter-grid">
-              <div class="metric">
-                <span class="metric-label">系统音量</span>
-                <span class="metric-value" id="volValue">—</span>
-              </div>
-              <div class="metric">
-                <span class="metric-label">震动强度</span>
-                <span class="metric-value metric-accent" id="outValue">—</span>
-              </div>
-            </div>
-            <div class="meter" id="meter" role="progressbar" aria-label="声音输出映射强度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <span class="meter-fill" id="meterFill"></span>
-            </div>
+          <div class="console-pane" id="controlPaneSound" role="region" aria-label="声音共鸣" hidden>
+            <div class="pane-grid pane-sound">
+              <section class="pane-section" aria-labelledby="soundTitle">
+                <div class="card-head">
+                  <h2 id="soundTitle">声音共鸣</h2>
+                  <label class="switch">
+                    <input type="checkbox" id="soundToggle" aria-label="开启声音共鸣">
+                    <span class="switch-track" aria-hidden="true"></span>
+                  </label>
+                </div>
+                <p class="card-desc">开启后按系统输出音量实时调整震动强度，静音时停止输出。</p>
 
-            <div class="sens">
-              <div class="card-head">
-                <label class="label" for="sensSlider">敏感度</label>
-                <output class="value" id="sensValue" for="sensSlider">50</output>
-              </div>
-              <input type="range" class="slider" id="sensSlider" min="0" max="100" step="1" value="50">
-              <div class="scale-ends"><span>低 · 需要更大音量</span><span>高 · 小音量也可触发</span></div>
-            </div>
+                <div class="source">
+                  <svg class="source-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4z"/>
+                    <path d="M15.5 9a4.2 4.2 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/>
+                  </svg>
+                  <span class="source-label">音频源</span>
+                  <span class="source-name" id="deviceName">系统默认扬声器</span>
+                </div>
 
-            <div class="alert alert-inline" id="soundAlert" role="alert" hidden>
-              <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="9"/>
-                <path d="M12 8v5M12 16.5v.01"/>
-              </svg>
-              <span class="alert-text" id="soundError"></span>
+                <div class="meter-grid">
+                  <div class="metric">
+                    <span class="metric-label">系统音量</span>
+                    <span class="metric-value" id="volValue">—</span>
+                  </div>
+                  <div class="metric">
+                    <span class="metric-label">震动强度</span>
+                    <span class="metric-value metric-accent" id="outValue">—</span>
+                  </div>
+                </div>
+                <div class="meter" id="meter" role="progressbar" aria-label="声音输出映射强度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <span class="meter-fill" id="meterFill"></span>
+                </div>
+
+                <div class="alert alert-inline" id="soundAlert" role="alert" hidden>
+                  <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="M12 8v5M12 16.5v.01"/>
+                  </svg>
+                  <span class="alert-text" id="soundError"></span>
+                </div>
+              </section>
+              <section class="pane-section sens" aria-labelledby="sensTitle">
+                <div class="card-head">
+                  <label class="label" id="sensTitle" for="sensSlider">敏感度</label>
+                  <output class="value" id="sensValue" for="sensSlider">50</output>
+                </div>
+                <input type="range" class="slider" id="sensSlider" min="0" max="100" step="1" value="50">
+                <div class="scale-ends"><span>低 · 需要更大音量</span><span>高 · 小音量也可触发</span></div>
+              </section>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
     </section>
 
@@ -963,6 +1049,7 @@
   </div>
 
   </div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <div class="context-menu" id="sessionContextMenu" role="menu" hidden>
     <button type="button" class="context-menu-item" id="sessionMenuRename" role="menuitem">重命名</button>
     <button type="button" class="context-menu-item danger" id="sessionMenuDelete" role="menuitem">删除</button>

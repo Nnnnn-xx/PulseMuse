@@ -264,6 +264,11 @@ impl Controller {
         self.get_state()
     }
 
+    pub fn disconnect(&self) -> Value {
+        self.inner.core.disconnect();
+        self.get_state()
+    }
+
     pub fn set_sound(&self, on: bool) -> Value {
         self.inner.core.set_sound(on);
         self.get_state()

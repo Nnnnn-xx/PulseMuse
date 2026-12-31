@@ -80,6 +80,13 @@ class FakeDeviceControlBridge(
 
     override fun reconnect() {}
 
+    var disconnectCalls = 0
+
+    override fun disconnect() {
+        failWith?.let { throw it }
+        disconnectCalls++
+    }
+
     override fun setMode(mode: Int) {
         failWith?.let { throw it }
         if (mode !in 1..10) throw ControlException.InvalidInput("模式必须是 1..10 的整数")

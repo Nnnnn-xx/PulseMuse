@@ -453,6 +453,10 @@ impl AndroidControl {
         let _ = self.core.reconnect();
     }
 
+    pub fn disconnect(&self) {
+        let _ = self.core.disconnect();
+    }
+
     pub fn shutdown(&self) {
         self.core.shutdown();
     }

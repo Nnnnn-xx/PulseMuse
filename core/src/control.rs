@@ -64,6 +64,7 @@ struct ControlShared {
 pub enum ControlCommand {
     Connect,
     Reconnect,
+    Disconnect,
     Vibrate(u8),
     Stop,
     SetMode(u8),
@@ -337,6 +338,23 @@ impl ControlCore {
         if !self.is_connected() {
             self.send(ControlCommand::Connect);
         }
+        self.get_state()
+    }
+
+    /// 主动断开当前设备：停止输出与声音共鸣，并保持断开直到宿主再次连接。
+    pub fn disconnect(&self) -> Value {
+        self.set_sound(false);
+        {
+            let mut st = self.inner.shared.state.lock().unwrap();
+            st.phase = "disconnected".into();
+            st.error = None;
+            st.running = Some(false);
+            st.intensity = Some(0);
+            st.mode = None;
+            st.suppress_preset_mode = false;
+            st.wave = WaveInfo::default();
+        }
+        self.send(ControlCommand::Disconnect);
         self.get_state()
     }
 
@@ -811,6 +829,32 @@ impl ControlMachine {
                 } else {
                     Instant::now() + RECONNECT_DELAY
                 };
+            }
+            ControlCommand::Disconnect => {
+                self.want_connected = false;
+                self.wave.stop();
+                if self.connected {
+                    if let Some(link) = self.link.as_mut() {
+                        let _ = link.stop().await;
+                        link.disconnect().await;
+                    }
+                }
+                self.link = None;
+                self.connected = false;
+                self.last_sent = None;
+                self.disconnect_strikes = 0;
+                self.retry_after = Instant::now() + RECONNECT_DELAY;
+                self.sync_foreground_service();
+                self.update_state(|st| {
+                    st.phase = "disconnected".into();
+                    st.error = None;
+                    st.running = Some(false);
+                    st.intensity = Some(0);
+                    st.mode = None;
+                    st.suppress_preset_mode = false;
+                });
+                self.publish_wave(Instant::now());
+                self.sync_foreground_service();
             }
             ControlCommand::Vibrate(level) => {
                 if self.connected {

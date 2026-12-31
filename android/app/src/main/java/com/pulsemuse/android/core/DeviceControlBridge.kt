@@ -12,6 +12,7 @@ interface DeviceControlBridge {
     fun stop()
     fun connectDevice(address: String?, name: String, kind: String)
     fun reconnect()
+    fun disconnect()
     fun setMode(mode: Int)
     fun setHeat(on: Boolean)
     fun startWave(steps: List<WaveStepSpec>, loop: Boolean)
@@ -37,6 +38,10 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
 
     override fun reconnect() {
         control.reconnect()
+    }
+
+    override fun disconnect() {
+        control.disconnect()
     }
 
     override fun setMode(mode: Int) {

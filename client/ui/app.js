@@ -32,6 +32,31 @@
   const deviceScanHint = $("deviceScanHint");
   const deviceConnectBtn = $("deviceConnectBtn");
   const deviceSelectedSummary = $("deviceSelectedSummary");
+  const toastEl = $("toast");
+  const deviceConnectView = $("deviceConnectView");
+  const deviceDashboardView = $("deviceDashboardView");
+  const deviceZone = document.querySelector(".device-zone");
+  const dashTitle = $("dashTitle");
+  const dashSummary = $("dashSummary");
+  const dashWaveCanvas = $("dashWaveCanvas");
+  const dashLevel = $("dashLevel");
+  const dashRemaining = $("dashRemaining");
+  const dashMode = $("dashMode");
+  const dashLoop = $("dashLoop");
+  const dashCountdown = $("dashCountdown");
+  const dashStopBtn = $("dashStopBtn");
+  const dashDisconnectBtn = $("dashDisconnectBtn");
+  const dashDeviceName = $("dashDeviceName");
+  const dashDeviceAddress = $("dashDeviceAddress");
+  const dashBattery = $("dashBattery");
+  const consoleModes = Array.from(document.querySelectorAll("[data-control-pane]"));
+  const controlPanes = {
+    intensity: $("controlPaneIntensity"),
+    wave: $("controlPaneWave"),
+    sound: $("controlPaneSound"),
+  };
+  const waveStepCount = $("waveStepCount");
+  const waveTotalDuration = $("waveTotalDuration");
   const serviceToggle = $("serviceToggle");
   const servicePort = $("servicePort");
   const serviceListen = $("serviceListen");
@@ -293,6 +318,19 @@
   let deviceScanning = false;
   let discoveredDevices = [];
   let selectedDiscoveredAddress = null;
+  let wasDeviceConnected = false;
+  let unexpectedDisconnectError = null;
+  let toastTimer = 0;
+
+  function showToast(message) {
+    if (!toastEl) return;
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      toastEl.hidden = true;
+    }, 4000);
+  }
   let waveSteps = [
     { strength: 30, seconds: 5 },
     { strength: 50, seconds: 10 },
@@ -444,8 +482,13 @@
   let aiUsageExpanded = false;
   let aiUsageInputTimer = null;
   let aiControlState = null;
-  let aiHudHistory = [];
-  let aiHudHistoryLast = 0;
+  let hudWaveHistory = [];
+  let hudWaveHistoryLast = 0;
+
+  function resetWaveHistory() {
+    hudWaveHistory = [];
+    hudWaveHistoryLast = 0;
+  }
   let aiHudGlobal = {
     sessionId: null,
     location: "",
@@ -530,10 +573,13 @@
   applyBtn.addEventListener("click", () => {
     send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
   });
-  stopBtn.addEventListener("click", () => {
+  function stopDeviceOutput() {
     stopHeartbeat(false);
+    resetWaveHistory();
     send(() => api.stop());
-  });
+  }
+  stopBtn.addEventListener("click", stopDeviceOutput);
+  dashStopBtn.addEventListener("click", stopDeviceOutput);
   heatToggle.addEventListener("change", () => {
     send(() => api.set_heat(heatToggle.checked));
   });
@@ -580,6 +626,15 @@
       seg.title = `第 ${i + 1} 步 · ${Math.round(strength)}% · ${seconds} 秒`;
       wavePreview.appendChild(seg);
     });
+    if (waveStepCount) waveStepCount.textContent = String(waveSteps.length);
+    if (waveTotalDuration) {
+      const total = waveSteps.reduce((sum, step) => {
+        const seconds = Number(step.seconds);
+        return sum + (Number.isFinite(seconds) && seconds > 0 ? seconds : 0);
+      }, 0);
+      const rounded = Math.round(total * 10) / 10;
+      waveTotalDuration.textContent = `${rounded} 秒`;
+    }
   }
 
   function renderWaveSteps() {
@@ -662,6 +717,62 @@
         selectTab(next, true);
       }
     });
+  });
+
+  function selectControlPane(name, focus = false) {
+    consoleModes.forEach((btn) => {
+      const active = btn.dataset.controlPane === name;
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+      if (active && focus) btn.focus();
+    });
+    Object.entries(controlPanes).forEach(([paneName, pane]) => {
+      pane.hidden = paneName !== name;
+    });
+  }
+
+  consoleModes.forEach((btn, i) => {
+    btn.addEventListener("click", () => selectControlPane(btn.dataset.controlPane));
+    btn.addEventListener("keydown", (event) => {
+      let next = null;
+      if (event.key === "ArrowRight") next = (i + 1) % consoleModes.length;
+      else if (event.key === "ArrowLeft") {
+        next = (i - 1 + consoleModes.length) % consoleModes.length;
+      } else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = consoleModes.length - 1;
+      if (next !== null) {
+        event.preventDefault();
+        selectControlPane(consoleModes[next].dataset.controlPane, true);
+      }
+    });
+  });
+
+  function renderDevicePanel(s) {
+    const connected = s.phase === "connected";
+    deviceConnectView.hidden = connected;
+    deviceDashboardView.hidden = !connected;
+    const selected = s.selected_device || {};
+    if (connected) {
+      dashDeviceName.textContent = selected.name || "TF-ROCK";
+      dashDeviceAddress.textContent = selected.address || "--";
+      dashBattery.textContent =
+        s.battery !== null && s.battery !== undefined ? `${s.battery}%` : "--";
+    }
+    if (!connected) {
+      deviceDashboardView.classList.remove("is-live");
+      deviceZone.classList.remove("is-live");
+    }
+  }
+
+  dashDisconnectBtn.addEventListener("click", async () => {
+    if (!api) return;
+    stopHeartbeat(false);
+    resetWaveHistory();
+    try {
+      const next = await api.disconnect();
+      if (next) applyState(next);
+    } catch (err) {
+      console.error(err);
+    }
   });
 
   addStepBtn.addEventListener("click", () => {
@@ -1493,18 +1604,27 @@
     ctx.restore();
   }
 
-  function drawAiHudWave(deviceState, control, wave) {
+  function drawAiHudWave(deviceState, control) {
     if (!aiHudCanvas || aiHudPanel.hidden) return;
-    const rect = aiHudCanvas.getBoundingClientRect();
+    drawWaveChart(aiHudCanvas, hudVibrationState(deviceState, control));
+  }
+
+  function drawDashWave(deviceState) {
+    if (!dashWaveCanvas || deviceDashboardView.hidden) return;
+    drawWaveChart(dashWaveCanvas, deviceVibrationState(deviceState));
+  }
+
+  function drawWaveChart(canvas, current) {
+    const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const dpr = window.devicePixelRatio || 1;
     const width = Math.max(1, Math.floor(rect.width * dpr));
     const height = Math.max(1, Math.floor(rect.height * dpr));
-    if (aiHudCanvas.width !== width || aiHudCanvas.height !== height) {
-      aiHudCanvas.width = width;
-      aiHudCanvas.height = height;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
     }
-    const ctx = aiHudCanvas.getContext("2d");
+    const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const w = rect.width;
@@ -1520,26 +1640,25 @@
     const windowMs = 30000;
     const sampleMs = 100;
     const now = performance.now();
-    const current = hudVibrationState(deviceState, control, wave);
 
-    if (!aiHudHistory.length) {
+    if (!hudWaveHistory.length) {
       const count = Math.round(windowMs / sampleMs);
       for (let i = 0; i < count; i += 1) {
-        aiHudHistory.push({ t: now - (count - i) * sampleMs, value: 0, active: false });
+        hudWaveHistory.push({ t: now - (count - i) * sampleMs, value: 0, active: false });
       }
-      aiHudHistoryLast = now - sampleMs;
+      hudWaveHistoryLast = now - sampleMs;
     }
-    if (now - aiHudHistoryLast >= sampleMs) {
-      aiHudHistory.push({ t: now, value: current.strength, active: current.active });
-      aiHudHistoryLast = now;
+    if (now - hudWaveHistoryLast >= sampleMs) {
+      hudWaveHistory.push({ t: now, value: current.strength, active: current.active });
+      hudWaveHistoryLast = now;
     }
     const cutoff = now - windowMs;
-    while (aiHudHistory.length && aiHudHistory[0].t < cutoff) aiHudHistory.shift();
+    while (hudWaveHistory.length && hudWaveHistory[0].t < cutoff) hudWaveHistory.shift();
 
     drawHudGraphGrid(ctx, w, h, padL, padR, padT, padB);
 
     const points = [];
-    for (const item of aiHudHistory) {
+    for (const item of hudWaveHistory) {
       if (item.t < cutoff) continue;
       const x = padL + ((item.t - cutoff) / windowMs) * plotW;
       const oscillation = item.active
@@ -1559,7 +1678,7 @@
       points.push([currentX, currentY]);
     }
     const recentActive =
-      current.active || aiHudHistory.some((item) => item.active && item.t >= now - 2000);
+      current.active || hudWaveHistory.some((item) => item.active && item.t >= now - 2000);
     const lineColor = recentActive
       ? hudColor("--hud-wave-line", "#2563eb")
       : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
@@ -1601,27 +1720,40 @@
     }
   }
 
-  function hudVibrationState(deviceState, control, wave) {
-    if (deviceState && deviceState.sound_on) {
+  function deviceVibrationState(deviceState) {
+    if (!deviceState) return { strength: 0, active: false };
+    if (deviceState.sound_on) {
       const level = Math.max(0, Math.min(1, Number(deviceState.level) / 50));
       return { strength: level, active: Boolean(deviceState.sound_running) || level > 0 };
     }
-    if (!control || control.error || control.action === "stop") {
-      return { strength: 0, active: false };
-    }
-    if (control.action === "vibrate") {
-      const level = Math.max(0, Math.min(1, Number(control.level) / 50));
-      const seconds = Number(control.seconds);
-      const timed = Number.isFinite(seconds) && seconds > 0;
-      if (timed && !(wave && wave.active)) return { strength: 0, active: false };
-      return { strength: level, active: true };
-    }
-    if (control.action === "wave") {
-      if (!(wave && wave.active)) return { strength: 0, active: false };
+    const wave = deviceState.wave || EMPTY_WAVE;
+    if (wave.active) {
       return {
         strength: Math.max(0, Math.min(1, Number(wave.strength) / 100)),
         active: true,
       };
+    }
+    if (deviceState.running) {
+      const intensity = Number(deviceState.intensity);
+      const strength = Number.isFinite(intensity)
+        ? Math.max(0, Math.min(1, intensity / 100))
+        : 0;
+      return { strength, active: true };
+    }
+    return { strength: 0, active: false };
+  }
+
+  function hudVibrationState(deviceState, control) {
+    const live = deviceVibrationState(deviceState);
+    if (live.active) return live;
+    if (
+      control &&
+      !control.error &&
+      control.action === "vibrate" &&
+      !(Number(control.seconds) > 0)
+    ) {
+      const level = Math.max(0, Math.min(1, Number(control.level) / 50));
+      return { strength: level, active: true };
     }
     return { strength: 0, active: false };
   }
@@ -1736,6 +1868,98 @@
     return view;
   }
 
+  function deriveControlDashboard(deviceState) {
+    const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
+    const view = {
+      tone: "idle",
+      title: "设备待机",
+      summary: "已连接，等待控制指令",
+      mode: "待机",
+      levelText: "--",
+      durationText: "--",
+      loopText: "关",
+      countdown: "--",
+    };
+    if (deviceState && deviceState.sound_on) {
+      const level = Math.round((Number(deviceState.level) || 0) * 2);
+      const active = Boolean(deviceState.sound_running) || level > 0;
+      return {
+        ...view,
+        tone: active ? "ok" : "idle",
+        title: active ? "声音共鸣中" : "声音共鸣",
+        summary: active ? `按系统音量实时输出 · 强度 ${level} / 100` : "已开启，等待音频",
+        mode: "声音共鸣",
+        levelText: `${level} / 100`,
+        durationText: active ? "持续" : "--",
+        countdown: active ? "∞" : "--",
+      };
+    }
+    if (wave.active) {
+      const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
+      const strength = Math.round(Number(wave.strength) || 0);
+      return {
+        ...view,
+        tone: "ok",
+        title: "波形播放中",
+        summary: `第 ${wave.index}/${wave.total} 步 · 强度 ${strength}% · 剩余 ${remaining} 秒${wave.loop ? " · 循环" : ""}`,
+        mode: "波形",
+        levelText: `${strength}%`,
+        durationText: wave.loop
+          ? `${Math.floor(Number(wave.elapsed) || 0)}/∞`
+          : `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
+        loopText: wave.loop ? "开" : "关",
+        countdown: formatHudTime(remaining),
+      };
+    }
+    if (deviceState && deviceState.running) {
+      const intensity = Number(deviceState.intensity);
+      const levelText = Number.isFinite(intensity) ? `${Math.round(intensity)} / 100` : "--";
+      if (deviceState.mode !== null && deviceState.mode !== undefined) {
+        return {
+          ...view,
+          tone: "ok",
+          title: "预设模式中",
+          summary: `预设 ${deviceState.mode} 档输出中`,
+          mode: `预设 ${deviceState.mode}`,
+          levelText,
+          durationText: "持续",
+          countdown: "∞",
+        };
+      }
+      return {
+        ...view,
+        tone: "ok",
+        title: "震动中",
+        summary: `手动强度输出中 · 强度 ${levelText}`,
+        mode: "手动",
+        levelText,
+        durationText: "持续",
+        countdown: "∞",
+      };
+    }
+    if (deviceState && deviceState.mode !== null && deviceState.mode !== undefined) {
+      return { ...view, mode: `预设 ${deviceState.mode}` };
+    }
+    return view;
+  }
+
+  function renderControlDashboard(s) {
+    if (!deviceDashboardView || deviceDashboardView.hidden) return;
+    const view = deriveControlDashboard(s);
+    dashTitle.textContent = view.title;
+    dashSummary.textContent = view.summary;
+    dashLevel.textContent = view.levelText;
+    dashRemaining.textContent = view.durationText;
+    dashMode.textContent = view.mode;
+    dashLoop.textContent = view.loopText;
+    dashCountdown.textContent = view.countdown;
+    const live = view.tone === "ok";
+    deviceDashboardView.classList.toggle("is-live", live);
+    deviceZone.classList.toggle("is-live", live);
+    dashStopBtn.disabled = !deviceVibrationState(s).active;
+    drawDashWave(s);
+  }
+
   function renderAiHudContext() {
     if (!aiHudContext) return;
     const location = (aiHudGlobal.location || "").trim();
@@ -1826,9 +2050,9 @@
     aiHudLoop.textContent = view.loopText;
     aiHudCountdown.textContent = view.countdown;
     aiHudCountdown.hidden = view.countdown === "--";
-    const vibration = hudVibrationState(deviceState, control, wave);
+    const vibration = hudVibrationState(deviceState, control);
     aiHudStopBtn.disabled = !vibration.active;
-    drawAiHudWave(deviceState, control, wave);
+    drawAiHudWave(deviceState, control);
   }
 
   async function loadAiHudRows(tableId) {
@@ -2796,8 +3020,7 @@
     }
     renderAiSessionMeta();
     if (!changed) return;
-    aiHudHistory = [];
-    aiHudHistoryLast = 0;
+    resetWaveHistory();
     if (aiGenerating) {
       const oldSessionId = aiGeneratingSessionId;
       aiClearGenerationState();
@@ -3722,9 +3945,9 @@
       stopHeartbeat(false);
       await api.stop();
       aiControlState = { action: "stop", level: 0, seconds: 0 };
-      aiHudHistory = [];
-      aiHudHistoryLast = 0;
+      resetWaveHistory();
       renderAiControlStatus(state);
+      renderControlDashboard(state);
     } catch (err) {
       showAiError(errText(err));
     } finally {
@@ -4698,6 +4921,14 @@
 
   function applyState(s) {
     state = s;
+    const connectedNow = s.phase === "connected";
+    if (wasDeviceConnected && !connectedNow && s.error) {
+      unexpectedDisconnectError = s.error;
+      showToast("设备连接已断开，请重新连接");
+    } else if (connectedNow || !s.error || s.phase === "connecting") {
+      unexpectedDisconnectError = null;
+    }
+    wasDeviceConnected = connectedNow;
     const selectedDevice = s.selected_device || { name: "未选择设备", kind: "tfrock", address: null };
     deviceSelectedSummary.textContent =
       s.phase === "connected" && selectedDevice.address
@@ -4722,7 +4953,7 @@
         parts.push(s.running ? "运行中" : "已停止");
       }
       label = parts.join(" · ");
-    } else if (s.error) {
+    } else if (s.error && s.error !== unexpectedDisconnectError) {
       tone = "error";
       label = "连接设备";
     } else {
@@ -4733,7 +4964,10 @@
     statusPill.title = "查看设备连接";
     statusPill.setAttribute("aria-label", "查看设备连接");
 
-    const connErrorText = s.phase === "disconnected" && s.error ? s.error : "";
+    const connErrorText =
+      s.phase === "disconnected" && s.error && s.error !== unexpectedDisconnectError
+        ? s.error
+        : "";
     if (connErrorText !== lastDeviceError) {
       lastDeviceError = connErrorText;
       if (connErrorText) {
@@ -4751,13 +4985,22 @@
     if (connecting) {
       deviceConnectBtn.disabled = true;
     }
+    renderDevicePanel(s);
     renderDeviceList();
     const soundOn = Boolean(s.sound_on);
     const wave = s.wave || EMPTY_WAVE;
     const waveActive = Boolean(wave.active);
     const manualEnabled = connected && !soundOn && !waveActive;
-    tabControl.classList.toggle("is-running", waveActive || soundOn);
+    const manualRunning = connected && Boolean(s.running) && !waveActive && !soundOn;
+    tabControl.classList.toggle("is-running", waveActive || soundOn || manualRunning);
+    consoleModes.forEach((btn) => {
+      const pane = btn.dataset.controlPane;
+      const running =
+        pane === "wave" ? waveActive : pane === "sound" ? soundOn : manualRunning;
+      btn.classList.toggle("is-running", running);
+    });
     renderAiControlStatus(s);
+    renderControlDashboard(s);
 
     levelSlider.disabled = !manualEnabled;
     applyBtn.disabled = !manualEnabled;
@@ -4886,6 +5129,7 @@
       set_mode: (mode) => invoke("set_mode", { mode }),
       set_heat: (on) => invoke("set_heat", { on }),
       reconnect: () => invoke("reconnect"),
+      disconnect: () => invoke("disconnect"),
       set_sound: (on) => invoke("set_sound", { on }),
       set_sensitivity: (value) => invoke("set_sensitivity", { value }),
       start_wave: (steps, loop) => invoke("start_wave", { steps, loopFlag: loop }),

@@ -60,6 +60,11 @@ fn reconnect(controller: State<'_, Controller>) -> Value {
 }
 
 #[tauri::command]
+fn disconnect(controller: State<'_, Controller>) -> Value {
+    controller.disconnect()
+}
+
+#[tauri::command]
 async fn scan_devices(
     kind: Option<String>,
     timeout_secs: Option<u64>,
@@ -778,6 +783,7 @@ fn main() {
             set_mode,
             set_heat,
             reconnect,
+            disconnect,
             scan_devices,
             connect_device,
             set_sound,
