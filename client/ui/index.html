@@ -329,6 +329,44 @@
           <span class="alert-text" id="serviceError"></span>
         </div>
       </section>
+      <section class="card" aria-labelledby="shareTitle">
+        <div class="card-head">
+          <h2 id="shareTitle">远程分享</h2>
+          <div class="service-switches">
+            <label class="switch" for="shareToggle">
+              <input type="checkbox" id="shareToggle" aria-label="开启远程分享">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">分享控制</span>
+            </label>
+          </div>
+        </div>
+        <p class="card-desc">开启后生成临时分享链接，访客用浏览器打开即可查看设备状态，调整即时或定时强度、停止设备并选择预设模式 1–10。同一时间只允许一名访客在线；关闭分享或关闭接口服务立即失效，不跨重启保存。</p>
+        <p class="share-disabled-hint" id="shareDisabledHint">接口服务未开启，无法开启远程分享。</p>
+        <div class="share-live" id="shareLive" hidden>
+          <div class="share-link-row">
+            <span class="field-label">分享链接</span>
+            <code id="shareLink"></code>
+            <button type="button" class="btn btn-ghost" id="shareCopyBtn">复制链接</button>
+            <span class="form-hint" id="shareCopied" hidden>已复制</span>
+          </div>
+          <div class="share-status-row">
+            <span class="service-live-dot share-guest-dot" id="shareGuestDot" aria-hidden="true"></span>
+            <span id="shareGuestStatus">暂无访客在线</span>
+            <div class="share-actions">
+              <button type="button" class="btn btn-ghost" id="shareDisconnectBtn" disabled>断开访客</button>
+              <button type="button" class="btn btn-ghost" id="shareStopBtn">停止设备</button>
+              <button type="button" class="btn btn-danger" id="shareEndBtn">结束分享</button>
+            </div>
+          </div>
+        </div>
+        <div class="alert alert-inline" id="shareAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="shareError"></span>
+        </div>
+      </section>
       <section class="card service-docs" aria-labelledby="serviceDocsTitle">
         <div class="card-head">
           <h2 id="serviceDocsTitle">接口说明</h2>

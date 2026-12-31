@@ -70,6 +70,19 @@
   const servicePromptText = $("servicePromptText");
   const servicePromptCopyBtn = $("servicePromptCopyBtn");
   const servicePromptCopied = $("servicePromptCopied");
+  const shareToggle = $("shareToggle");
+  const shareDisabledHint = $("shareDisabledHint");
+  const shareLive = $("shareLive");
+  const shareLink = $("shareLink");
+  const shareCopyBtn = $("shareCopyBtn");
+  const shareCopied = $("shareCopied");
+  const shareGuestDot = $("shareGuestDot");
+  const shareGuestStatus = $("shareGuestStatus");
+  const shareDisconnectBtn = $("shareDisconnectBtn");
+  const shareStopBtn = $("shareStopBtn");
+  const shareEndBtn = $("shareEndBtn");
+  const shareAlert = $("shareAlert");
+  const shareError = $("shareError");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((tab) =>
     document.getElementById(tab.getAttribute("aria-controls"))
@@ -307,6 +320,11 @@
     error: null,
     urls: [],
   };
+  const EMPTY_SHARE = {
+    active: false,
+    link: null,
+    guest_online: false,
+  };
 
   let api = null;
   let ready = false;
@@ -315,6 +333,8 @@
   let serviceBusy = false;
   let serviceLocalError = "";
   let serviceFormInit = false;
+  let shareBusy = false;
+  let shareLocalError = "";
   let deviceScanning = false;
   let discoveredDevices = [];
   let selectedDiscoveredAddress = null;
@@ -344,6 +364,7 @@
     running: null,
     wave: { ...EMPTY_WAVE },
     service: { ...EMPTY_SERVICE },
+    share: { ...EMPTY_SHARE },
     sound_on: false,
     sound_error: null,
     level: 0,
@@ -912,6 +933,65 @@
   }
   serviceToggle.addEventListener("change", applyServiceSwitches);
 
+  async function applyShareToggle() {
+    if (!api || shareBusy) return;
+    const want = shareToggle.checked;
+    const serviceEnabled = Boolean((state.service || EMPTY_SERVICE).enabled);
+    if (want && !serviceEnabled) {
+      shareToggle.checked = false;
+      applyState(state);
+      return;
+    }
+    shareBusy = true;
+    shareLocalError = "";
+    shareToggle.disabled = true;
+    try {
+      const next = await api.set_share(want);
+      if (next) applyState(next);
+    } catch (err) {
+      shareLocalError = errText(err);
+    } finally {
+      shareBusy = false;
+      applyState(state);
+    }
+  }
+  shareToggle.addEventListener("change", applyShareToggle);
+
+  async function runShareAction(action) {
+    if (!api || shareBusy) return;
+    shareBusy = true;
+    shareLocalError = "";
+    shareDisconnectBtn.disabled = true;
+    shareStopBtn.disabled = true;
+    shareEndBtn.disabled = true;
+    try {
+      const next = await action();
+      if (next) applyState(next);
+    } catch (err) {
+      shareLocalError = errText(err);
+    } finally {
+      shareBusy = false;
+      applyState(state);
+    }
+  }
+  shareDisconnectBtn.addEventListener("click", () =>
+    runShareAction(() => api.disconnect_guest())
+  );
+  shareStopBtn.addEventListener("click", () => runShareAction(() => api.stop()));
+  shareEndBtn.addEventListener("click", () =>
+    runShareAction(() => api.set_share(false))
+  );
+  shareCopyBtn.addEventListener("click", async () => {
+    const link = shareLink.textContent || "";
+    if (!link) return;
+    await copyText(link, shareCopyBtn, "复制链接");
+    shareCopied.textContent = "已复制";
+    shareCopied.hidden = false;
+    window.setTimeout(() => {
+      shareCopied.hidden = true;
+    }, 1800);
+  });
+
   function renderDeviceList() {
     deviceList.innerHTML = "";
     if (!discoveredDevices.length) {
@@ -1302,7 +1382,7 @@
     aiMessages.scrollTop = aiMessages.scrollHeight;
   }
 
-  async function copyText(text, button) {
+  async function copyText(text, button, restoreLabel = "复制") {
     let ok = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -1329,7 +1409,7 @@
     }
     button.textContent = ok ? "已复制" : "复制失败";
     setTimeout(() => {
-      if (button.isConnected) button.textContent = "复制";
+      if (button.isConnected) button.textContent = restoreLabel;
     }, 1200);
     if (!ok) console.error("复制失败");
   }
@@ -5071,6 +5151,30 @@
     serviceAlert.hidden = !serviceMessage;
     serviceError.textContent = serviceMessage;
 
+    // 远程分享
+    const share = s.share || EMPTY_SHARE;
+    const shareActive = Boolean(share.active);
+    shareDisabledHint.hidden = serviceEnabled;
+    if (!shareBusy) {
+      shareToggle.checked = shareActive;
+      shareToggle.disabled = !serviceEnabled;
+    }
+    shareToggle.title = serviceEnabled ? "" : "请先开启接口服务";
+    shareLive.hidden = !shareActive;
+    if (shareActive) {
+      shareLink.textContent = share.link || "";
+      const guestOnline = Boolean(share.guest_online);
+      shareGuestDot.classList.toggle("is-online", guestOnline);
+      shareGuestStatus.textContent = guestOnline ? "访客在线" : "暂无访客在线";
+      if (!shareBusy) {
+        shareDisconnectBtn.disabled = !guestOnline;
+        shareStopBtn.disabled = false;
+        shareEndBtn.disabled = false;
+      }
+    }
+    shareAlert.hidden = !shareLocalError;
+    shareError.textContent = shareLocalError;
+
     // 波形区域
     const rows = waveStepsEl.querySelectorAll(".step-row");
     rows.forEach((row, i) => {
@@ -5136,6 +5240,8 @@
       stop_wave: () => invoke("stop_wave"),
       set_service: (enabled, port, apiKey, listen) =>
         invoke("set_service", { enabled, port, apiKey, listen }),
+      set_share: (enabled) => invoke("set_share", { enabled }),
+      disconnect_guest: () => invoke("disconnect_guest"),
       scan_devices: (kind, timeoutSecs) =>
         invoke("scan_devices", { kind, timeoutSecs }),
       connect_device: (address, name, kind) =>
