@@ -7,6 +7,7 @@ mod mcp;
 mod platform;
 mod secret;
 mod service;
+mod share;
 mod sound;
 
 use std::sync::{Arc, Mutex};
@@ -117,6 +118,16 @@ fn set_service(
     listen: Option<String>,
 ) -> Value {
     controller.set_service(enabled, port, api_key, listen)
+}
+
+#[tauri::command]
+fn set_share(controller: State<'_, Controller>, enabled: bool) -> Value {
+    controller.set_share(enabled)
+}
+
+#[tauri::command]
+fn disconnect_guest(controller: State<'_, Controller>) -> Value {
+    controller.disconnect_guest()
 }
 
 #[tauri::command]
@@ -791,6 +802,8 @@ fn main() {
             start_wave,
             stop_wave,
             set_service,
+            set_share,
+            disconnect_guest,
             ai_get_state,
             ai_provider_save,
             ai_provider_delete,

@@ -12,7 +12,10 @@ use tiny_http::{Header, Method, Request, Response, Server};
 use crate::controller::Controller;
 use pulsemuse_core::device::{Device, DeviceAction};
 use crate::mcp;
+use crate::share::{ExchangeOutcome, ShareState, SHARE_COOKIE};
 use pulsemuse_core::wave;
+
+const SHARE_PAGE: &str = include_str!("share_page.html");
 
 #[derive(Default)]
 pub struct ServiceRuntime {
@@ -98,18 +101,30 @@ fn request_ip(request: &Request) -> Option<IpAddr> {
     request.remote_addr().map(|addr| addr.ip())
 }
 
-pub fn run(server: Server, backend: Arc<dyn ServiceBackend>, stop: Arc<AtomicBool>) {
+pub fn run(
+    server: Server,
+    backend: Arc<dyn ServiceBackend>,
+    stop: Arc<AtomicBool>,
+    share: Arc<ShareState>,
+) {
     let mut limiters = AuthLimiters::default();
+    let mut share_limiters = AuthLimiters::default();
     while !stop.load(Ordering::SeqCst) {
         match server.recv_timeout(Duration::from_millis(200)) {
-            Ok(Some(request)) => handle(request, backend.as_ref(), &mut limiters),
+            Ok(Some(request)) => handle(
+                request,
+                backend.as_ref(),
+                &mut limiters,
+                &mut share_limiters,
+                share.as_ref(),
+            ),
             Ok(None) => {}
             Err(_) => break,
         }
     }
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -156,6 +171,45 @@ fn respond_empty(request: Request, code: u16) {
     let _ = request.respond(response);
 }
 
+fn respond_html(request: Request, code: u16, html: &str) {
+    let content_type =
+        Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap();
+    let cache = Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap();
+    let response = Response::from_string(html)
+        .with_status_code(code)
+        .with_header(content_type)
+        .with_header(cache);
+    let _ = request.respond(response);
+}
+
+fn respond_with_cookie(request: Request, code: u16, value: Value, cookie: String) {
+    let body = serde_json::to_string(&value).unwrap_or_else(|_| "{\"ok\":false}".into());
+    let content_type =
+        Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]).unwrap();
+    let set_cookie = Header::from_bytes(&b"Set-Cookie"[..], cookie.as_bytes()).unwrap();
+    let cache = Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap();
+    let response = Response::from_string(body)
+        .with_status_code(code)
+        .with_header(content_type)
+        .with_header(set_cookie)
+        .with_header(cache);
+    let _ = request.respond(response);
+}
+
+fn share_cookie_from_headers(headers: &[Header]) -> Option<String> {
+    for header in headers.iter().filter(|h| h.field.equiv("Cookie")) {
+        for part in header.value.as_str().split(';') {
+            if let Some((name, value)) = part.trim().split_once('=') {
+                let token = value.trim();
+                if name.trim() == SHARE_COOKIE && !token.is_empty() {
+                    return Some(token.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
 fn ok_status(mut body: Value) -> Value {
     if let Value::Object(map) = &mut body {
         map.insert("ok".to_string(), Value::Bool(true));
@@ -192,6 +246,170 @@ enum Route {
     Status,
     OrdinaryPost,
     Mcp,
+}
+
+fn execute_device_action(request: Request, backend: &dyn ServiceBackend, action: DeviceAction) {
+    let device = backend.device();
+    if !device.is_connected() {
+        respond(request, 503, json!({"ok": false, "error": "设备未连接"}));
+        return;
+    }
+    if let Err(e) = device.execute(action) {
+        respond(request, 400, json!({"ok": false, "error": e}));
+        return;
+    }
+    match device.status() {
+        Ok(status) => respond(request, 200, ok_status(status)),
+        Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
+    }
+}
+
+fn handle_share_session(
+    mut request: Request,
+    share: &ShareState,
+    share_limiters: &mut AuthLimiters,
+) {
+    let ip = request_ip(&request);
+    let now = Instant::now();
+    let limiter = share_limiters.limiter_for(ip, now);
+    if limiter.is_blocked(now) {
+        respond(
+            request,
+            429,
+            json!({"ok": false, "error": "分享票据尝试次数过多，请稍后再试"}),
+        );
+        return;
+    }
+    let body = match read_body(&mut request) {
+        Ok(body) => body,
+        Err(e) => {
+            respond(request, 400, json!({"ok": false, "error": e}));
+            return;
+        }
+    };
+    let ticket = body.get("ticket").and_then(Value::as_str).unwrap_or("");
+    let presented = share_cookie_from_headers(request.headers());
+    match share.exchange(ticket, presented.as_deref()) {
+        ExchangeOutcome::Session(token) => {
+            limiter.record_success();
+            let cookie =
+                format!("{SHARE_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/share");
+            respond_with_cookie(request, 200, json!({"ok": true}), cookie);
+        }
+        ExchangeOutcome::Busy => {
+            limiter.record_success();
+            respond(
+                request,
+                409,
+                json!({"ok": false, "error": "已有其他访客在线，请稍后再试"}),
+            );
+        }
+        ExchangeOutcome::Invalid => {
+            limiter.record_failure(now);
+            respond(
+                request,
+                401,
+                json!({"ok": false, "error": "分享票据无效或已失效"}),
+            );
+        }
+    }
+}
+
+fn handle_share_api(
+    mut request: Request,
+    method: &Method,
+    path: &str,
+    backend: &dyn ServiceBackend,
+    share: &ShareState,
+) {
+    if !share.active() {
+        respond(request, 410, json!({"ok": false, "error": "分享已结束"}));
+        return;
+    }
+    let session = share_cookie_from_headers(request.headers());
+    let authorized = session
+        .as_deref()
+        .map(|token| share.validate_session(token))
+        .unwrap_or(false);
+    if !authorized {
+        respond(
+            request,
+            401,
+            json!({"ok": false, "error": "访客会话无效或已失效"}),
+        );
+        return;
+    }
+
+    let allowed = (*method == Method::Get && path == "/share/api/status")
+        || (*method == Method::Post
+            && matches!(
+                path,
+                "/share/api/vibrate" | "/share/api/stop" | "/share/api/mode"
+            ));
+    if !allowed {
+        respond(request, 403, json!({"ok": false, "error": "访客无权访问该接口"}));
+        return;
+    }
+
+    match path {
+        "/share/api/status" => match backend.device().status() {
+            Ok(status) => respond(request, 200, ok_status(status)),
+            Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
+        },
+        "/share/api/vibrate" => {
+            let body = match read_body(&mut request) {
+                Ok(body) => body,
+                Err(e) => {
+                    respond(request, 400, json!({"ok": false, "error": e}));
+                    return;
+                }
+            };
+            let action = match pulsemuse_core::tools::parse_vibrate_args(&body) {
+                Ok((level, Some(seconds))) => DeviceAction::Wave {
+                    steps: vec![pulsemuse_core::tools::timed_vibrate_step(level, seconds)],
+                    loop_: false,
+                },
+                Ok((level, None)) => DeviceAction::Vibrate {
+                    level: ((level as f64) * 50.0 / 100.0).round().clamp(0.0, 50.0) as u8,
+                },
+                Err(error) => {
+                    respond(request, 400, json!({"ok": false, "error": error}));
+                    return;
+                }
+            };
+            execute_device_action(request, backend, action);
+        }
+        "/share/api/mode" => {
+            let body = match read_body(&mut request) {
+                Ok(body) => body,
+                Err(e) => {
+                    respond(request, 400, json!({"ok": false, "error": e}));
+                    return;
+                }
+            };
+            let action = match body.get("mode").and_then(Value::as_i64) {
+                Some(mode) if (1..=10).contains(&mode) => {
+                    DeviceAction::SetPreset { mode: mode as u8 }
+                }
+                _ => {
+                    respond(
+                        request,
+                        400,
+                        json!({"ok": false, "error": "\"mode\" 必须是 1..10 的整数"}),
+                    );
+                    return;
+                }
+            };
+            execute_device_action(request, backend, action);
+        }
+        _ => {
+            if let Err(e) = read_body(&mut request) {
+                respond(request, 400, json!({"ok": false, "error": e}));
+                return;
+            }
+            execute_device_action(request, backend, DeviceAction::Stop);
+        }
+    }
 }
 
 /// 按路径/方法匹配路由；未知路径一律 404，鉴权只作用于已匹配路径。
@@ -332,11 +550,34 @@ fn handle_mcp(mut request: Request, backend: &dyn ServiceBackend) {
     }
 }
 
-fn handle(request: Request, backend: &dyn ServiceBackend, limiters: &mut AuthLimiters) {
+fn handle(
+    request: Request,
+    backend: &dyn ServiceBackend,
+    limiters: &mut AuthLimiters,
+    share_limiters: &mut AuthLimiters,
+    share: &ShareState,
+) {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
     let ip = request_ip(&request);
+
+    if method == Method::Get && path == "/share" {
+        respond_html(request, 200, SHARE_PAGE);
+        return;
+    }
+    if method == Method::Post && path == "/share/session" {
+        handle_share_session(request, share, share_limiters);
+        return;
+    }
+    if path == "/share" || path.starts_with("/share/") {
+        if path.starts_with("/share/api/") {
+            handle_share_api(request, &method, &path, backend, share);
+        } else {
+            respond(request, 404, json!({"ok": false, "error": "未知接口"}));
+        }
+        return;
+    }
 
     let Some(route) = route(&method, &path) else {
         respond(request, 404, json!({"ok": false, "error": "未知接口"}));
@@ -502,6 +743,7 @@ mod tests {
         stop: Arc<AtomicBool>,
         thread: Option<JoinHandle<()>>,
         backend: Arc<RecordingBackend>,
+        share: Arc<ShareState>,
     }
 
     impl TestServer {
@@ -516,15 +758,18 @@ mod tests {
             let backend_dyn: Arc<dyn ServiceBackend> = backend.clone();
             let stop = Arc::new(AtomicBool::new(false));
             let stop_flag = stop.clone();
+            let share = Arc::new(ShareState::new());
+            let share_thread = share.clone();
             let thread = std::thread::Builder::new()
                 .name("tfrock-test-http".into())
-                .spawn(move || run(server, backend_dyn, stop_flag))
+                .spawn(move || run(server, backend_dyn, stop_flag, share_thread))
                 .expect("spawn server thread");
             TestServer {
                 port,
                 stop,
                 thread: Some(thread),
                 backend,
+                share,
             }
         }
     }
@@ -546,6 +791,17 @@ mod tests {
         headers: &[(&str, &str)],
         body: Option<&str>,
     ) -> (u16, String) {
+        let (status, _headers, body) = http_full(port, method, path, headers, body);
+        (status, body)
+    }
+
+    fn http_full(
+        port: u16,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> (u16, Vec<(String, String)>, String) {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect test server");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
@@ -577,6 +833,7 @@ mod tests {
             .and_then(|code| code.parse().ok())
             .unwrap_or(0);
         let mut content_length = 0usize;
+        let mut response_headers = Vec::new();
         loop {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
@@ -584,13 +841,13 @@ mod tests {
             if trimmed.is_empty() {
                 break;
             }
-            if let Some(value) = trimmed
-                .to_ascii_lowercase()
-                .strip_prefix("content-length:")
-                .map(str::trim)
-                .and_then(|value| value.parse::<usize>().ok())
-            {
-                content_length = value;
+            if let Some((name, value)) = trimmed.split_once(':') {
+                let name = name.trim().to_string();
+                let value = value.trim().to_string();
+                if name.eq_ignore_ascii_case("content-length") {
+                    content_length = value.parse::<usize>().unwrap_or(0);
+                }
+                response_headers.push((name, value));
             }
         }
         let mut body = vec![0u8; content_length];
@@ -603,6 +860,7 @@ mod tests {
         }
         (
             status,
+            response_headers,
             String::from_utf8_lossy(&body[..read]).to_string(),
         )
     }
@@ -1082,5 +1340,257 @@ mod tests {
         }));
         assert_eq!(status, 200);
         assert_eq!(parse_json(&body)["result"]["isError"], false);
+    }
+
+    fn set_cookie_from(headers: &[(String, String)]) -> Option<String> {
+        headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, value)| value.clone())
+    }
+
+    fn cookie_value(set_cookie: &str) -> String {
+        set_cookie
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .to_string()
+    }
+
+    fn exchange(port: u16, ticket: &str, cookie: Option<&str>) -> (u16, Vec<(String, String)>, String) {
+        let body = json!({"ticket": ticket}).to_string();
+        let headers = cookie.map(|c| vec![("Cookie", c)]).unwrap_or_default();
+        http_full(port, "POST", "/share/session", &headers, Some(&body))
+    }
+
+    #[test]
+    fn share_page_and_ticket_exchange_issue_httponly_samesite_cookie() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+
+        let (status, headers, body) = http_full(server.port, "GET", "/share", &[], None);
+        assert_eq!(status, 200);
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
+                && value.starts_with("text/html")));
+        assert!(body.contains("访客控制"));
+        assert!(body.contains("location.hash"));
+        assert!(body.contains("history.replaceState"));
+        assert!(body.contains("/share/session"));
+        assert!(!body.contains(&ticket), "page must not embed the ticket");
+
+        let (status, _, body) = exchange(server.port, "wrong-ticket", None);
+        assert_eq!(status, 401);
+        assert_eq!(parse_json(&body)["ok"], false);
+
+        let (status, headers, body) = exchange(server.port, &ticket, None);
+        assert_eq!(status, 200);
+        assert_eq!(parse_json(&body)["ok"], true);
+        let set_cookie = set_cookie_from(&headers).expect("Set-Cookie header");
+        assert!(set_cookie.contains(&format!("{SHARE_COOKIE}=")));
+        assert!(set_cookie.contains("HttpOnly"));
+        assert!(set_cookie.contains("SameSite=Strict"));
+        assert!(set_cookie.contains("Path=/share"));
+    }
+
+    #[test]
+    fn guest_session_can_only_use_status_vibrate_timed_stop_and_presets() {
+        let key = "secret-key-123";
+        let server = TestServer::start(key);
+        let ticket = server.share.start().ticket.unwrap();
+        let (_, headers, _) = exchange(server.port, &ticket, None);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+
+        let guest = |method: &str, path: &str, body: Option<&str>| {
+            let cookie_ref = cookie.as_str();
+            http_full(server.port, method, path, &[("Cookie", cookie_ref)], body)
+        };
+
+        let (status, _, body) = guest("GET", "/share/api/status", None);
+        assert_eq!(status, 200);
+        assert_eq!(parse_json(&body)["connected"], true);
+
+        let (status, _, body) = guest("POST", "/share/api/vibrate", Some(r#"{"level":30}"#));
+        assert_eq!(status, 200);
+        assert_eq!(parse_json(&body)["ok"], true);
+        assert!(server
+            .backend
+            .calls()
+            .contains(&BackendCall::Vibrate(15)));
+        let (status, _, _) = guest(
+            "POST",
+            "/share/api/vibrate",
+            Some(r#"{"level":30,"seconds":30}"#),
+        );
+        assert_eq!(status, 200);
+        assert!(server
+            .backend
+            .calls()
+            .contains(&BackendCall::Wave(vec![(30.0, 30.0)], false)));
+
+        let (status, _, _) = guest("POST", "/share/api/mode", Some(r#"{"mode":7}"#));
+        assert_eq!(status, 200);
+        assert!(server.backend.calls().contains(&BackendCall::SetMode(7)));
+
+        let (status, _, _) = guest("POST", "/share/api/stop", Some("{}"));
+        assert_eq!(status, 200);
+        assert!(server.backend.calls().contains(&BackendCall::Stop));
+
+        // 参数校验保持在访客面上。
+        let (status, _, _) = guest("POST", "/share/api/vibrate", Some(r#"{"level":30,"seconds":5}"#));
+        assert_eq!(status, 400);
+        let (status, _, _) = guest("POST", "/share/api/mode", Some(r#"{"mode":11}"#));
+        assert_eq!(status, 400);
+
+        // 无访客会话拒绝。
+        let (status, _, _) = http_full(server.port, "GET", "/share/api/status", &[], None);
+        assert_eq!(status, 401);
+
+        let calls_before = server.backend.calls();
+
+        // 访客会话不能使用既有 API Key 通道（即使路径在普通接口里存在）。
+        for (method, path, body) in [
+            ("GET", "/status", None),
+            ("POST", "/vibrate", Some(r#"{"level":30}"#)),
+            ("POST", "/wave", Some(r#"{"strength":10,"seconds":1}"#)),
+            ("POST", "/heat", Some(r#"{"on":true}"#)),
+            ("POST", "/mcp", Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)),
+        ] {
+            let (status, _, _) = guest(method, path, body);
+            assert_eq!(status, 401, "{method} {path}");
+        }
+
+        // 访客面不存在波形/加热等越权能力。
+        for (method, path, body) in [
+            ("POST", "/share/api/wave", Some(r#"{"steps":[{"strength":10,"seconds":1}]}"#)),
+            ("POST", "/share/api/heat", Some(r#"{"on":true}"#)),
+            ("GET", "/share/api/wave", None),
+            ("POST", "/share/api/status", Some("{}")),
+        ] {
+            let (status, _, _) = guest(method, path, body);
+            assert!(matches!(status, 401 | 403 | 404), "{method} {path} -> {status}");
+        }
+        assert_eq!(server.backend.calls(), calls_before, "rejected guest requests must not reach device");
+    }
+
+    #[test]
+    fn second_guest_is_rejected_while_existing_session_reconnects_and_disconnect_frees_slot() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+
+        let (status, headers, _) = exchange(server.port, &ticket, None);
+        assert_eq!(status, 200);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+
+        // 同一访客刷新/重连复用名额。
+        let (status, headers, _) = exchange(server.port, &ticket, Some(&cookie));
+        assert_eq!(status, 200);
+        let reused = cookie_value(&set_cookie_from(&headers).unwrap());
+        assert_eq!(reused, cookie);
+
+        // 第二名访客拿到明确拒绝（409）。
+        let (status, _, body) = exchange(server.port, &ticket, None);
+        assert_eq!(status, 409);
+        assert!(parse_json(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("已有其他访客在线"));
+
+        // 桌面切换开访客后释放名额，旧会话立即失效。
+        server.share.disconnect_guest();
+        let (status, _, _) = http_full(
+            server.port,
+            "GET",
+            "/share/api/status",
+            &[("Cookie", cookie.as_str())],
+            None,
+        );
+        assert_eq!(status, 401);
+        let (status, headers, _) = exchange(server.port, &ticket, None);
+        assert_eq!(status, 200);
+        let fresh = cookie_value(&set_cookie_from(&headers).unwrap());
+        assert_ne!(fresh, cookie);
+    }
+
+    #[test]
+    fn closing_share_invalidates_ticket_and_sessions_immediately() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+        let (_, headers, _) = exchange(server.port, &ticket, None);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+
+        server.share.stop();
+
+        let (status, _, _) = http_full(
+            server.port,
+            "GET",
+            "/share/api/status",
+            &[("Cookie", cookie.as_str())],
+            None,
+        );
+        assert!(matches!(status, 401 | 410));
+        let (status, _, _) = exchange(server.port, &ticket, None);
+        assert_eq!(status, 401);
+        let (status, _, _) = http_full(server.port, "GET", "/share", &[], None);
+        assert_eq!(status, 200, "guest page still loads and shows share ended");
+    }
+
+    #[test]
+    fn wrong_ticket_rate_limit_is_isolated_from_local_api_key_access() {
+        let key = "secret-key-123";
+        let server = TestServer::start(key);
+        let ticket = server.share.start().ticket.unwrap();
+
+        for _ in 0..MAX_AUTH_FAILURES {
+            let (status, _, _) = exchange(server.port, "wrong-ticket", None);
+            assert_eq!(status, 401);
+        }
+        let (status, _, body) = exchange(server.port, "wrong-ticket", None);
+        assert_eq!(status, 429);
+        assert_eq!(parse_json(&body)["ok"], false);
+
+        // 本机 API Key 通道不受分享票据限速影响。
+        let (status, _) = http_raw(
+            server.port,
+            "GET",
+            "/status",
+            &[("X-API-Key", key)],
+            None,
+        );
+        assert_eq!(status, 200);
+        let (status, _) = http_raw(server.port, "POST", "/vibrate", &[("X-API-Key", key)], Some(r#"{"level":30}"#));
+        assert_eq!(status, 200);
+        let _ = ticket;
+    }
+
+    #[test]
+    fn guest_status_reports_disconnected_device_clearly_and_stop_still_rejects() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+        let (_, headers, _) = exchange(server.port, &ticket, None);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+        server.backend.set_connected(false);
+
+        let (status, _, body) = http_full(
+            server.port,
+            "GET",
+            "/share/api/status",
+            &[("Cookie", cookie.as_str())],
+            None,
+        );
+        assert_eq!(status, 503);
+        assert_eq!(parse_json(&body)["error"], "设备未连接");
+
+        let (status, _, body) = http_full(
+            server.port,
+            "POST",
+            "/share/api/vibrate",
+            &[("Cookie", cookie.as_str())],
+            Some(r#"{"level":30}"#),
+        );
+        assert_eq!(status, 503);
+        assert_eq!(parse_json(&body)["error"], "设备未连接");
     }
 }

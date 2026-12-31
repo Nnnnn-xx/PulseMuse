@@ -14,6 +14,7 @@ use pulsemuse_core::device::{
 use crate::devices::tfrock::TfRockTransport;
 use crate::platform::DesktopPlatform;
 use crate::service::{self, ServiceBackend, ServiceRuntime};
+use crate::share::ShareState;
 use pulsemuse_core::secrets;
 use pulsemuse_core::settings::{default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
@@ -39,6 +40,7 @@ struct Inner {
     service: Mutex<ServiceInfo>,
     service_runtime: Mutex<ServiceRuntime>,
     service_op: Mutex<()>,
+    share: Arc<ShareState>,
     config_path: PathBuf,
     closing: AtomicBool,
 }
@@ -194,6 +196,7 @@ impl Controller {
             }),
             service_runtime: Mutex::new(ServiceRuntime::default()),
             service_op: Mutex::new(()),
+            share: Arc::new(ShareState::new()),
             config_path,
             closing: AtomicBool::new(false),
         });
@@ -211,6 +214,7 @@ impl Controller {
     pub fn get_state(&self) -> Value {
         let mut state = self.inner.core.get_state();
         state["service"] = json!(self.inner.service.lock().unwrap().clone());
+        state["share"] = self.share_info();
         state
     }
 
@@ -363,9 +367,10 @@ impl Controller {
             let stop = Arc::new(AtomicBool::new(false));
             let backend: Arc<dyn ServiceBackend> = Arc::new(self.clone());
             let stop_flag = stop.clone();
+            let share = self.inner.share.clone();
             let thread = thread::Builder::new()
                 .name("tfrock-http".into())
-                .spawn(move || service::run(server, backend, stop_flag))
+                .spawn(move || service::run(server, backend, stop_flag, share))
                 .ok();
             let mut rt = self.inner.service_runtime.lock().unwrap();
             rt.stop = Some(stop);
@@ -398,7 +403,46 @@ impl Controller {
         self.inner.core.shutdown();
     }
 
+    /// 开启或结束远程分享。分享状态不持久化，关闭接口服务或退出应用都会一并结束。
+    pub fn set_share(&self, enabled: bool) -> Value {
+        let _guard = self.inner.service_op.lock().unwrap();
+        if enabled {
+            let service_enabled = self.inner.service.lock().unwrap().enabled;
+            if service_enabled && !self.inner.share.active() {
+                self.inner.share.start();
+            }
+        } else {
+            self.inner.share.stop();
+        }
+        self.get_state()
+    }
+
+    /// 断开当前访客并释放名额，分享票据仍保持有效，访客需重新打开分享链接。
+    pub fn disconnect_guest(&self) -> Value {
+        self.inner.share.disconnect_guest();
+        self.get_state()
+    }
+
     // ------------------------------------------------------------ 内部
+
+    fn share_info(&self) -> Value {
+        let urls = self.inner.service.lock().unwrap().urls.clone();
+        let snapshot = self.inner.share.snapshot();
+        let link = if snapshot.active {
+            snapshot.ticket.as_ref().and_then(|ticket| {
+                urls.first().map(|url| {
+                    format!("{}/share#t={ticket}", url.trim_end_matches('/'))
+                })
+            })
+        } else {
+            None
+        };
+        json!({
+            "active": snapshot.active,
+            "link": link,
+            "guest_online": snapshot.guest_online,
+        })
+    }
 
     fn update_service<F: FnOnce(&mut ServiceInfo)>(&self, f: F) {
         let mut st = self.inner.service.lock().unwrap();
@@ -413,6 +457,7 @@ impl Controller {
     }
 
     fn stop_service(&self) {
+        self.inner.share.stop();
         let (stop, thread, port) = {
             let mut rt = self.inner.service_runtime.lock().unwrap();
             let port = rt.port.take();
@@ -667,5 +712,110 @@ mod service_tests {
         assert!(can_connect(port));
         ctrl.set_service(false, None, None, None);
         assert!(!can_connect(port));
+    }
+
+    fn http_exchange(port: u16, ticket: &str) -> (u16, Option<String>) {
+        let body = json!({"ticket": ticket}).to_string();
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect controller server");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let request = format!(
+            "POST /share/session HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).unwrap();
+        let status = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(0);
+        let mut set_cookie = None;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap() == 0 || line.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.trim().eq_ignore_ascii_case("set-cookie") {
+                    set_cookie = Some(value.trim().split(';').next().unwrap().to_string());
+                }
+            }
+        }
+        (status, set_cookie)
+    }
+
+    #[test]
+    fn share_requires_service_is_volatile_and_ends_with_service_or_shutdown() {
+        let temp = TempDir::new("share");
+        let config_path = temp.config_path();
+        let ctrl = Controller::new_for_test(config_path.clone());
+        let port = free_port();
+        let key = "{{SECRET_4f1v8h2c}}";
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+
+        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["share"]["active"], false);
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["active"], true);
+        assert_eq!(state["share"]["guest_online"], false);
+        let link = state["share"]["link"].as_str().unwrap().to_string();
+        let prefix = format!("http://127.0.0.1:{port}/share#t=");
+        assert!(link.starts_with(&prefix), "unexpected link {link}");
+        let ticket = link.strip_prefix(&prefix).unwrap().to_string();
+        assert!(ticket.len() >= 32);
+
+        let (status, cookie) = http_exchange(port, &ticket);
+        assert_eq!(status, 200);
+        assert!(cookie.is_some());
+        assert_eq!(ctrl.get_state()["share"]["guest_online"], true);
+
+        let state = ctrl.disconnect_guest();
+        assert_eq!(state["share"]["guest_online"], false);
+        assert_eq!(state["share"]["active"], true);
+        assert_eq!(state["share"]["link"], link);
+
+        let (status, _) = http_exchange(port, &ticket);
+        assert_eq!(status, 200);
+        assert_eq!(ctrl.get_state()["share"]["guest_online"], true);
+
+        let state = ctrl.set_share(false);
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+        assert_eq!(state["share"]["guest_online"], false);
+        let (status, _) = http_exchange(port, &ticket);
+        assert_eq!(status, 401, "closed share ticket must be invalid immediately");
+
+        let state = ctrl.set_share(true);
+        let new_link = state["share"]["link"].as_str().unwrap().to_string();
+        assert_ne!(new_link, link);
+
+        // 关闭接口服务同时结束分享。
+        let state = ctrl.set_service(false, Some(port as i64), Some(key.into()), None);
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+        assert!(!can_connect(port));
+
+        // 重新开启接口服务不恢复分享；应用重启也不恢复。
+        let state = ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["share"]["active"], false);
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["active"], true);
+        ctrl.shutdown();
+        let state = ctrl.get_state();
+        assert_eq!(state["share"]["active"], false);
+        assert!(!can_connect(port));
+
+        let restarted = Controller::new_for_test(config_path);
+        assert_eq!(restarted.get_state()["share"]["active"], false);
     }
 }

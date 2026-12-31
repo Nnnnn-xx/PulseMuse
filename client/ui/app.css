@@ -1935,6 +1935,78 @@ body {
   font-size: 11px;
 }
 
+.share-disabled-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.share-disabled-hint[hidden] {
+  display: none;
+}
+
+.share-live {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--ok-border);
+  border-radius: var(--radius-sm);
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+  font-size: 12px;
+}
+
+.share-live[hidden] {
+  display: none;
+}
+
+.share-link-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-link-row .field-label {
+  margin: 0;
+}
+
+.share-link-row code {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.share-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.share-guest-dot {
+  background: var(--muted);
+}
+
+.share-guest-dot.is-online {
+  background: var(--ok);
+}
+
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .service-hint {
   margin: 0;
   color: var(--muted);

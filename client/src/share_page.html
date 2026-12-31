@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>访客控制 · PulseMuse</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f2ee;
+    --surface: #ffffff;
+    --surface-2: #f7f6f3;
+    --fg: #201f1c;
+    --muted: #6f6a60;
+    --border: #dcd8cf;
+    --accent: #c85a3a;
+    --accent-ink: #ffffff;
+    --ok: #2f8f5b;
+    --warn: #b7791f;
+    --danger: #b33a3a;
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171613;
+      --surface: #211f1b;
+      --surface-2: #2a2722;
+      --fg: #f1eee8;
+      --muted: #a29c91;
+      --border: #3a362f;
+      --accent: #e07856;
+      --accent-ink: #1a1512;
+      --ok: #57b47c;
+      --warn: #d9a441;
+      --danger: #e06a6a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    display: flex;
+    justify-content: center;
+    padding: 20px 16px 36px;
+  }
+  main { width: min(520px, 100%); display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 4px 2px; }
+  .eyebrow { margin: 0 0 4px; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
+  .badge {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge[data-tone="ok"] { color: var(--ok); border-color: currentColor; }
+  .badge[data-tone="warn"] { color: var(--warn); border-color: currentColor; }
+  .badge[data-tone="error"] { color: var(--danger); border-color: currentColor; }
+  .notice {
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .notice[data-tone="warn"] { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  .notice[data-tone="error"] { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+  .notice[hidden], .card[hidden] { display: none; }
+  .card {
+    padding: 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .status-item {
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .status-item span { color: var(--muted); font-size: 11px; }
+  .status-item strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .field-head label { font-size: 13px; font-weight: 600; }
+  output { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); height: 28px; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .row > .btn-primary { flex: 1 1 120px; }
+  .timer { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .timer input {
+    width: 72px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-2);
+    color: var(--fg);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .btn {
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-2);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .preset-group { display: flex; flex-direction: column; gap: 8px; }
+  .preset-group > span { color: var(--muted); font-size: 12px; }
+  .presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .presets .btn { padding: 9px 4px; }
+  .stop-btn {
+    width: 100%;
+    padding: 13px 16px;
+    border-color: var(--danger);
+    color: var(--danger);
+    font-size: 15px;
+  }
+  .stop-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); }
+  footer { margin: 2px 4px 0; color: var(--muted); font-size: 11px; line-height: 1.6; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <p class="eyebrow">PULSEMUSE · 远程分享</p>
+      <h1>访客控制</h1>
+    </div>
+    <span class="badge" id="connBadge" data-tone="pending">连接中…</span>
+  </header>
+
+  <section class="notice" id="notice" role="status" hidden></section>
+
+  <section class="card" id="statusCard" hidden>
+    <div class="status-grid">
+      <div class="status-item"><span>设备</span><strong id="statusConnected">—</strong></div>
+      <div class="status-item"><span>状态</span><strong id="statusRunning">—</strong></div>
+      <div class="status-item"><span>强度</span><strong id="statusLevel">—</strong></div>
+      <div class="status-item"><span>模式</span><strong id="statusMode">—</strong></div>
+      <div class="status-item"><span>电量</span><strong id="statusBattery">—</strong></div>
+      <div class="status-item"><span>加热</span><strong id="statusHeating">—</strong></div>
+    </div>
+  </section>
+
+  <section class="card" id="controlCard" hidden>
+    <div>
+      <div class="field-head">
+        <label for="levelRange">震动强度</label>
+        <output id="levelOut" for="levelRange">30</output>
+      </div>
+      <input id="levelRange" type="range" min="0" max="100" step="1" value="30">
+    </div>
+    <div class="row">
+      <button type="button" class="btn btn-primary" id="vibrateBtn">立即震动</button>
+      <label class="timer">
+        <input id="secondsInput" type="number" min="30" step="1" value="60" inputmode="numeric">
+        <span>秒</span>
+      </label>
+      <button type="button" class="btn" id="timedBtn">定时震动</button>
+    </div>
+    <div class="preset-group">
+      <span>预设模式</span>
+      <div class="presets" id="presetRow"></div>
+    </div>
+    <button type="button" class="btn stop-btn" id="stopBtn">停止</button>
+  </section>
+
+  <footer>仅在本次分享开启期间有效；关闭分享或离开后会自动失效。</footer>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const badge = $("connBadge");
+  const notice = $("notice");
+  const statusCard = $("statusCard");
+  const controlCard = $("controlCard");
+  const levelRange = $("levelRange");
+  const levelOut = $("levelOut");
+  const secondsInput = $("secondsInput");
+  const vibrateBtn = $("vibrateBtn");
+  const timedBtn = $("timedBtn");
+  const stopBtn = $("stopBtn");
+  const presetRow = $("presetRow");
+
+  let connected = false;
+  let ended = false;
+  let busy = false;
+  let pollTimer = 0;
+  let pollFailures = 0;
+
+  function setBadge(text, tone) {
+    badge.textContent = text;
+    badge.dataset.tone = tone;
+  }
+
+  function showNotice(text, tone) {
+    if (!text) {
+      notice.hidden = true;
+      notice.textContent = "";
+      return;
+    }
+    notice.hidden = false;
+    notice.textContent = text;
+    notice.dataset.tone = tone || "info";
+  }
+
+  function setControlsEnabled(enabled) {
+    const usable = enabled && connected && !ended && !busy;
+    levelRange.disabled = !usable;
+    secondsInput.disabled = !usable;
+    vibrateBtn.disabled = !usable;
+    timedBtn.disabled = !usable;
+    stopBtn.disabled = !usable;
+    for (const btn of presetRow.querySelectorAll("button")) {
+      btn.disabled = !usable;
+    }
+  }
+
+  function markEnded(message) {
+    ended = true;
+    connected = false;
+    clearInterval(pollTimer);
+    setBadge("已失效", "error");
+    showNotice(message, "error");
+    setControlsEnabled(false);
+  }
+
+  function renderStatus(data) {
+    connected = Boolean(data && data.connected);
+    statusCard.hidden = false;
+    controlCard.hidden = false;
+    $("statusConnected").textContent = connected ? "已连接" : "未连接";
+    $("statusRunning").textContent = data && data.running ? "运行中" : "已停止";
+    const wave = data && data.wave;
+    $("statusLevel").textContent =
+      wave && wave.active && wave.strength != null ? `${Math.round(Number(wave.strength))} / 100` : "—";
+    $("statusMode").textContent = data && data.mode != null ? `模式 ${data.mode}` : "—";
+    $("statusBattery").textContent =
+      data && data.battery != null ? `${data.battery}%` : "—";
+    $("statusHeating").textContent = data && data.heating ? "开启" : "关闭";
+    setBadge("已连接", "ok");
+    setControlsEnabled(true);
+  }
+
+  async function refresh() {
+    if (ended) return;
+    try {
+      const res = await fetch("/share/api/status", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (res.status === 401 || res.status === 410) {
+        markEnded("分享已结束或访客会话已失效，请向分享者索取新的分享链接。");
+        return;
+      }
+      if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        connected = false;
+        statusCard.hidden = false;
+        controlCard.hidden = false;
+        $("statusConnected").textContent = "未连接";
+        $("statusRunning").textContent = "—";
+        $("statusLevel").textContent = "—";
+        $("statusMode").textContent = "—";
+        $("statusBattery").textContent = "—";
+        $("statusHeating").textContent = "—";
+        setBadge("设备未连接", "warn");
+        showNotice((data && data.error ? data.error : "设备未连接") + "，请等待桌面端重新连接设备或联系分享者。", "warn");
+        setControlsEnabled(false);
+        return;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showNotice((data && data.error) || "读取设备状态失败，请稍后重试。", "warn");
+        setControlsEnabled(false);
+        return;
+      }
+      const data = await res.json();
+      pollFailures = 0;
+      showNotice("", "");
+      renderStatus(data);
+    } catch (err) {
+      connected = false;
+      pollFailures += 1;
+      setBadge("连接中断", "error");
+      showNotice("无法连接接口服务（接口服务可能已关闭或分享已结束）。", "error");
+      setControlsEnabled(false);
+      if (pollFailures >= 3) {
+        markEnded("无法连接接口服务（接口服务可能已关闭或分享已结束）。");
+      }
+    }
+  }
+
+  async function sendAction(path, body) {
+    if (ended || busy) return;
+    busy = true;
+    setControlsEnabled(false);
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+      if (res.status === 401 || res.status === 410) {
+        markEnded("分享已结束或访客会话已失效，无法继续控制。");
+        return;
+      }
+      if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        showNotice((data && data.error ? data.error : "设备未连接") + "，请等待桌面端重新连接设备。", "warn");
+        busy = false;
+        await refresh();
+        return;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showNotice((data && data.error) || "指令发送失败，请稍后重试。", "warn");
+      } else {
+        const data = await res.json().catch(() => null);
+        if (data && data.connected) renderStatus(data);
+      }
+    } catch (err) {
+      showNotice("无法连接接口服务（接口服务可能已关闭或分享已结束）。", "error");
+    } finally {
+      busy = false;
+      if (!ended) {
+        setControlsEnabled(true);
+        refresh();
+      }
+    }
+  }
+
+  async function exchange(ticket) {
+    try {
+      const res = await fetch("/share/session", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket }),
+      });
+      if (res.status === 409) {
+        showNotice("已有其他访客在线，请稍后再试。", "warn");
+        setBadge("已有访客", "warn");
+        return false;
+      }
+      if (res.status === 429) {
+        showNotice("尝试次数过多，请稍后再试。", "error");
+        setBadge("请稍后再试", "error");
+        return false;
+      }
+      if (!res.ok) {
+        showNotice("分享已结束或分享票据无效，请向分享者索取新的分享链接。", "error");
+        setBadge("链接无效", "error");
+        return false;
+      }
+      return true;
+    } catch (err) {
+      showNotice("无法连接接口服务（接口服务可能已关闭或分享已结束）。", "error");
+      setBadge("连接失败", "error");
+      return false;
+    }
+  }
+
+  function takeTicketFromHash() {
+    const raw = location.hash || "";
+    if (!raw) return null;
+    const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
+    const ticket = params.get("t");
+    if (raw) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    return ticket;
+  }
+
+  for (let mode = 1; mode <= 10; mode += 1) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = String(mode);
+    btn.dataset.mode = String(mode);
+    btn.disabled = true;
+    btn.addEventListener("click", () => sendAction("/share/api/mode", { mode }));
+    presetRow.appendChild(btn);
+  }
+
+  levelRange.addEventListener("input", () => {
+    levelOut.textContent = levelRange.value;
+  });
+  vibrateBtn.addEventListener("click", () =>
+    sendAction("/share/api/vibrate", { level: Number(levelRange.value) })
+  );
+  timedBtn.addEventListener("click", () => {
+    const seconds = Math.max(30, Number(secondsInput.value) || 60);
+    secondsInput.value = String(seconds);
+    sendAction("/share/api/vibrate", { level: Number(levelRange.value), seconds });
+  });
+  stopBtn.addEventListener("click", () => sendAction("/share/api/stop", {}));
+
+  (async () => {
+    const ticket = takeTicketFromHash();
+    if (ticket) {
+      const ok = await exchange(ticket);
+      if (!ok) return;
+    }
+    await refresh();
+    if (!ended && (statusCard.hidden === false || ticket)) {
+      pollTimer = setInterval(refresh, 1000);
+    } else if (!ended && !ticket) {
+      markEnded("未找到分享票据，请使用分享者提供的完整分享链接打开。");
+    }
+  })();
+})();
+</script>
+</body>
+</html>
