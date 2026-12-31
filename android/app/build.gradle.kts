@@ -57,9 +57,9 @@ android {
         applicationId = "com.pulsemuse.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
 
-        versionName = "1.2.0"
+        versionName = "1.3.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

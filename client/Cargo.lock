@@ -2650,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "pulsemuse"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "btleplug",
  "futures",
@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "pulsemuse-core"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
