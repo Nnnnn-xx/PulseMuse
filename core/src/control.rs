@@ -34,9 +34,12 @@ fn control_mode_label(
     wave: &WaveInfo,
     running: Option<bool>,
     mode: Option<u8>,
+    ai_controlled: bool,
 ) -> String {
     if sound_on {
         "共鸣".into()
+    } else if ai_controlled && (wave.active || running == Some(true)) {
+        "AI".into()
     } else if wave.active {
         "序列".into()
     } else if running == Some(true) {
@@ -59,23 +62,27 @@ mod mode_label_tests {
         assert_eq!(preset_mode_name(1), "模式 1");
         assert_eq!(preset_mode_name(10), "模式 10");
         assert_eq!(
-            control_mode_label(false, &idle_wave, Some(false), Some(0)),
+            control_mode_label(false, &idle_wave, Some(false), Some(0), false),
             "待机"
         );
         assert_eq!(
-            control_mode_label(false, &idle_wave, Some(true), Some(0)),
+            control_mode_label(false, &idle_wave, Some(true), Some(0), false),
             "手动"
         );
         assert_eq!(
-            control_mode_label(false, &idle_wave, Some(true), Some(3)),
+            control_mode_label(false, &idle_wave, Some(true), Some(3), false),
             "模式 3"
         );
         assert_eq!(
-            control_mode_label(false, &idle_wave, Some(true), None),
+            control_mode_label(false, &idle_wave, Some(true), None, false),
             "手动"
         );
         assert_eq!(
-            control_mode_label(true, &idle_wave, Some(false), None),
+            control_mode_label(false, &idle_wave, Some(true), None, true),
+            "AI"
+        );
+        assert_eq!(
+            control_mode_label(true, &idle_wave, Some(false), None, false),
             "共鸣"
         );
         let wave = WaveInfo {
@@ -83,8 +90,12 @@ mod mode_label_tests {
             ..WaveInfo::default()
         };
         assert_eq!(
-            control_mode_label(false, &wave, Some(true), Some(2)),
+            control_mode_label(false, &wave, Some(true), Some(2), false),
             "序列"
+        );
+        assert_eq!(
+            control_mode_label(false, &wave, Some(true), Some(2), true),
+            "AI"
         );
     }
 }
@@ -99,6 +110,7 @@ struct ControlState {
     heating: Option<bool>,
     wave: WaveInfo,
     suppress_preset_mode: bool,
+    ai_controlled: bool,
 }
 
 /// 控制核心的强类型状态快照，供 FFI 层直接映射，避免 JSON 往返。
@@ -120,6 +132,7 @@ pub struct ControlSnapshotData {
     pub sound_level: i32,
     pub sound_db: f64,
     pub sound_running: bool,
+    pub ai_controlled: bool,
 }
 
 struct ControlShared {
@@ -207,6 +220,7 @@ impl ControlCore {
                 heating: None,
                 wave: WaveInfo::default(),
                 suppress_preset_mode: false,
+                ai_controlled: false,
             }),
             sound_on: AtomicBool::new(false),
             sound_error: Mutex::new(None),
@@ -250,7 +264,7 @@ impl ControlCore {
     // ------------------------------------------------------------ 状态与 API
 
     pub fn snapshot(&self) -> ControlSnapshotData {
-        let (phase, error, battery, running, intensity, mode, heating, wave) = {
+        let (phase, error, battery, running, intensity, mode, heating, wave, ai_controlled) = {
             let st = self.inner.shared.state.lock().unwrap();
             (
                 st.phase.clone(),
@@ -261,6 +275,7 @@ impl ControlCore {
                 st.mode,
                 st.heating,
                 st.wave.clone(),
+                st.ai_controlled,
             )
         };
         let sound = self.inner.sound.snapshot();
@@ -282,6 +297,7 @@ impl ControlCore {
             sound_level: sound.level,
             sound_db: sound.db,
             sound_running: sound.running,
+            ai_controlled,
         }
     }
 
@@ -293,6 +309,7 @@ impl ControlCore {
             &snap.wave,
             snap.running,
             snap.mode,
+            snap.ai_controlled,
         );
         json!({
             "phase": snap.phase,
@@ -302,6 +319,7 @@ impl ControlCore {
             "intensity": snap.intensity,
             "mode": snap.mode,
             "mode_label": mode_label,
+            "ai_controlled": snap.ai_controlled,
             "heating": snap.heating,
             "wave": snap.wave,
             "selected_device": self.selected_device(),
@@ -332,16 +350,24 @@ impl ControlCore {
     }
 
     pub fn vibrate(&self, level: i64) -> Result<Value, String> {
+        self.vibrate_inner(level, false)
+    }
+
+    fn vibrate_inner(&self, level: i64, ai: bool) -> Result<Value, String> {
         if !(0..=50).contains(&level) {
             return Err("强度必须是 0..50 的整数".into());
         }
         if self.is_connected() {
+            if self.inner.shared.sound_on.load(Ordering::SeqCst) {
+                self.set_sound(false);
+            }
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
                 st.intensity = Some((level as u16 * 2).min(100) as u8);
                 st.running = Some(level > 0);
                 st.mode = None;
                 st.suppress_preset_mode = true;
+                st.ai_controlled = ai;
             }
             self.send(ControlCommand::Vibrate(level as u8));
         }
@@ -358,6 +384,7 @@ impl ControlCore {
                 st.running = Some(false);
                 st.mode = None;
                 st.suppress_preset_mode = false;
+                st.ai_controlled = false;
             }
             self.send(ControlCommand::Stop);
         }
@@ -369,10 +396,14 @@ impl ControlCore {
             return Err("模式必须是 1..10 的整数".into());
         }
         if self.is_connected() {
+            if self.inner.shared.sound_on.load(Ordering::SeqCst) {
+                self.set_sound(false);
+            }
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
                 st.mode = Some(mode as u8);
                 st.suppress_preset_mode = false;
+                st.ai_controlled = false;
             }
             self.send(ControlCommand::SetMode(mode as u8));
         }
@@ -428,6 +459,7 @@ impl ControlCore {
             st.intensity = Some(0);
             st.mode = None;
             st.suppress_preset_mode = false;
+            st.ai_controlled = false;
             st.wave = WaveInfo::default();
         }
         self.send(ControlCommand::Disconnect);
@@ -436,12 +468,27 @@ impl ControlCore {
 
     pub fn set_sound(&self, on: bool) -> Value {
         if on {
+            if self.inner.closing.load(Ordering::SeqCst) {
+                return self.get_state();
+            }
             *self.inner.shared.sound_error.lock().unwrap() = None;
             self.inner.sound.start();
+            self.inner.shared.state.lock().unwrap().ai_controlled = false;
         } else {
+            let was_on = self.inner.shared.sound_on.swap(false, Ordering::SeqCst);
             self.inner.sound.stop();
+            if was_on {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some(0);
+                st.running = Some(false);
+                st.mode = None;
+                st.suppress_preset_mode = false;
+                st.ai_controlled = false;
+            }
         }
-        self.inner.shared.sound_on.store(on, Ordering::SeqCst);
+        if on {
+            self.inner.shared.sound_on.store(true, Ordering::SeqCst);
+        }
         self.get_state()
     }
 
@@ -461,9 +508,16 @@ impl ControlCore {
     }
 
     pub fn start_wave_steps(&self, steps: Vec<WaveStep>, loop_flag: bool) -> Result<Value, String> {
-        if steps.is_empty() {
-            return Err("波形至少需要一个步骤".into());
-        }
+        self.start_wave_steps_inner(steps, loop_flag, false)
+    }
+
+    fn start_wave_steps_inner(
+        &self,
+        steps: Vec<WaveStep>,
+        loop_flag: bool,
+        ai: bool,
+    ) -> Result<Value, String> {
+        wave::validate_steps(&steps)?;
         if self.inner.shared.sound_on.load(Ordering::SeqCst) {
             self.set_sound(false);
         }
@@ -474,6 +528,7 @@ impl ControlCore {
                 st.running = Some(true);
                 st.mode = None;
                 st.suppress_preset_mode = true;
+                st.ai_controlled = ai;
             }
             self.send(ControlCommand::Wave(steps, loop_flag));
         }
@@ -488,6 +543,7 @@ impl ControlCore {
                 st.running = Some(false);
                 st.mode = None;
                 st.suppress_preset_mode = false;
+                st.ai_controlled = false;
             }
             self.send(ControlCommand::WaveStop);
         }
@@ -500,13 +556,20 @@ impl ControlCore {
             return Err("设备未连接".into());
         }
         let sound_on = self.inner.shared.sound_on.load(Ordering::SeqCst);
-        let mode_label = control_mode_label(sound_on, &st.wave, st.running, st.mode);
+        let mode_label = control_mode_label(
+            sound_on,
+            &st.wave,
+            st.running,
+            st.mode,
+            st.ai_controlled,
+        );
         Ok(json!({
             "connected": true,
             "battery": st.battery,
             "running": st.running,
             "mode": st.mode,
             "mode_label": mode_label,
+            "ai_controlled": st.ai_controlled,
             "heating": st.heating,
             "wave": st.wave.clone(),
             "sound_on": sound_on,
@@ -546,6 +609,24 @@ impl ControlCore {
 }
 
 impl Device for ControlCore {
+    fn kind(&self) -> crate::device::DeviceKind {
+        self.selected_device().kind
+    }
+
+    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
+        match action {
+            DeviceAction::Vibrate { level } => {
+                self.vibrate_inner(level as i64, true).map(|_| ())
+            }
+            DeviceAction::Wave { steps, loop_ } => {
+                self.start_wave_steps_inner(steps, loop_, true).map(|_| ())
+            }
+            DeviceAction::Stop => self.stop().map(|_| ()),
+            DeviceAction::SetPreset { mode } => self.set_mode(mode as i64).map(|_| ()),
+            DeviceAction::SetHeat { on } => self.set_heat(on).map(|_| ()),
+        }
+    }
+
     fn capabilities(&self) -> DeviceCapabilities {
         ControlCore::capabilities(self)
     }
@@ -715,6 +796,7 @@ impl ControlMachine {
                     st.intensity = Some(0);
                     st.mode = None;
                     st.suppress_preset_mode = false;
+                    st.ai_controlled = false;
                 });
                 self.sync_foreground_service();
                 true
@@ -746,6 +828,7 @@ impl ControlMachine {
         self.update_state(|st| {
             st.phase = "disconnected".into();
             st.error = Some(msg);
+            st.ai_controlled = false;
         });
         self.sync_foreground_service();
     }
@@ -774,7 +857,24 @@ impl ControlMachine {
                 };
                 self.guard(res).await;
             }
+            self.update_state(|st| {
+                st.intensity = Some(0);
+                st.running = Some(false);
+                st.mode = None;
+                st.suppress_preset_mode = false;
+                st.ai_controlled = false;
+            });
         }
+    }
+
+    fn mark_stopped(&self) {
+        self.update_state(|st| {
+            st.intensity = Some(0);
+            st.running = Some(false);
+            st.mode = None;
+            st.suppress_preset_mode = false;
+            st.ai_controlled = false;
+        });
     }
 
     fn publish_wave(&mut self, now: Instant) {
@@ -848,6 +948,8 @@ impl ControlMachine {
         if self.wave.active() {
             if sound_on {
                 self.wave.stop();
+                self.last_sent = None;
+                self.mark_stopped();
             } else {
                 let (step, alive) = self.wave.tick(now);
                 let res = if let Some(link) = self.link.as_mut() {
@@ -863,6 +965,10 @@ impl ControlMachine {
                     Ok(())
                 };
                 self.guard(res).await;
+                if !alive && self.connected {
+                    self.last_sent = None;
+                    self.mark_stopped();
+                }
             }
         }
 
@@ -941,6 +1047,7 @@ impl ControlMachine {
                     st.intensity = Some(0);
                     st.mode = None;
                     st.suppress_preset_mode = false;
+                    st.ai_controlled = false;
                 });
                 self.publish_wave(Instant::now());
                 self.sync_foreground_service();
@@ -1015,6 +1122,7 @@ impl ControlMachine {
                         st.running = Some(false);
                         st.mode = None;
                         st.suppress_preset_mode = false;
+                        st.ai_controlled = false;
                     }
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,
@@ -1032,6 +1140,7 @@ impl ControlMachine {
                         st.running = Some(false);
                         st.mode = None;
                         st.suppress_preset_mode = false;
+                        st.ai_controlled = false;
                     }
                     let res = match self.link.as_mut() {
                         Some(link) => link.stop().await,

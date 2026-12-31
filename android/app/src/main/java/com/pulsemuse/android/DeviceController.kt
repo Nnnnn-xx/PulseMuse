@@ -17,10 +17,14 @@ import com.pulsemuse.core.ServiceSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+
+private const val MAX_WAVE_STEP_SECONDS = 3600.0
 
 data class WaveStepSpec(
     val strength: Double,
@@ -97,6 +101,7 @@ data class ControlUiState(
     val soundDb: Double = -120.0,
     val soundRunning: Boolean = false,
     val sensitivity: Int = 50,
+    val aiControlled: Boolean = false,
 )
 
 /** Compose state holder for BLE scan/select/connect, manual intensity and stop. */
@@ -122,6 +127,9 @@ class DeviceController(
 
     var servicePortText by mutableStateOf("8765")
         private set
+
+    @Volatile
+    private var closed = false
 
     var serviceListenChoice by mutableStateOf("127.0.0.1")
         private set
@@ -228,6 +236,7 @@ class DeviceController(
                 soundLevel = snapshot.soundLevel,
                 soundDb = snapshot.soundDb,
                 soundRunning = snapshot.soundRunning,
+                aiControlled = snapshot.aiControlled,
             )
             if (wasConnected && !next.connected && next.error != null) {
                 disconnectNotice = "设备连接已断开，请重新连接"
@@ -365,14 +374,22 @@ class DeviceController(
     }
 
     fun onSoundConsent(result: SoundConsentResult) {
+        if (closed) return
         if (result.resultCode != Activity.RESULT_OK || result.data == null) {
             state = state.copy(soundError = "未授权系统音频采集")
             return
         }
         scope.launch {
-            val prepared = withContext(ioDispatcher) {
-                soundCapture.prepare(result.resultCode, result.data)
+            val prepared = withContext(NonCancellable + ioDispatcher) {
+                val ok = soundCapture.prepare(result.resultCode, result.data)
+                if (closed) {
+                    soundCapture.release()
+                    false
+                } else {
+                    ok
+                }
             }
+            if (closed) return@launch
             if (!prepared) {
                 state = state.copy(
                     soundError = soundCapture.lastError ?: "系统音频采集不可用",
@@ -380,11 +397,21 @@ class DeviceController(
                 return@launch
             }
             try {
+                if (closed) {
+                    withContext(NonCancellable + ioDispatcher) { soundCapture.release() }
+                    return@launch
+                }
                 bridge.setSound(true)
+                if (closed) {
+                    withContext(NonCancellable + ioDispatcher) { soundCapture.release() }
+                    return@launch
+                }
                 state = state.copy(soundOn = true, soundError = null)
             } catch (e: Exception) {
-                withContext(ioDispatcher) { soundCapture.release() }
-                state = state.copy(soundError = errorMessage(e, "开启声音共鸣失败"))
+                withContext(NonCancellable + ioDispatcher) { soundCapture.release() }
+                if (!closed) {
+                    state = state.copy(soundError = errorMessage(e, "开启声音共鸣失败"))
+                }
             }
         }
     }
@@ -440,6 +467,10 @@ class DeviceController(
         }
         if (!seconds.isFinite() || seconds <= 0.0) {
             state = state.copy(actionError = "时长必须大于 0 秒")
+            return
+        }
+        if (seconds > MAX_WAVE_STEP_SECONDS) {
+            state = state.copy(actionError = "单个步骤时长不能超过 3600 秒")
             return
         }
         state = state.copy(
@@ -502,10 +533,13 @@ class DeviceController(
         return "${current.selectedName}$wave$battery"
     }
 
-     fun shutdown() {
-         bridge.shutdown()
-         soundCapture.release()
-     }
+    fun shutdown() {
+        if (closed) return
+        closed = true
+        scope.cancel()
+        bridge.shutdown()
+        soundCapture.release()
+    }
 
     private fun errorMessage(error: Throwable, fallback: String): String = when (error) {
         is BleException.PermissionDenied -> "缺少蓝牙权限"

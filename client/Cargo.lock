@@ -2686,6 +2686,7 @@ dependencies = [
  "tiny_http",
  "tokio",
  "uniffi",
+ "webpki-root-certs",
 ]
 
 [[package]]

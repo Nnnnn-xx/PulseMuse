@@ -102,7 +102,7 @@ impl HttpWebDavClient {
         }
         crate::util::validate_transport_url(base, "WebDAV 地址")?;
         crate::model_client::ensure_tls_provider();
-        let client = reqwest::Client::builder()
+        let client = crate::model_client::http_client_builder()
             .timeout(Duration::from_secs(30))
             .redirect(reqwest::redirect::Policy::none())
             .build()

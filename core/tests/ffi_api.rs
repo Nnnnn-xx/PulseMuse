@@ -2,8 +2,9 @@ use std::path::PathBuf;
 
 use pulsemuse_core::ffi::{
     config_path, core_version, load_config_json, read_prompt_settings, read_sync_settings,
-    read_theme, save_skill, save_sync_settings, save_system_prompt, set_theme, sync_now,
-    test_webdav_connection, update_config_json, AiCore, AiEventListener, AppTheme, CoreError,
+    read_theme, reset_device_skill, save_device_skill, save_skill, save_sync_settings,
+    save_system_prompt, set_theme, sync_now, test_webdav_connection, update_config_json, AiCore,
+    AiEventListener, AppTheme, CoreError,
 };
 use pulsemuse_core::sync::{SyncItems, SyncSettings};
 
@@ -111,11 +112,29 @@ fn ffi_sync_settings_and_prompt_settings_round_trip() {
     let prompts = read_prompt_settings(data_dir.clone());
     assert_eq!(prompts.skill, prompts.default_skill);
     assert_eq!(prompts.system_prompt, prompts.default_system_prompt);
+    assert_eq!(prompts.active_device_kind, "tfrock");
+    assert_eq!(prompts.device_skills.len(), 1);
+    assert_eq!(prompts.device_skills[0].kind, "tfrock");
+    assert!(prompts.device_skills[0].active);
+    assert_eq!(prompts.device_skills[0].skill, prompts.device_skills[0].default_skill);
 
     save_skill(data_dir.clone(), "共享规则".to_string(), "设备规则".to_string()).unwrap();
     let prompts = read_prompt_settings(data_dir.clone());
     assert_eq!(prompts.shared_skill, "共享规则");
     assert_eq!(prompts.skill, "设备规则");
+    assert_eq!(prompts.device_skills[0].skill, "设备规则");
+
+    save_device_skill(data_dir.clone(), "tfrock".into(), "单独保存".into()).unwrap();
+    assert_eq!(
+        read_prompt_settings(data_dir.clone()).device_skills[0].skill,
+        "单独保存"
+    );
+    assert!(save_device_skill(data_dir.clone(), "unknown".into(), "x".into()).is_err());
+    reset_device_skill(data_dir.clone(), "tfrock".into()).unwrap();
+    assert_eq!(
+        read_prompt_settings(data_dir.clone()).device_skills[0].skill,
+        read_prompt_settings(data_dir.clone()).default_skill
+    );
 
     save_system_prompt(data_dir.clone(), "自定义系统提示".to_string()).unwrap();
     assert_eq!(

@@ -299,6 +299,62 @@ fn both_modified_keeps_local_and_saves_remote_conflict_copy() {
 }
 
 #[test]
+fn device_skills_reset_propagates_through_sync() {
+    let a = TempDir::new("device-skill-a");
+    let b = TempDir::new("device-skill-b");
+    let dav = FakeWebDav::new();
+    let s = settings(SyncItems::default());
+    write_config(
+        &a.path,
+        json!({
+            "ai": {
+                "shared_skill": "共享秘密规则",
+                "skill": "设备秘密规则",
+                "device_skills": { "future-device": "未来设备规则" }
+            }
+        }),
+    );
+    let report = sync(&a.path, &dav, "pw", &s);
+    assert!(report.pushed.iter().any(|item| item == "skill"), "{report:?}");
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.pulled.iter().any(|item| item == "skill"), "{report:?}");
+    assert_eq!(
+        read_config(&b.path)["ai"]["device_skills"]["future-device"],
+        "未来设备规则"
+    );
+
+    write_config(
+        &a.path,
+        json!({
+            "ai": {
+                "shared_skill": "共享秘密规则",
+                "skill": "设备秘密规则",
+                "device_skills": { "future-device": "" }
+            }
+        }),
+    );
+    let report = sync(&a.path, &dav, "pw", &s);
+    assert!(report.pushed.iter().any(|item| item == "skill"), "{report:?}");
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(report.pulled.iter().any(|item| item == "skill"), "{report:?}");
+    assert_eq!(
+        read_config(&b.path)["ai"]["device_skills"]["future-device"],
+        ""
+    );
+
+    let report = sync(&a.path, &dav, "pw", &s);
+    assert!(
+        report.pushed.is_empty() && report.pulled.is_empty(),
+        "{report:?}"
+    );
+    let report = sync(&b.path, &dav, "pw", &s);
+    assert!(
+        report.pushed.is_empty() && report.pulled.is_empty(),
+        "{report:?}"
+    );
+}
+
+#[test]
 fn deletion_propagates_when_other_side_unchanged() {
     let a = TempDir::new("a");
     let b = TempDir::new("b");
@@ -1065,8 +1121,15 @@ fn seed_session(conn: &Connection, name: &str) -> (i64, String) {
     )
     .unwrap();
     pulsemuse_core::sessions::insert_message(conn, session_id, "user", "你好").unwrap();
-    pulsemuse_core::sessions::insert_message_with_control(conn, session_id, "assistant", "回应", true)
-        .unwrap();
+    pulsemuse_core::sessions::insert_message_with_control(
+        conn,
+        session_id,
+        "assistant",
+        "回应",
+        true,
+        &[serde_json::json!({"ok": true, "action": "vibrate", "level": 30})],
+    )
+    .unwrap();
     conn.execute(
         "INSERT INTO memory_rows (session_id, table_id, row_id, data, updated_at)
          VALUES (?1, 'global_data', 1, ?2, 100)",
@@ -1146,6 +1209,7 @@ fn session_records_sync_metadata_messages_memory_and_embedded_snapshots() {
     assert_eq!(content["worldbook"]["content"], "世界内容S");
     assert_eq!(content["user_card"]["content"], "主角内容S");
     assert_eq!(content["messages"].as_array().unwrap().len(), 3);
+    assert_eq!(content["messages"][2]["control"][0]["action"], "vibrate");
     assert_eq!(content["memory"]["rows"][0]["data"]["location"], "港口");
 
     let report = sync(&b.path, &dav, "pw", &s);
@@ -1160,6 +1224,10 @@ fn session_records_sync_metadata_messages_memory_and_embedded_snapshots() {
     assert_eq!(messages.len(), 3);
     assert!(messages[0].is_opening);
     assert!(messages[2].has_control);
+    let control: serde_json::Value =
+        serde_json::from_str(&messages[2].control).unwrap();
+    assert_eq!(control[0]["action"], "vibrate");
+    assert_eq!(control[0]["level"], 30);
     let rows = pulsemuse_core::memory::rows_value(&conn_b, session_id, "global_data").unwrap();
     assert_eq!(rows["rows"][0]["location"], "港口");
     let def = pulsemuse_core::memory::table_def("global_data").unwrap();

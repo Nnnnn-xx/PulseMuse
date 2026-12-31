@@ -28,6 +28,8 @@ pub struct MessageSnapshot {
     pub is_opening: bool,
     #[serde(default)]
     pub has_control: bool,
+    #[serde(default)]
+    pub control: Vec<Value>,
     pub created_at: i64,
 }
 
@@ -148,17 +150,21 @@ fn ensure_card_snapshot(
 
 fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageSnapshot>, String> {
     conn.prepare(
-        "SELECT role, content, is_opening, has_control, created_at
+        "SELECT role, content, is_opening, has_control, control, created_at
          FROM messages WHERE session_id = ?1 ORDER BY id ASC",
     )
     .and_then(|mut stmt| {
         stmt.query_map([session_id], |row| {
+            let control_text: String = row.get(4)?;
+            let control =
+                serde_json::from_str::<Vec<Value>>(&control_text).unwrap_or_default();
             Ok(MessageSnapshot {
                 role: row.get(0)?,
                 content: row.get(1)?,
                 is_opening: row.get::<_, i64>(2)? != 0,
                 has_control: row.get::<_, i64>(3)? != 0,
-                created_at: row.get(4)?,
+                control,
+                created_at: row.get(5)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -542,15 +548,17 @@ pub fn apply_session_record(conn: &Connection, record: &SessionRecord) -> Result
     }
 
     for message in &record.messages {
+        let control = serde_json::to_string(&message.control).unwrap_or_else(|_| "[]".into());
         tx.execute(
-            "INSERT INTO messages (session_id, role, content, is_opening, has_control, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            "INSERT INTO messages (session_id, role, content, is_opening, has_control, control, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
             params![
                 session_id,
                 message.role,
                 message.content,
                 if message.is_opening { 1 } else { 0 },
                 if message.has_control { 1 } else { 0 },
+                control,
                 message.created_at
             ],
         )

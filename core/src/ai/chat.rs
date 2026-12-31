@@ -68,12 +68,14 @@ impl AiService {
         keyword_input: Option<&str>,
     ) -> Result<Value, String> {
         let session = self.session_context(session_id)?;
+        let user_name = session.user_card_name.clone().unwrap_or_default();
         let shared_skill = read_shared_skill(&self.inner.config_path);
-        let skill = read_skill(&self.inner.config_path);
+        let skill = self.active_device_skill();
         let parts = self.resolve_prompt_parts(&session, &shared_skill, &skill);
         let worldbook = parts.worldbook.as_deref().unwrap_or_default();
-        let memory_rules = self.memory_rules_prompt();
-        let conflict_rules = memory::MEMORY_CONFLICT_RULES;
+        let memory_rules = substitute_user_placeholders(&self.memory_rules_prompt(), &user_name);
+        let conflict_rules =
+            substitute_user_placeholders(memory::MEMORY_CONFLICT_RULES, &user_name);
         let conversation_text = window
             .iter()
             .map(|message| message.content.as_str())
@@ -92,6 +94,7 @@ impl AiService {
             ensure_session_exists(&conn, session_id)?;
             memory::injection_text_for_session(&conn, session_id, &keyword_context, &order)?
         };
+        let memory_injection = substitute_user_placeholders(&memory_injection, &user_name);
         let tools = main_tool_definitions(self.control_limits());
         let tools_text = serde_json::to_string(&tools).unwrap_or_default();
 
@@ -111,7 +114,7 @@ impl AiService {
         push_segment("persona", "人设", &parts.persona);
         push_segment("worldbook", "世界书", worldbook);
         push_segment("table_rules", "表规则", &memory_rules);
-        push_segment("conflict_rules", "记忆表使用说明", conflict_rules);
+        push_segment("conflict_rules", "记忆表使用说明", &conflict_rules);
         push_segment("memory_injection", "注入记忆表", &memory_injection);
         push_segment("messages", "最近消息", &conversation_text);
         push_segment("tools", "工具定义", &tools_text);
@@ -231,7 +234,11 @@ impl AiService {
         let cfg = &role.config;
         let shared_skill = read_shared_skill(&self.inner.config_path);
         let parts = self.resolve_prompt_parts(context, &shared_skill, skill);
-        let memory_rules = self.memory_rules_prompt();
+        let user_name = context.user_card_name.clone().unwrap_or_default();
+        let memory_rules = substitute_user_placeholders(&self.memory_rules_prompt(), &user_name);
+        let memory_injection = substitute_user_placeholders(memory_injection, &user_name);
+        let conflict_rules =
+            substitute_user_placeholders(memory::MEMORY_CONFLICT_RULES, &user_name);
         let mut messages = vec![ChatMessage::system(build_system_prompt(
             &SystemPromptParts {
                 system_prompt: Some(&parts.system_prompt),
@@ -241,8 +248,8 @@ impl AiService {
                 persona: &parts.persona,
                 worldbook: parts.worldbook.as_deref(),
                 memory_rules: Some(&memory_rules),
-                memory_injection: Some(memory_injection),
-                memory_conflict_rules: Some(memory::MEMORY_CONFLICT_RULES),
+                memory_injection: Some(&memory_injection),
+                memory_conflict_rules: Some(&conflict_rules),
             },
         ))];
         let conversation: Vec<ChatMessage> = history
@@ -287,7 +294,7 @@ impl AiService {
         session_id: i64,
         request_id: &str,
         call: &ToolCall,
-        control_triggered: &mut bool,
+        controls: &mut Vec<Value>,
     ) -> String {
         let result = parse_tool_arguments(&call.function.arguments).and_then(|args| {
             if memory::is_memory_read_tool(&call.function.name) {
@@ -300,7 +307,9 @@ impl AiService {
                     &args,
                     self.control_limits(),
                 )?;
-                *control_triggered = true;
+                if call.function.name != "stop" {
+                    controls.push(value.clone());
+                }
                 self.inner.events.emit(AiEvent::ControlApplied {
                     session_id,
                     request_id: request_id.to_string(),
@@ -335,7 +344,7 @@ impl AiService {
         cancel: Arc<AtomicBool>,
     ) -> Result<ToolLoopOutcome, String> {
         let cfg = &role.config;
-        let skill = read_skill(&self.inner.config_path);
+        let skill = self.active_device_skill();
         let conversation: Vec<ChatMessage> = history
             .iter()
             .map(|row| ChatMessage::new(row.role.clone(), row.content.clone()))
@@ -358,7 +367,7 @@ impl AiService {
         let mut messages = base.messages;
         let mut accumulated = String::new();
         let mut rounds = 0usize;
-        let mut control_triggered = false;
+        let mut controls: Vec<Value> = Vec::new();
 
         loop {
             if cancel.load(Ordering::SeqCst) {
@@ -369,7 +378,8 @@ impl AiService {
                         ..Default::default()
                     },
                     pending_controls: Vec::new(),
-                    control_triggered,
+                    control_triggered: !controls.is_empty(),
+                    controls: controls.clone(),
                 });
             }
             let request = ChatRequest {
@@ -392,7 +402,8 @@ impl AiService {
                         tool_calls: Vec::new(),
                     },
                     pending_controls: Vec::new(),
-                    control_triggered,
+                    control_triggered: !controls.is_empty(),
+                    controls: controls.clone(),
                 });
             }
             if result.tool_calls.is_empty() {
@@ -404,7 +415,8 @@ impl AiService {
                         tool_calls: Vec::new(),
                     },
                     pending_controls: Vec::new(),
-                    control_triggered,
+                    control_triggered: !controls.is_empty(),
+                    controls: controls.clone(),
                 });
             }
             rounds += 1;
@@ -421,7 +433,8 @@ impl AiService {
                         ..Default::default()
                     },
                     pending_controls: Vec::new(),
-                    control_triggered,
+                    control_triggered: !controls.is_empty(),
+                    controls: controls.clone(),
                 });
             }
             messages.push(ChatMessage {
@@ -439,11 +452,12 @@ impl AiService {
                             ..Default::default()
                         },
                         pending_controls: Vec::new(),
-                        control_triggered,
+                        control_triggered: !controls.is_empty(),
+                        controls: controls.clone(),
                     });
                 }
                 let tool_content =
-                    self.execute_tool_call(session_id, request_id, call, &mut control_triggered);
+                    self.execute_tool_call(session_id, request_id, call, &mut controls);
                 messages.push(ChatMessage {
                     role: "tool".into(),
                     content: tool_content,
@@ -551,6 +565,7 @@ impl AiService {
                         "assistant",
                         &partial,
                         outcome.control_triggered,
+                        &outcome.controls,
                     ) {
                         Ok(id) => Some(id),
                         Err(err) => return finish_error(err),
@@ -576,6 +591,7 @@ impl AiService {
                     "assistant",
                     &result.content,
                     outcome.control_triggered,
+                    &outcome.controls,
                 ) {
                     Ok(id) => id,
                     Err(err) => return finish_error(err),
@@ -670,9 +686,11 @@ impl AiService {
                 if let Err(err) = self.update_message_content(old_message.id, &partial) {
                     return finish_error(err);
                 }
-                if let Err(err) =
-                    self.update_message_control(old_message.id, outcome.control_triggered)
-                {
+                if let Err(err) = self.update_message_control(
+                    old_message.id,
+                    outcome.control_triggered,
+                    &outcome.controls,
+                ) {
                     return finish_error(err);
                 }
                 self.end_generation(session_id, token);
@@ -691,9 +709,11 @@ impl AiService {
                 if let Err(err) = self.update_message_content(old_message.id, &result.content) {
                     return finish_error(err);
                 }
-                if let Err(err) =
-                    self.update_message_control(old_message.id, outcome.control_triggered)
-                {
+                if let Err(err) = self.update_message_control(
+                    old_message.id,
+                    outcome.control_triggered,
+                    &outcome.controls,
+                ) {
                     return finish_error(err);
                 }
                 self.store_pending_controls(session_id, &request_id, outcome.pending_controls);

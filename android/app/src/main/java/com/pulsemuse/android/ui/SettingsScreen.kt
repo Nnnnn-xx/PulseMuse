@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -25,13 +26,17 @@ import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +50,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.AppState
 import com.pulsemuse.core.AppTheme
+import com.pulsemuse.core.DeviceSkillSetting
 
 enum class SettingsGroupKey {
     GENERAL,
@@ -52,7 +58,6 @@ enum class SettingsGroupKey {
     DIALOG_MEMORY,
     WEBDAV,
     CONTENT,
-    DEVICE,
     ABOUT,
 }
 
@@ -68,7 +73,6 @@ val SETTINGS_GROUPS = listOf(
     SettingsGroup(SettingsGroupKey.DIALOG_MEMORY, "对话与记忆", "上下文与记忆、系统提示词、共享控制规则、控制规则"),
     SettingsGroup(SettingsGroupKey.WEBDAV, "同步", "WebDAV 同步"),
     SettingsGroup(SettingsGroupKey.CONTENT, "内容", "主角卡、人设、世界书与 AI 写卡"),
-    SettingsGroup(SettingsGroupKey.DEVICE, "设备", "设备状态栏"),
     SettingsGroup(SettingsGroupKey.ABOUT, "关于", "版本与应用私有目录"),
 )
 
@@ -81,6 +85,7 @@ private val THEME_OPTIONS = listOf(
 @Composable
 fun SettingsScreen(state: AppState) {
     val colors = pulseColors
+    LaunchedEffect(Unit) { state.refreshPromptSettings() }
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -154,7 +159,6 @@ private fun SettingsGroupCard(group: SettingsGroup, state: AppState) {
                             RoleLibrarySection(state.ai)
                         }
                     }
-                    SettingsGroupKey.DEVICE -> DeviceStatusSettings(state)
                     SettingsGroupKey.ABOUT -> AboutDetails(state)
                 }
             }
@@ -517,17 +521,38 @@ private fun SharedSkillSettings(state: AppState) {
 @Composable
 private fun ControlSkillSettings(state: AppState) {
     val colors = pulseColors
-    var skill by remember(state.promptSettings) {
-        mutableStateOf(state.promptSettings.skill)
+    val settings = state.promptSettings
+    val devices = settings.deviceSkills.ifEmpty {
+        listOf(
+            DeviceSkillSetting(
+                kind = settings.activeDeviceKind.ifBlank { "tfrock" },
+                name = "TF-ROCK",
+                skill = settings.skill,
+                defaultSkill = settings.defaultSkill,
+                active = true,
+            ),
+        )
     }
-    var minLevel by remember(state.promptSettings) {
-        mutableStateOf(state.promptSettings.minVibrateLevel.toString())
+    var selectedKind by remember(settings.activeDeviceKind) {
+        mutableStateOf(
+            settings.activeDeviceKind.takeIf { kind -> devices.any { it.kind == kind } }
+                ?: devices.first().kind,
+        )
     }
-    var minSeconds by remember(state.promptSettings) {
-        mutableStateOf(state.promptSettings.minVibrateSeconds.toString())
+    val selectedDevice = devices.firstOrNull { it.kind == selectedKind } ?: devices.first()
+    var skill by remember(selectedKind, settings) {
+        mutableStateOf(selectedDevice.skill)
     }
-    var heartbeatLevel by remember(state.promptSettings) {
-        mutableStateOf(state.promptSettings.heartbeatLevel.toString())
+    var menuOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    var minLevel by remember(settings) {
+        mutableStateOf(settings.minVibrateLevel.toString())
+    }
+    var minSeconds by remember(settings) {
+        mutableStateOf(settings.minVibrateSeconds.toString())
+    }
+    var heartbeatLevel by remember(settings) {
+        mutableStateOf(settings.heartbeatLevel.toString())
     }
     Column(
         modifier = Modifier.padding(top = 12.dp),
@@ -535,6 +560,7 @@ private fun ControlSkillSettings(state: AppState) {
     ) {
         Text(
             "修改后需点击对应保存按钮才会生效。安全下限：最小震动等级不低于 10，最小时长不低于 5 秒；" +
+                "设备控制规则按设备类型分别保存，每轮主对话会按当前连接的设备类型注入对应规则；" +
                 "开启同步后 WebDAV 上的 Skill / 系统提示词会覆盖本地内容。",
             style = MaterialTheme.typography.bodySmall,
             color = colors.muted,
@@ -575,6 +601,95 @@ private fun ControlSkillSettings(state: AppState) {
             },
             modifier = Modifier.testTag("save-control-limits"),
         ) { Text("保存控制限制") }
+        Text(
+            "设备控制规则（Skill）",
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.fg,
+        )
+        Box(modifier = Modifier.fillMaxWidth()) {
+            PulseButton(
+                onClick = {
+                    query = ""
+                    menuOpen = true
+                },
+                modifier = Modifier.fillMaxWidth().testTag("device-skill-picker"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(selectedDevice.name, modifier = Modifier.weight(1f))
+                    if (selectedDevice.active) {
+                        Text(
+                            "当前设备",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                        )
+                    }
+                    Text("▾")
+                }
+            }
+            DropdownMenu(
+                expanded = menuOpen,
+                onDismissRequest = { menuOpen = false },
+                modifier = Modifier.widthIn(min = 260.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("搜索设备") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .widthIn(min = 240.dp)
+                        .testTag("device-skill-search"),
+                )
+                val filtered = devices.filter { device ->
+                    val text = query.trim()
+                    text.isBlank() ||
+                        device.name.contains(text, ignoreCase = true) ||
+                        device.kind.contains(text, ignoreCase = true)
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        "没有匹配的设备",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                filtered.forEach { device ->
+                    DropdownMenuItem(
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(device.name)
+                                Text(
+                                    device.kind,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.muted,
+                                )
+                                if (device.active) {
+                                    Text(
+                                        "当前设备",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.accent,
+                                    )
+                                }
+                            }
+                        },
+                        onClick = {
+                            selectedKind = device.kind
+                            menuOpen = false
+                        },
+                        modifier = Modifier.testTag("device-skill-option-${device.kind}"),
+                    )
+                }
+            }
+        }
         OutlinedTextField(
             value = skill,
             onValueChange = { skill = it },
@@ -583,13 +698,15 @@ private fun ControlSkillSettings(state: AppState) {
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PulseButton(
-                onClick = { state.saveDeviceSkill(skill) },
+                onClick = { state.saveDeviceSkill(selectedKind, skill) },
                 modifier = Modifier.testTag("save-device-skill"),
             ) { Text("保存设备控制规则") }
             PulseButton(
                 onClick = {
-                    state.resetDeviceSkill()
-                    skill = state.promptSettings.skill
+                    state.resetDeviceSkill(selectedKind)
+                    skill = state.promptSettings.deviceSkills
+                        .firstOrNull { it.kind == selectedKind }?.skill
+                        ?: ""
                 },
                 modifier = Modifier.testTag("reset-device-skill"),
             ) { Text("恢复默认") }
@@ -630,48 +747,6 @@ private fun SystemPromptSettings(state: AppState) {
                 },
                 modifier = Modifier.testTag("reset-system-prompt"),
             ) { Text("恢复默认") }
-        }
-    }
-}
-
-@Composable
-private fun DeviceStatusSettings(state: AppState) {
-    val colors = pulseColors
-    val device = state.device.state
-    Column(
-        modifier = Modifier.padding(top = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("设备状态栏", style = MaterialTheme.typography.labelLarge)
-        Text(
-            "AI 对话页输入框上方始终显示当前强度、波形、倒计时与记忆表，点击可展开完整状态栏。",
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.muted,
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("连接状态", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-            Text(
-                phaseLabel(device.phase) +
-                    (device.battery?.let { " · 电量 $it%" } ?: ""),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (device.connected) colors.ok else colors.muted,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("心跳", style = MaterialTheme.typography.bodySmall, color = colors.muted)
-            Text(
-                if (state.heartbeatOn) "已开启" else "未开启",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (state.heartbeatOn) colors.accent else colors.muted,
-            )
         }
     }
 }

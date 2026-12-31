@@ -89,12 +89,28 @@ data class AiSnapshot(
     val contextBudget: Long = 500000,
 )
 
+data class AiControlStep(
+    val strength: Double,
+    val seconds: Double,
+)
+
+data class AiControlRecord(
+    val action: String,
+    val ok: Boolean = true,
+    val level: Int? = null,
+    val seconds: Double? = null,
+    val loop: Boolean = false,
+    val steps: List<AiControlStep> = emptyList(),
+    val error: String? = null,
+)
+
 data class ChatMessage(
     val id: Long,
     val role: String,
     val content: String,
     val isOpening: Boolean,
     val hasControl: Boolean,
+    val controls: List<AiControlRecord> = emptyList(),
 )
 
 data class MemoryColumn(
@@ -165,6 +181,12 @@ private fun JSONArray?.objects(): List<JSONObject> {
 
 private fun JSONObject.optLongOrNull(key: String): Long? =
     if (isNull(key)) null else optLong(key)
+
+private fun JSONObject.optIntOrNull(key: String): Int? =
+    if (isNull(key)) null else optInt(key)
+
+private fun JSONObject.optDoubleOrNull(key: String): Double? =
+    if (isNull(key)) null else optDouble(key)
 
 private fun JSONObject.optStringOrEmpty(key: String): String =
     if (isNull(key)) "" else optString(key)
@@ -249,21 +271,42 @@ internal fun parseAiSnapshot(json: String): AiSnapshot {
     )
 }
 
+internal fun parseControlRecord(obj: JSONObject, fallbackAction: String = ""): AiControlRecord? {
+    val action = obj.optStringOrEmpty("action").ifBlank { fallbackAction }
+    if (action.isBlank() || action == "stop") return null
+    return AiControlRecord(
+        action = action,
+        ok = obj.optBoolean("ok", true),
+        level = obj.optIntOrNull("level"),
+        seconds = obj.optDoubleOrNull("seconds"),
+        loop = obj.optBoolean("loop", false),
+        steps = obj.optJSONArray("step_list").objects().map { step ->
+            AiControlStep(
+                strength = step.optDouble("strength", 0.0),
+                seconds = step.optDouble("seconds", 0.0),
+            )
+        },
+        error = if (obj.isNull("error")) null else obj.optStringOrEmpty("error"),
+    )
+}
+
 internal fun parseMessages(json: String): List<ChatMessage> {
     val root = JSONObject(json)
     return root.optJSONArray("messages").objects().map { obj ->
+        val rawControl = obj.optJSONArray("control")
+        val controls = rawControl.objects().mapNotNull { parseControlRecord(it) }
+        val legacyEmpty = rawControl == null || rawControl.length() == 0
         ChatMessage(
             id = obj.getLong("id"),
             role = obj.optStringOrEmpty("role"),
             content = obj.optStringOrEmpty("content"),
             isOpening = obj.optBoolean("is_opening", false),
-            hasControl = obj.optBoolean("has_control", false),
+            hasControl = obj.optBoolean("has_control", false) &&
+                (controls.isNotEmpty() || legacyEmpty),
+            controls = controls,
         )
     }
 }
-
-private fun JSONObject.optIntOrNull(key: String): Int? =
-    if (isNull(key)) null else optInt(key)
 
 private fun cellText(value: Any?): String = when (value) {
     null, JSONObject.NULL -> ""
@@ -372,6 +415,8 @@ class AiState(
         private set
     var streamingText by mutableStateOf<String?>(null)
     var streamingControl by mutableStateOf(false)
+        private set
+    var streamingControls by mutableStateOf<List<AiControlRecord>>(emptyList())
         private set
     var isStreaming by mutableStateOf(false)
         private set
@@ -961,6 +1006,7 @@ class AiState(
         isStreaming = true
         streamingText = ""
         streamingControl = false
+        streamingControls = emptyList()
         chatError = null
         val requestId = "android-${System.currentTimeMillis()}-${requestCounter++}"
         activeRequestId = requestId
@@ -980,6 +1026,7 @@ class AiState(
         } finally {
             activeRequestId = null
             streamingControl = false
+            streamingControls = emptyList()
             isStreaming = false
         }
     }
@@ -1024,7 +1071,14 @@ class AiState(
                         activeRequestId != null &&
                         event.optString("request_id") == activeRequestId
                     ) {
-                        streamingControl = true
+                        val result = event.optJSONObject("result")
+                        if (result != null && result.optBoolean("ok", true)) {
+                            val record = parseControlRecord(result, event.optStringOrEmpty("action"))
+                            if (record != null) {
+                                streamingControl = true
+                                streamingControls = streamingControls + record
+                            }
+                        }
                     }
                 }
                 "error" -> {

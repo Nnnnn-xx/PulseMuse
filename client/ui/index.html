@@ -81,7 +81,7 @@
               </div>
               <div class="dash-stats">
                 <div class="dash-stat"><span>强度</span><strong id="dashLevel">--</strong></div>
-                <div class="dash-stat"><span>进度</span><strong id="dashRemaining">--</strong></div>
+                <div class="dash-stat"><span>剩余时间</span><strong id="dashRemaining">--</strong></div>
                 <div class="dash-stat"><span>模式</span><strong id="dashMode">待机</strong></div>
                 <div class="dash-stat"><span>循环</span><strong id="dashLoop">关</strong></div>
               </div>
@@ -103,8 +103,8 @@
                 </label>
               </div>
               <div class="dash-countdown">
-                <span class="dash-countdown-label">剩余时间</span>
-                <strong id="dashCountdown">--</strong>
+                <span class="dash-countdown-label">进度</span>
+                <strong id="dashProgress">--</strong>
               </div>
               <div class="dash-actions">
                 <button type="button" class="btn btn-primary" id="dashStopBtn" disabled>启动</button>
@@ -510,7 +510,6 @@
             </div>
             <div class="ai-composer-actions">
               <button type="button" class="btn" id="aiHeartbeatBtn" disabled>启动心跳</button>
-              <span class="ai-memory-status" id="aiHeartbeatStatus" role="status" aria-live="polite"></span>
               <button type="button" class="btn" id="aiRegenerateBtn" disabled hidden>重新生成</button>
               <button type="button" class="btn btn-danger" id="aiStopBtn" hidden>停止生成</button>
               <button type="button" class="btn btn-primary" id="aiSendBtn" disabled>发送</button>
@@ -534,7 +533,10 @@
                   <span class="ai-hud-context" id="aiHudContext">地点 -- · 时间 --</span>
                 </div>
                 <div class="ai-hud-head-right">
-                  <span class="ai-hud-countdown" id="aiHudCountdown">--</span>
+                  <span class="ai-hud-progress">
+                    <span class="ai-hud-progress-label">进度</span>
+                    <strong id="aiHudProgress">--</strong>
+                  </span>
                   <button type="button" class="ai-hud-stop" id="aiHudStopBtn">停止</button>
                 </div>
               </div>
@@ -543,7 +545,7 @@
               </div>
               <div class="ai-hud-stats">
                 <div class="ai-hud-stat"><span>强度</span><strong id="aiHudLevel">--</strong></div>
-                <div class="ai-hud-stat"><span>时长</span><strong id="aiHudRemaining">--</strong></div>
+                <div class="ai-hud-stat"><span>剩余时间</span><strong id="aiHudRemaining">--</strong></div>
                 <div class="ai-hud-stat"><span>模式</span><strong id="aiHudMode">待机</strong></div>
                 <div class="ai-hud-stat"><span>循环</span><strong id="aiHudLoop">关</strong></div>
               </div>
@@ -862,7 +864,7 @@
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="userCards" hidden>
-          <p class="form-hint">主角卡描述用户在不同故事中的身份、名字、外貌与性格；创建会话时必选一张，人设/世界书中的 <code>{{Username}}</code> 会替换为主角卡名称。</p>
+          <p class="form-hint">主角卡描述用户在不同故事中的身份、名字、外貌与性格；创建会话时必选一张，人设/世界书中的 <code>&lt;user&gt;</code> 会替换为主角卡名称。</p>
           <div class="ai-manage-list" id="aiUserCardList"></div>
           <button type="button" class="btn btn-ghost btn-add" id="aiUserCardAdd">添加主角卡</button>
           <div class="ai-inline-editor" id="aiUserCardEditor" hidden>
@@ -984,7 +986,7 @@
         </section>
 
         <section class="ai-settings-section" data-ai-settings-panel="skill" hidden>
-          <p class="form-hint">设备控制规则（Skill）描述当前设备的工具、强度范围和时长要求，每次主对话请求都会注入；保存后对下一次请求立即生效。</p>
+          <p class="form-hint">设备控制规则（Skill）描述对应设备的工具、强度范围和时长要求；每次主对话请求会按当前连接的设备类型注入对应的规则，保存后对下一次请求立即生效。</p>
           <div class="ai-role-fields">
             <div class="form-field">
               <label class="field-label" for="aiMinVibrateLevel">最小震动等级</label>
@@ -1003,6 +1005,22 @@
           <div class="modal-actions">
             <span class="form-hint" id="aiControlLimitsSaved" hidden>已保存</span>
             <button type="button" class="btn" id="aiControlLimitsSaveBtn">保存控制限制</button>
+          </div>
+          <div class="form-field">
+            <span class="field-label" id="aiSkillDeviceLabel">选择设备</span>
+            <div class="device-skill-picker" id="aiSkillDevicePicker">
+              <button type="button" class="select device-skill-trigger" id="aiSkillDeviceTrigger" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="aiSkillDeviceLabel aiSkillDeviceName">
+                <span id="aiSkillDeviceName">TF-ROCK</span>
+                <svg class="device-skill-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="device-skill-menu" id="aiSkillDeviceMenu" hidden>
+                <span class="input-wrap device-skill-search-wrap">
+                  <input type="search" id="aiSkillDeviceSearch" placeholder="搜索设备" autocomplete="off" spellcheck="false" aria-label="搜索设备">
+                </span>
+                <div class="device-skill-options" id="aiSkillDeviceOptions" role="listbox" aria-labelledby="aiSkillDeviceLabel"></div>
+              </div>
+            </div>
+            <p class="form-hint">提示词注入时会根据当前连接的设备类型，自动选择对应设备的控制规则。</p>
           </div>
           <div class="form-field">
             <label class="field-label" for="aiSkill">控制规则（Skill）</label>
@@ -1110,6 +1128,23 @@
           <button type="button" class="btn btn-ghost" id="renameSessionCancel">取消</button>
           <button type="button" class="btn btn-primary" id="renameSessionSave">保存</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="aiControlModal" hidden>
+    <div class="modal modal-control" role="dialog" aria-modal="true" aria-labelledby="aiControlTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="aiControlTitle">设备控制指令</h2>
+          <p class="modal-subtitle">AI 在这一轮回复中发送的控制</p>
+        </div>
+        <button type="button" class="icon-btn" id="aiControlClose" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="ai-control-list" id="aiControlList"></div>
       </div>
     </div>
   </div>

@@ -1272,13 +1272,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_read_theme(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    external fun uniffi_pulsemuse_core_fn_func_reset_device_skill(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_func_reset_device_skill(`dataDir`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_reset_shared_skill(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_control_limits(`dataDir`: RustBuffer.ByValue,`minLevel`: Long,`minSeconds`: Double,`heartbeatLevel`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
-    external fun uniffi_pulsemuse_core_fn_func_save_device_skill(`dataDir`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_func_save_device_skill(`dataDir`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,`skill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_func_save_shared_skill(`dataDir`: RustBuffer.ByValue,`sharedSkill`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
@@ -1454,7 +1454,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_read_theme() and 0xFFFF) != 57347) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_func_reset_device_skill() and 0xFFFF) != 37382) {
+    if ((lib.uniffi_pulsemuse_core_checksum_func_reset_device_skill() and 0xFFFF) != 42258) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_reset_shared_skill() and 0xFFFF) != 59688) {
@@ -1463,13 +1463,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_control_limits() and 0xFFFF) != 63551) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_skill() and 0xFFFF) != 30022) {
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_device_skill() and 0xFFFF) != 643) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_shared_skill() and 0xFFFF) != 45293) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_func_save_skill() and 0xFFFF) != 27639) {
+    if ((lib.uniffi_pulsemuse_core_checksum_func_save_skill() and 0xFFFF) != 60473) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_func_save_sync_settings() and 0xFFFF) != 49854) {
@@ -1652,7 +1652,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat() and 0xFFFF) != 30218) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity() and 0xFFFF) != 45832) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity() and 0xFFFF) != 56545) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode() and 0xFFFF) != 53599) {
@@ -3550,7 +3550,7 @@ public interface AndroidControlInterface {
     
     /**
      * Set manual intensity as 0–100; mapped to the device's 0–50 level.
-     * Returns the clamped percentage applied by the core.
+     * Returns the actual percentage applied by the core (even steps only).
      */
     fun `setIntensity`(`percent`: kotlin.Long): kotlin.UByte
     
@@ -3789,7 +3789,7 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     
     /**
      * Set manual intensity as 0–100; mapped to the device's 0–50 level.
-     * Returns the clamped percentage applied by the core.
+     * Returns the actual percentage applied by the core (even steps only).
      */
     @Throws(ControlException::class)override fun `setIntensity`(`percent`: kotlin.Long): kotlin.UByte {
             return FfiConverterUByte.lift(
@@ -5737,6 +5737,8 @@ data class ControlSnapshot (
     var `soundDb`: kotlin.Double
     , 
     var `soundRunning`: kotlin.Boolean
+    , 
+    var `aiControlled`: kotlin.Boolean
     
 ){
     
@@ -5769,6 +5771,7 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterInt.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5788,7 +5791,8 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterOptionalString.allocationSize(value.`soundError`) +
             FfiConverterInt.allocationSize(value.`soundLevel`) +
             FfiConverterDouble.allocationSize(value.`soundDb`) +
-            FfiConverterBoolean.allocationSize(value.`soundRunning`)
+            FfiConverterBoolean.allocationSize(value.`soundRunning`) +
+            FfiConverterBoolean.allocationSize(value.`aiControlled`)
     )
 
     override fun write(value: ControlSnapshot, buf: ByteBuffer) {
@@ -5808,6 +5812,63 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterInt.write(value.`soundLevel`, buf)
             FfiConverterDouble.write(value.`soundDb`, buf)
             FfiConverterBoolean.write(value.`soundRunning`, buf)
+            FfiConverterBoolean.write(value.`aiControlled`, buf)
+    }
+}
+
+
+
+/**
+ * 某类设备的设备控制规则（Skill）及其内置默认值。
+ */
+data class DeviceSkillSetting (
+    var `kind`: kotlin.String
+    , 
+    var `name`: kotlin.String
+    , 
+    var `skill`: kotlin.String
+    , 
+    var `defaultSkill`: kotlin.String
+    , 
+    var `active`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDeviceSkillSetting: FfiConverterRustBuffer<DeviceSkillSetting> {
+    override fun read(buf: ByteBuffer): DeviceSkillSetting {
+        return DeviceSkillSetting(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DeviceSkillSetting) = (
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterString.allocationSize(value.`name`) +
+            FfiConverterString.allocationSize(value.`skill`) +
+            FfiConverterString.allocationSize(value.`defaultSkill`) +
+            FfiConverterBoolean.allocationSize(value.`active`)
+    )
+
+    override fun write(value: DeviceSkillSetting, buf: ByteBuffer) {
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterString.write(value.`name`, buf)
+            FfiConverterString.write(value.`skill`, buf)
+            FfiConverterString.write(value.`defaultSkill`, buf)
+            FfiConverterBoolean.write(value.`active`, buf)
     }
 }
 
@@ -5834,6 +5895,10 @@ data class PromptSettings (
     var `minVibrateSeconds`: kotlin.Double
     , 
     var `heartbeatLevel`: kotlin.Long
+    , 
+    var `activeDeviceKind`: kotlin.String
+    , 
+    var `deviceSkills`: List<DeviceSkillSetting>
     
 ){
     
@@ -5859,6 +5924,8 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterLong.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterLong.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterSequenceTypeDeviceSkillSetting.read(buf),
         )
     }
 
@@ -5871,7 +5938,9 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterString.allocationSize(value.`defaultSystemPrompt`) +
             FfiConverterLong.allocationSize(value.`minVibrateLevel`) +
             FfiConverterDouble.allocationSize(value.`minVibrateSeconds`) +
-            FfiConverterLong.allocationSize(value.`heartbeatLevel`)
+            FfiConverterLong.allocationSize(value.`heartbeatLevel`) +
+            FfiConverterString.allocationSize(value.`activeDeviceKind`) +
+            FfiConverterSequenceTypeDeviceSkillSetting.allocationSize(value.`deviceSkills`)
     )
 
     override fun write(value: PromptSettings, buf: ByteBuffer) {
@@ -5884,6 +5953,8 @@ public object FfiConverterTypePromptSettings: FfiConverterRustBuffer<PromptSetti
             FfiConverterLong.write(value.`minVibrateLevel`, buf)
             FfiConverterDouble.write(value.`minVibrateSeconds`, buf)
             FfiConverterLong.write(value.`heartbeatLevel`, buf)
+            FfiConverterString.write(value.`activeDeviceKind`, buf)
+            FfiConverterSequenceTypeDeviceSkillSetting.write(value.`deviceSkills`, buf)
     }
 }
 
@@ -7102,6 +7173,34 @@ public object FfiConverterSequenceTypeBleStatus: FfiConverterRustBuffer<List<Ble
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeDeviceSkillSetting: FfiConverterRustBuffer<List<DeviceSkillSetting>> {
+    override fun read(buf: ByteBuffer): List<DeviceSkillSetting> {
+        val len = buf.getInt()
+        return List<DeviceSkillSetting>(len) {
+            FfiConverterTypeDeviceSkillSetting.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<DeviceSkillSetting>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeDeviceSkillSetting.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<DeviceSkillSetting>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeDeviceSkillSetting.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List<WaveStepInput>> {
     override fun read(buf: ByteBuffer): List<WaveStepInput> {
         val len = buf.getInt()
@@ -7222,13 +7321,14 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
     }
     
 
-    @Throws(CoreException::class) fun `resetDeviceSkill`(`dataDir`: kotlin.String)
+    @Throws(CoreException::class) fun `resetDeviceSkill`(`dataDir`: kotlin.String, `kind`: kotlin.String)
         = 
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_func_reset_device_skill(
     
         
-        FfiConverterString.lower(`dataDir`),_status)
+        FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`kind`),_status)
 }
     
     
@@ -7261,13 +7361,14 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
     
     
 
-    @Throws(CoreException::class) fun `saveDeviceSkill`(`dataDir`: kotlin.String, `skill`: kotlin.String)
+    @Throws(CoreException::class) fun `saveDeviceSkill`(`dataDir`: kotlin.String, `kind`: kotlin.String, `skill`: kotlin.String)
         = 
     uniffiRustCallWithError(CoreException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_func_save_device_skill(
     
         
         FfiConverterString.lower(`dataDir`),
+        FfiConverterString.lower(`kind`),
         FfiConverterString.lower(`skill`),_status)
 }
     
@@ -7286,7 +7387,7 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
     
 
         /**
-         * 保存共享控制规则与设备控制规则；两者都为空表示恢复默认（同步删除标记）。
+         * 保存共享控制规则与当前设备的控制规则；空字符串表示恢复默认（同步删除标记）。
          */
     @Throws(CoreException::class) fun `saveSkill`(`dataDir`: kotlin.String, `sharedSkill`: kotlin.String, `skill`: kotlin.String)
         = 

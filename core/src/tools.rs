@@ -7,6 +7,10 @@ use crate::wave::{self, WaveStep};
 pub struct UnavailableDevice;
 
 impl Device for UnavailableDevice {
+    fn kind(&self) -> crate::device::DeviceKind {
+        crate::device::DeviceKind::TfRock
+    }
+
     fn capabilities(&self) -> DeviceCapabilities {
         DeviceCapabilities {
             vibration: false,
@@ -272,7 +276,7 @@ fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Res
     require_connected(device, TOOL_VIBRATE)?;
     if let Some(seconds) = seconds {
         // 定时震动复用波形单步：level 0..100 直接作为 strength 百分比，结束后自动停止。
-        device.execute(DeviceAction::Wave {
+        device.execute_ai(DeviceAction::Wave {
             steps: vec![timed_vibrate_step(level, seconds)],
             loop_: false,
         })?;
@@ -283,7 +287,7 @@ fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Res
             "seconds": seconds
         }))
     } else {
-        device.execute(DeviceAction::Vibrate {
+        device.execute_ai(DeviceAction::Vibrate {
             level: ((level as f64) * 50.0 / 100.0).round().clamp(0.0, 50.0) as u8,
         })?;
         Ok(json!({"ok": true, "action": TOOL_VIBRATE, "level": level}))
@@ -293,7 +297,7 @@ fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Res
 fn tool_wave(device: &dyn Device, args: &Value) -> Result<Value, String> {
     let (steps, loop_flag) = parse_wave_args(args)?;
     require_connected(device, TOOL_WAVE)?;
-    device.execute(DeviceAction::Wave {
+    device.execute_ai(DeviceAction::Wave {
         steps: steps.clone(),
         loop_: loop_flag,
     })?;
@@ -312,7 +316,7 @@ fn tool_wave(device: &dyn Device, args: &Value) -> Result<Value, String> {
 fn tool_stop(device: &dyn Device) -> Result<Value, String> {
     // stop 是幂等的安全操作：设备未连接时也调用控制器停止（控制器本身会安全处理），
     // 与“场景结束务必停止”的要求一致。
-    device.execute(DeviceAction::Stop)?;
+    device.execute_ai(DeviceAction::Stop)?;
     Ok(json!({"ok": true, "action": TOOL_STOP}))
 }
 
@@ -497,6 +501,10 @@ pub mod test_support {
     }
 
     impl Device for RecordingDevice {
+        fn kind(&self) -> crate::device::DeviceKind {
+            crate::device::DeviceKind::TfRock
+        }
+
         fn capabilities(&self) -> DeviceCapabilities {
             DeviceCapabilities::tfrock()
         }

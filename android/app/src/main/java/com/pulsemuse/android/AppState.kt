@@ -85,6 +85,10 @@ class AppState(
     var promptSettings: PromptSettings by mutableStateOf(bridge.readPromptSettings())
         private set
 
+    fun refreshPromptSettings() {
+        promptSettings = bridge.readPromptSettings()
+    }
+
     var syncStatus: String? by mutableStateOf(null)
         private set
 
@@ -305,9 +309,9 @@ class AppState(
         }
     }
 
-    fun saveDeviceSkill(skill: String) {
+    fun saveDeviceSkill(kind: String, skill: String) {
         try {
-            bridge.saveDeviceSkill(skill)
+            bridge.saveDeviceSkill(kind, skill)
             promptSettings = bridge.readPromptSettings()
             syncError = null
         } catch (error: CoreException) {
@@ -325,9 +329,9 @@ class AppState(
         }
     }
 
-    fun resetDeviceSkill() {
+    fun resetDeviceSkill(kind: String) {
         try {
-            bridge.resetDeviceSkill()
+            bridge.resetDeviceSkill(kind)
             promptSettings = bridge.readPromptSettings()
             syncError = null
         } catch (error: CoreException) {

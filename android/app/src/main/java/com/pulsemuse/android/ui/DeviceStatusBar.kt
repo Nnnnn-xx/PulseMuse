@@ -94,8 +94,9 @@ fun presetModeLabel(mode: Int?): String =
 
 fun currentControlModeLabel(state: ControlUiState, dragRunning: Boolean = false): String {
     if (state.soundOn) return "共鸣"
-    if (state.wave.active) return "序列"
     if (dragRunning) return "指滑"
+    if (state.aiControlled && (state.wave.active || state.running == true)) return "AI"
+    if (state.wave.active) return "序列"
     if (state.running == true) {
         val mode = state.mode
         return if (mode != null && mode in 1..10) presetModeLabel(mode) else "手动"
@@ -127,7 +128,7 @@ fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): De
             active = true,
             strength = strength,
             countdown = duration,
-            mode = "序列",
+            mode = if (state.aiControlled) "AI" else "序列",
             loop = if (state.wave.looping) "开" else "关",
             durationText = duration,
         )

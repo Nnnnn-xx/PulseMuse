@@ -4,6 +4,7 @@ import com.pulsemuse.android.core.AiBridge
 import com.pulsemuse.android.core.CoreBridge
 import com.pulsemuse.core.AppTheme
 import com.pulsemuse.core.CoreException
+import com.pulsemuse.core.DeviceSkillSetting
 import com.pulsemuse.core.PromptSettings
 import com.pulsemuse.core.SavedDevice
 import com.pulsemuse.core.SyncItems
@@ -65,6 +66,16 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         minVibrateLevel = 25,
         minVibrateSeconds = 30.0,
         heartbeatLevel = 25,
+        activeDeviceKind = "tfrock",
+        deviceSkills = listOf(
+            DeviceSkillSetting(
+                kind = "tfrock",
+                name = "TF-ROCK",
+                skill = "默认设备控制规则",
+                defaultSkill = "默认设备控制规则",
+                active = true,
+            ),
+        ),
     )
     var savedControlLimits: Triple<Long, Double, Long>? = null
     var syncResult: SyncResult = SyncResult(
@@ -159,28 +170,64 @@ class FakeCoreBridge(initialTheme: AppTheme = AppTheme.SYSTEM) : CoreBridge {
         )
     }
 
+    private fun canonicalKind(kind: String): String = when (kind.trim().lowercase()) {
+        "tfrock", "tf-rock" -> "tfrock"
+        else -> kind.trim().lowercase()
+    }
+
     override fun saveSkill(sharedSkill: String, skill: String) {
         savedSkill = sharedSkill to skill
+        val activeKind = canonicalKind(promptSettings.activeDeviceKind)
         promptSettings = promptSettings.copy(
             sharedSkill = sharedSkill.ifBlank { promptSettings.defaultSharedSkill },
-            skill = skill.ifBlank { promptSettings.defaultSkill },
+            skill = if (activeKind == "tfrock") {
+                skill.ifBlank { promptSettings.defaultSkill }
+            } else {
+                promptSettings.skill
+            },
+            deviceSkills = promptSettings.deviceSkills.map { device ->
+                if (canonicalKind(device.kind) == activeKind) {
+                    device.copy(skill = skill.ifBlank { device.defaultSkill })
+                } else {
+                    device
+                }
+            },
         )
     }
 
     override fun saveSharedSkill(sharedSkill: String) {
-        saveSkill(sharedSkill, promptSettings.skill)
+        savedSkill = sharedSkill to promptSettings.skill
+        promptSettings = promptSettings.copy(
+            sharedSkill = sharedSkill.ifBlank { promptSettings.defaultSharedSkill },
+        )
     }
 
-    override fun saveDeviceSkill(skill: String) {
-        saveSkill(promptSettings.sharedSkill, skill)
+    override fun saveDeviceSkill(kind: String, skill: String) {
+        val canonical = canonicalKind(kind)
+        savedSkill = promptSettings.sharedSkill to skill
+        promptSettings = promptSettings.copy(
+            skill = if (canonical == canonicalKind(promptSettings.activeDeviceKind)) {
+                skill.ifBlank { promptSettings.defaultSkill }
+            } else {
+                promptSettings.skill
+            },
+            deviceSkills = promptSettings.deviceSkills.map { device ->
+                if (canonicalKind(device.kind) == canonical) {
+                    device.copy(skill = skill.ifBlank { device.defaultSkill })
+                } else {
+                    device
+                }
+            },
+        )
     }
 
     override fun resetSharedSkill() {
-        saveSkill("", promptSettings.skill)
+        savedSkill = "" to promptSettings.skill
+        promptSettings = promptSettings.copy(sharedSkill = promptSettings.defaultSharedSkill)
     }
 
-    override fun resetDeviceSkill() {
-        saveSkill(promptSettings.sharedSkill, "")
+    override fun resetDeviceSkill(kind: String) {
+        saveDeviceSkill(kind, "")
     }
 
     override fun saveSystemPrompt(systemPrompt: String) {

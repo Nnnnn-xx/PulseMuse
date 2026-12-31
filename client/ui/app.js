@@ -43,7 +43,7 @@
   const dashRemaining = $("dashRemaining");
   const dashMode = $("dashMode");
   const dashLoop = $("dashLoop");
-  const dashCountdown = $("dashCountdown");
+  const dashProgress = $("dashProgress");
   const dashStopBtn = $("dashStopBtn");
   const dashDisconnectBtn = $("dashDisconnectBtn");
   const dashDeviceName = $("dashDeviceName");
@@ -205,7 +205,7 @@
   const aiHudStopBtn = $("aiHudStopBtn");
   const aiHudCanvas = $("aiHudCanvas");
   const aiHudContext = $("aiHudContext");
-  const aiHudCountdown = $("aiHudCountdown");
+  const aiHudProgress = $("aiHudProgress");
   const aiHudLevel = $("aiHudLevel");
   const aiHudRemaining = $("aiHudRemaining");
   const aiHudMode = $("aiHudMode");
@@ -267,13 +267,18 @@
   const aiSkillSaveBtn = $("aiSkillSaveBtn");
   const aiSkillResetBtn = $("aiSkillResetBtn");
   const aiSkillSaved = $("aiSkillSaved");
+  const aiSkillDevicePicker = $("aiSkillDevicePicker");
+  const aiSkillDeviceTrigger = $("aiSkillDeviceTrigger");
+  const aiSkillDeviceName = $("aiSkillDeviceName");
+  const aiSkillDeviceMenu = $("aiSkillDeviceMenu");
+  const aiSkillDeviceSearch = $("aiSkillDeviceSearch");
+  const aiSkillDeviceOptions = $("aiSkillDeviceOptions");
   const aiMinVibrateLevel = $("aiMinVibrateLevel");
   const aiMinVibrateSeconds = $("aiMinVibrateSeconds");
   const aiHeartbeatLevel = $("aiHeartbeatLevel");
   const aiControlLimitsSaveBtn = $("aiControlLimitsSaveBtn");
   const aiControlLimitsSaved = $("aiControlLimitsSaved");
   const aiHeartbeatBtn = $("aiHeartbeatBtn");
-  const aiHeartbeatStatus = $("aiHeartbeatStatus");
   const aiSyncUrl = $("aiSyncUrl");
   const aiSyncUsername = $("aiSyncUsername");
   const aiSyncAppPassword = $("aiSyncAppPassword");
@@ -315,6 +320,9 @@
   const confirmText = $("confirmText");
   const confirmCancel = $("confirmCancel");
   const confirmOk = $("confirmOk");
+  const aiControlModal = $("aiControlModal");
+  const aiControlClose = $("aiControlClose");
+  const aiControlList = $("aiControlList");
 
   const EMPTY_WAVE = {
     active: false,
@@ -404,18 +412,22 @@
     accent: "pink",
     shared_skill: "",
     skill: "",
+    default_skill: "",
+    active_device_kind: "",
+    device_skills: [],
     auto_interval_layers: 2,
     auto_ref_layers: 3,
     context_budget: 500000,
     min_vibrate_level: 15,
     min_vibrate_seconds: 30,
-    heartbeat_level: 10,
+    heartbeat_level: 25,
     personas: [],
     worldbooks: [],
     user_cards: [],
     sessions: [],
   };
   let aiState = EMPTY_AI_STATE;
+  let aiSkillDeviceKind = "";
   let currentThemePreference = "system";
   let currentAccentPreference = "pink";
 
@@ -510,6 +522,8 @@
   let aiRequestSeq = 0;
   let aiStreamContent = "";
   let aiStreamBubble = null;
+  let aiStreamControls = [];
+  let aiControlModalControls = null;
   let aiEventReady = null;
   let aiEventListening = false;
   let aiMemoryBusy = false;
@@ -522,7 +536,6 @@
   let aiUsageToken = 0;
   let aiUsageExpanded = false;
   let aiUsageInputTimer = null;
-  let aiControlState = null;
   let hudWaveHistory = [];
   let hudWaveHistoryLast = 0;
 
@@ -707,12 +720,21 @@
     dragLevelValue.textContent = `${dragValue} / 100`;
   }
 
-  function sendDragLevel() {
+  function flushDragLevel(now) {
     if (!api || !dragEnabled) return;
-    const now = performance.now();
-    if (now - dragLastSendAt < 45) return;
+    if (!dragSendPending) return;
+    if (now - dragLastSendAt < 45) {
+      dragSendPending = true;
+      return;
+    }
+    dragSendPending = false;
     dragLastSendAt = now;
     send(() => api.vibrate(Math.round(dragValue / 2)));
+  }
+
+  function sendDragLevel() {
+    dragSendPending = true;
+    flushDragLevel(performance.now());
   }
 
   function finishDragControl(stop = false) {
@@ -726,6 +748,7 @@
     }
     dragDragging = false;
     dragPointerId = null;
+    dragSendPending = false;
     if (wasDragging) {
       recordDragSample(performance.now(), 0);
       if (dashStopBtn) dashStopBtn.textContent = "启动";
@@ -1549,6 +1572,19 @@
           : "pink",
       shared_skill: typeof (raw && raw.shared_skill) === "string" ? raw.shared_skill : "",
       skill: typeof (raw && raw.skill) === "string" ? raw.skill : "",
+      default_skill: typeof (raw && raw.default_skill) === "string" ? raw.default_skill : "",
+      active_device_kind:
+        typeof (raw && raw.active_device_kind) === "string" ? raw.active_device_kind : "",
+      device_skills: list(raw && raw.device_skills)
+        .map((device) => ({
+          kind: typeof (device && device.kind) === "string" ? device.kind : "",
+          name: typeof (device && device.name) === "string" ? device.name : "",
+          active: Boolean(device && device.active),
+          skill: typeof (device && device.skill) === "string" ? device.skill : "",
+          default_skill:
+            typeof (device && device.default_skill) === "string" ? device.default_skill : "",
+        }))
+        .filter((device) => device.kind),
       auto_interval_layers: positiveInt(raw && raw.auto_interval_layers, 2),
       auto_ref_layers: positiveInt(raw && raw.auto_ref_layers, 3),
       context_budget: positiveInt(raw && raw.context_budget, 500000),
@@ -1558,6 +1594,9 @@
       min_vibrate_seconds: Number.isFinite(Number(raw && raw.min_vibrate_seconds))
         ? Number(raw.min_vibrate_seconds)
         : 30,
+      heartbeat_level: Number.isFinite(Number(raw && raw.heartbeat_level))
+        ? Number(raw.heartbeat_level)
+        : 25,
       personas: list(raw && raw.personas),
       worldbooks: list(raw && raw.worldbooks),
       user_cards: list(raw && raw.user_cards),
@@ -1799,7 +1838,13 @@
     row.className = `ai-msg ${role}`;
     if (message.id != null) row.dataset.id = String(message.id);
     if (options.streaming) row.classList.add("is-streaming");
-    if (message.has_control) row.classList.add("is-control");
+    const rawControls = Array.isArray(message.control) ? message.control : [];
+    const visibleControls = rawControls.filter(
+      (entry) => entry && typeof entry === "object" && entry.action !== "stop"
+    );
+    const showControlFlag =
+      message.has_control && (visibleControls.length > 0 || rawControls.length === 0);
+    if (showControlFlag) row.classList.add("is-control");
     const col = document.createElement("div");
     col.className = "ai-bubble-col";
     if (Number.isInteger(options.layer)) {
@@ -1809,7 +1854,9 @@
       layer.title = `第 ${options.layer} 层`;
       col.appendChild(layer);
     }
-    if (message.has_control) col.appendChild(buildControlFlag());
+    if (showControlFlag) {
+      col.appendChild(buildControlFlag(visibleControls));
+    }
     const bubble = document.createElement("div");
     bubble.className = "ai-bubble";
     const initialContent = typeof message.content === "string" ? message.content : "";
@@ -1819,22 +1866,153 @@
     return { row, bubble };
   }
 
-  function buildControlFlag() {
-    const flag = document.createElement("span");
+  function formatControlSeconds(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || n <= 0) return "--";
+    return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, "");
+  }
+
+  function buildControlFlag(controls) {
+    const flag = document.createElement("button");
+    flag.type = "button";
     flag.className = "ai-control-flag";
+    flag.setAttribute("aria-haspopup", "dialog");
+    flag.setAttribute("aria-label", "已触发设备控制，点击查看控制指令");
     flag.innerHTML =
-      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="5" width="9" height="14" rx="2"/><path d="M4.5 9.5c-.8 1.6-.8 3.4 0 5M19.5 9.5c.8 1.6.8 3.4 0 5M2.5 7.5c-1.2 2.8-1.2 6.2 0 9M21.5 7.5c1.2 2.8 1.2 6.2 0 9"/></svg><span>已触发设备控制</span>';
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="5" width="9" height="14" rx="2"/><path d="M4.5 9.5c-.8 1.6-.8 3.4 0 5M19.5 9.5c.8 1.6.8 3.4 0 5M2.5 7.5c-1.2 2.8-1.2 6.2 0 9M21.5 7.5c1.2 2.8 1.2 6.2 0 9"/></svg><span>已触发设备控制</span><svg class="ai-control-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+    flag.addEventListener("click", () => openAiControlModal(controls));
     return flag;
   }
 
-  function markMessageControl(row) {
+  function markMessageControl(row, controls = []) {
     if (!row || !row.classList.contains("ai-msg") || row.classList.contains("user")) return;
     row.classList.add("is-control");
     const col = row.querySelector(".ai-bubble-col");
-    if (!col || col.querySelector(".ai-control-flag")) return;
+    if (!col) return;
+    const flag = buildControlFlag(controls);
+    const existing = col.querySelector(".ai-control-flag");
+    if (existing) {
+      existing.replaceWith(flag);
+      return;
+    }
     const bubble = col.querySelector(".ai-bubble");
-    if (bubble) col.insertBefore(buildControlFlag(), bubble);
-    else col.appendChild(buildControlFlag());
+    if (bubble) col.insertBefore(flag, bubble);
+    else col.appendChild(flag);
+  }
+
+  function controlItemElement(entry) {
+    const item = document.createElement("section");
+    item.className = "ai-control-item";
+    const head = document.createElement("div");
+    head.className = "ai-control-item-head";
+    const title = document.createElement("strong");
+    title.className = "ai-control-title";
+    const badge = document.createElement("span");
+    badge.className = "ai-control-badge";
+    head.append(title, badge);
+    item.appendChild(head);
+
+    const metrics = document.createElement("div");
+    metrics.className = "ai-control-metrics";
+    const addMetric = (label, value) => {
+      const box = document.createElement("div");
+      box.className = "ai-control-metric";
+      const labelEl = document.createElement("span");
+      labelEl.textContent = label;
+      const valueEl = document.createElement("strong");
+      valueEl.textContent = value;
+      box.append(labelEl, valueEl);
+      metrics.appendChild(box);
+    };
+    const desc = document.createElement("p");
+    desc.className = "ai-control-desc";
+
+    const action = typeof entry.action === "string" ? entry.action : "";
+    if (action === "vibrate") {
+      const level = Number(entry.level);
+      const seconds = Number(entry.seconds);
+      const timed = Number.isFinite(seconds) && seconds > 0;
+      title.textContent = "震动";
+      badge.textContent = timed ? "定时" : "持续";
+      addMetric("强度", `${Number.isFinite(level) ? Math.round(level) : "--"} / 100`);
+      addMetric("时长", timed ? `${formatControlSeconds(seconds)} 秒` : "持续");
+      desc.textContent = timed
+        ? "按该强度持续指定时长，结束后自动停止。"
+        : "按该强度持续输出，直到收到下一次控制指令或手动停止。";
+      item.append(metrics, desc);
+    } else if (action === "wave") {
+      const steps = Array.isArray(entry.step_list) ? entry.step_list : [];
+      const loop = Boolean(entry.loop);
+      const total = steps.reduce((sum, step) => {
+        const seconds = Number(step && step.seconds);
+        return sum + (Number.isFinite(seconds) && seconds > 0 ? seconds : 0);
+      }, 0);
+      title.textContent = "波形序列";
+      badge.textContent = loop ? "循环" : "单次";
+      addMetric("步数", `${steps.length} 步`);
+      addMetric("总时长", `${formatControlSeconds(total)} 秒`);
+      desc.textContent = loop
+        ? "按顺序循环播放每一段，直到收到停止指令。"
+        : "按顺序播放一次每一段，全部结束后自动停止。";
+      item.append(metrics, desc);
+      if (steps.length) {
+        const list = document.createElement("ol");
+        list.className = "ai-control-steps";
+        steps.forEach((step, index) => {
+          const strength = Math.max(0, Math.min(100, Number(step && step.strength) || 0));
+          const seconds = Number(step && step.seconds);
+          const li = document.createElement("li");
+          li.className = "ai-control-step";
+          const no = document.createElement("span");
+          no.className = "ai-control-step-no";
+          no.textContent = String(index + 1);
+          const track = document.createElement("span");
+          track.className = "ai-control-step-bar";
+          const fill = document.createElement("span");
+          fill.className = "ai-control-step-fill";
+          fill.style.width = `${strength}%`;
+          track.appendChild(fill);
+          const text = document.createElement("span");
+          text.className = "ai-control-step-text";
+          text.textContent = `强度 ${Math.round(strength)}% · ${formatControlSeconds(seconds)} 秒`;
+          li.append(no, track, text);
+          list.appendChild(li);
+        });
+        item.appendChild(list);
+      }
+    } else {
+      title.textContent = "设备控制";
+      badge.textContent = "未知";
+      desc.textContent =
+        typeof entry.error === "string" && entry.error
+          ? `执行失败：${entry.error}`
+          : "未识别的控制指令。";
+      item.appendChild(desc);
+    }
+    return item;
+  }
+
+  function renderAiControlModal(controls) {
+    const entries = Array.isArray(controls)
+      ? controls.filter(
+          (entry) => entry && typeof entry === "object" && entry.action !== "stop"
+        )
+      : [];
+    aiControlList.replaceChildren();
+    if (!entries.length) {
+      const empty = document.createElement("p");
+      empty.className = "ai-control-desc";
+      empty.textContent = "这条消息来自旧版本，未记录具体控制参数。";
+      aiControlList.appendChild(empty);
+    } else {
+      entries.forEach((entry) => aiControlList.appendChild(controlItemElement(entry)));
+    }
+  }
+
+  function openAiControlModal(controls) {
+    aiControlModalControls = Array.isArray(controls) ? controls : null;
+    renderAiControlModal(aiControlModalControls);
+    openModal(aiControlModal, aiControlClose);
   }
 
   function renderAiMessageWindow(preserveScroll = false) {
@@ -2063,9 +2241,9 @@
     ctx.restore();
   }
 
-  function drawAiHudWave(deviceState, control) {
+  function drawAiHudWave(deviceState) {
     if (!aiHudCanvas || aiHudPanel.hidden) return;
-    drawWaveChart(aiHudCanvas, hudVibrationState(deviceState, control));
+    drawWaveChart(aiHudCanvas, deviceVibrationState(deviceState));
   }
 
   function drawDashWave(deviceState) {
@@ -2202,131 +2380,6 @@
     return { strength: 0, active: false };
   }
 
-  function hudVibrationState(deviceState, control) {
-    const live = deviceVibrationState(deviceState);
-    if (live.active) return live;
-    if (
-      control &&
-      !control.error &&
-      control.action === "vibrate" &&
-      !(Number(control.seconds) > 0)
-    ) {
-      const level = Math.max(0, Math.min(1, Number(control.level) / 50));
-      return { strength: level, active: true };
-    }
-    return { strength: 0, active: false };
-  }
-
-  function deriveAiHudView(deviceState, control, wave) {
-    const view = {
-      tone: "idle",
-      summary: "待机",
-      title: "设备待机",
-      mode: "待机",
-      levelText: "--",
-      remainingText: "--",
-      durationText: "--",
-      loopText: "关",
-      countdown: "--",
-    };
-    if (deviceState && deviceState.sound_on) {
-      const level = Math.round((Number(deviceState.level) || 0) * 2);
-      return {
-        ...view,
-        tone: "ok",
-        summary: `声音共鸣中 · 强度 ${level} / 100`,
-        title: "声音共鸣中",
-        mode: "共鸣",
-        levelText: `${level} / 100`,
-        remainingText: "持续",
-        durationText: "持续",
-        countdown: "∞",
-      };
-    }
-    if (control && control.error) {
-      return { ...view, tone: "error", summary: `控制失败：${control.error}`, title: "控制失败", mode: "错误" };
-    }
-    if (control && control.action === "stop") {
-      return { ...view, tone: "ok", summary: "已停止", title: "已停止", mode: "停止" };
-    }
-    if (control && control.action === "vibrate") {
-      const level = Math.round((Number(control.level) || 0) * 2);
-      const seconds = Number(control.seconds);
-      const timed = Number.isFinite(seconds) && seconds > 0;
-      if (timed && wave.active) {
-        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
-        return {
-          ...view,
-          tone: "ok",
-          summary: `震动中 · 强度 ${level} / 100 · 剩余 ${remaining} 秒`,
-          title: "震动中",
-          mode: "手动",
-          levelText: `${level} / 100`,
-          remainingText: `${remaining} 秒`,
-          durationText: `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
-          countdown: formatHudTime(remaining),
-        };
-      }
-      if (timed) {
-        return {
-          ...view,
-          tone: "ok",
-          summary: `震动已结束 · 强度 ${level} / 100`,
-          title: "震动已结束",
-          mode: "手动",
-          levelText: `${level} / 100`,
-          remainingText: "0 秒",
-          durationText: "已结束",
-          countdown: "00:00",
-        };
-      }
-      return {
-        ...view,
-        tone: "ok",
-        summary: `震动中 · 强度 ${level} / 100`,
-        title: "震动中",
-        mode: "手动 · 持续",
-        levelText: `${level} / 100`,
-        remainingText: "持续",
-        durationText: "持续",
-        countdown: "∞",
-      };
-    }
-    if (control && control.action === "wave") {
-      const loopText = control.loop ? "开" : "关";
-      if (wave.active) {
-        const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
-        const loopSuffix = wave.loop ? " · 循环" : "";
-        return {
-          ...view,
-          tone: "ok",
-          summary: `波形播放中 · 第 ${wave.index}/${wave.total} 步 · 强度 ${Math.round(Number(wave.strength) || 0)}% · 剩余 ${remaining} 秒${loopSuffix}`,
-          title: "波形播放中",
-          mode: "波形",
-          levelText: `${Math.round(Number(wave.strength) || 0)}%`,
-          remainingText: `${remaining} 秒`,
-          durationText: wave.loop
-            ? `${Math.floor(Number(wave.elapsed) || 0)}/∞`
-            : `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
-          loopText,
-          countdown: formatHudTime(remaining),
-        };
-      }
-      return {
-        ...view,
-        tone: "ok",
-        summary: "波形已结束",
-        title: "波形已结束",
-        mode: "波形",
-        remainingText: "0 秒",
-        durationText: "已结束",
-        loopText,
-        countdown: "00:00",
-      };
-    }
-    return view;
-  }
-
   function presetModeLabel(value) {
     const n = Number(value);
     return Number.isInteger(n) && n >= 1 && n <= 10 ? `模式 ${n}` : "待机";
@@ -2354,7 +2407,7 @@
         summary: active ? `按系统音量实时输出 · 强度 ${level} / 100` : "已开启，等待音频",
         mode: "共鸣",
         levelText: `${level} / 100`,
-        durationText: active ? "持续" : "--",
+        durationText: active ? "∞" : "--",
         countdown: active ? "∞" : "--",
       };
     }
@@ -2366,11 +2419,11 @@
         tone: "ok",
         title: "波形播放中",
         summary: `第 ${wave.index}/${wave.total} 步 · 强度 ${strength}% · 剩余 ${remaining} 秒${wave.loop ? " · 循环" : ""}`,
-        mode: "序列",
+        mode: deviceState.ai_controlled ? "AI" : "序列",
         levelText: `${strength}%`,
         durationText: wave.loop
           ? `${Math.floor(Number(wave.elapsed) || 0)}/∞`
-          : `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)} 秒`,
+          : `${Math.floor(Number(wave.elapsed) || 0)}/${Math.round(Number(wave.duration) || 0)}`,
         loopText: wave.loop ? "开" : "关",
         countdown: formatHudTime(remaining),
       };
@@ -2383,13 +2436,25 @@
         summary: `强度 ${dragValue} / 100`,
         mode: "指滑",
         levelText: `${dragValue} / 100`,
-        durationText: "持续",
+        durationText: "∞",
         countdown: "∞",
       };
     }
     if (deviceState && deviceState.running) {
       const intensity = Number(deviceState.intensity);
       const levelText = Number.isFinite(intensity) ? `${Math.round(intensity)} / 100` : "--";
+      if (deviceState.ai_controlled) {
+        return {
+          ...view,
+          tone: "ok",
+          title: "AI 控制中",
+          summary: `AI 正在控制设备 · 强度 ${levelText}`,
+          mode: "AI",
+          levelText,
+          durationText: "∞",
+          countdown: "∞",
+        };
+      }
       if (Number.isInteger(deviceState.mode) && deviceState.mode >= 1 && deviceState.mode <= 10) {
         const label = presetModeLabel(deviceState.mode);
         return {
@@ -2399,7 +2464,7 @@
           summary: `${label}输出中`,
           mode: label,
           levelText,
-          durationText: "持续",
+          durationText: "∞",
           countdown: "∞",
         };
       }
@@ -2410,7 +2475,7 @@
         summary: `手动强度输出中 · 强度 ${levelText}`,
         mode: "手动",
         levelText,
-        durationText: "持续",
+        durationText: "∞",
         countdown: "∞",
       };
     }
@@ -2423,10 +2488,10 @@
     dashTitle.textContent = view.title;
     dashSummary.textContent = view.summary;
     dashLevel.textContent = view.levelText;
-    dashRemaining.textContent = view.durationText;
+    dashRemaining.textContent = view.countdown;
     dashMode.textContent = view.mode;
     dashLoop.textContent = view.loopText;
-    dashCountdown.textContent = view.countdown;
+    dashProgress.textContent = view.durationText;
     const live = view.tone === "ok";
     deviceDashboardView.classList.toggle("is-live", live);
     deviceZone.classList.toggle("is-live", live);
@@ -2518,19 +2583,15 @@
       aiHudGlobalLastFetch = 0;
     }
     void loadAiHudGlobalData();
-    const control = aiControlState;
-    const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
-    const view = deriveAiHudView(deviceState, control, wave);
+    const view = deriveControlDashboard(deviceState);
     aiHudTitle.textContent = view.title;
     aiHudMode.textContent = view.mode;
     aiHudLevel.textContent = view.levelText;
-    aiHudRemaining.textContent = view.durationText;
+    aiHudRemaining.textContent = view.countdown;
     aiHudLoop.textContent = view.loopText;
-    aiHudCountdown.textContent = view.countdown;
-    aiHudCountdown.hidden = view.countdown === "--";
-    const vibration = hudVibrationState(deviceState, control);
-    aiHudStopBtn.disabled = !vibration.active;
-    drawAiHudWave(deviceState, control);
+    aiHudProgress.textContent = view.durationText;
+    aiHudStopBtn.disabled = !deviceVibrationState(deviceState).active;
+    drawAiHudWave(deviceState);
   }
 
   async function loadAiHudRows(tableId) {
@@ -2685,29 +2746,28 @@
 
   function handleControlApplied(payload) {
     const result = (payload && payload.result) || {};
+    const ok = result.ok !== false;
+    if (!ok) {
+      showToast(result.error || "设备控制失败");
+    } else {
+      const action = result.action || payload.action;
+      if (action !== "stop") {
+        aiStreamControls.push({ ...result, action });
+      }
+    }
     if (
-      aiGenerating &&
+      ok &&
+      aiStreamControls.length > 0 &&
       aiStreamBubble &&
       payload &&
       String(payload.session_id) === String(activeAiSessionId) &&
       String(payload.session_id) === String(aiGeneratingSessionId) &&
       payload.request_id === aiCurrentRequestId
     ) {
-      markMessageControl(aiStreamBubble.closest(".ai-msg"));
+      markMessageControl(aiStreamBubble.closest(".ai-msg"), aiStreamControls);
     }
-    if (result.ok === false) {
-      aiControlState = {
-        action: payload.action,
-        error: result.error || "设备控制失败",
-      };
-    } else {
-      aiControlState = {
-        action: payload.action,
-        level: result.level,
-        seconds: result.seconds,
-        steps: Array.isArray(result.step_list) ? result.step_list : null,
-        loop: Boolean(result.loop),
-      };
+    if (!aiControlModal.hidden && aiControlModalControls === aiStreamControls) {
+      renderAiControlModal(aiStreamControls);
     }
     renderAiControlStatus(state);
   }
@@ -2903,6 +2963,7 @@
     aiCurrentRequestId = null;
     aiStreamContent = "";
     aiStreamBubble = null;
+    aiStreamControls = [];
   }
 
   async function loadAiMessages() {
@@ -3296,6 +3357,7 @@
     aiGeneratingSessionId = session.id;
     aiCurrentRequestId = requestId;
     aiStreamContent = "";
+    aiStreamControls = [];
     aiInput.value = "";
     const baseLayer = aiMessagesList.filter((message) => !message.is_opening).length;
     createLocalMessage("user", text, { layer: baseLayer + 1 });
@@ -3399,6 +3461,7 @@
     aiGeneratingSessionId = session.id;
     aiCurrentRequestId = requestId;
     aiStreamContent = "";
+    aiStreamControls = [];
     const streamNode = createLocalMessage("assistant", "", {
       layer: aiMessagesList.filter((message) => !message.is_opening).length,
       streaming: true,
@@ -3806,6 +3869,7 @@
   function applyAiState(raw, options = {}) {
     const previousActive = activeAiSessionId;
     aiState = normalizeAiState(raw);
+    if (aiHeartbeatOn) updateHeartbeatUi();
     aiReasoningEffort.value = aiState.reasoning_effort || "low";
     aiThemeSelect.value = aiState.theme || "system";
     applyTheme(aiState.theme || "system");
@@ -4127,14 +4191,118 @@
     aiSystemPromptSaved.hidden = true;
   }
 
+  function skillDevices() {
+    const devices = Array.isArray(aiState.device_skills) ? aiState.device_skills : [];
+    if (devices.length) return devices;
+    const kind = aiState.active_device_kind || "tfrock";
+    return [
+      {
+        kind,
+        name: kind === "tfrock" ? "TF-ROCK" : kind,
+        active: true,
+        skill: aiState.skill || "",
+        default_skill: aiState.default_skill || "",
+      },
+    ];
+  }
+
+  function selectedSkillDevice() {
+    const devices = skillDevices();
+    return (
+      devices.find((device) => device.kind === aiSkillDeviceKind) ||
+      devices.find((device) => device.active) ||
+      devices[0] ||
+      null
+    );
+  }
+
+  function renderSkillDeviceOptions() {
+    const query = (aiSkillDeviceSearch.value || "").trim().toLowerCase();
+    const devices = skillDevices().filter((device) => {
+      if (!query) return true;
+      return `${device.name} ${device.kind}`.toLowerCase().includes(query);
+    });
+    aiSkillDeviceOptions.replaceChildren();
+    if (!devices.length) {
+      const empty = document.createElement("p");
+      empty.className = "device-skill-empty";
+      empty.textContent = "没有匹配的设备";
+      aiSkillDeviceOptions.appendChild(empty);
+      return;
+    }
+    for (const device of devices) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `device-skill-option${device.kind === aiSkillDeviceKind ? " is-selected" : ""}`;
+      button.setAttribute("role", "option");
+      button.setAttribute("aria-selected", device.kind === aiSkillDeviceKind ? "true" : "false");
+      const name = document.createElement("span");
+      name.className = "device-skill-option-name";
+      name.textContent = device.name || device.kind;
+      const kind = document.createElement("span");
+      kind.className = "device-skill-option-kind";
+      kind.textContent = device.kind;
+      button.append(name, kind);
+      if (device.active) {
+        const active = document.createElement("span");
+        active.className = "device-skill-option-active";
+        active.textContent = "当前设备";
+        button.appendChild(active);
+      }
+      button.addEventListener("click", () => selectSkillDevice(device.kind));
+      aiSkillDeviceOptions.appendChild(button);
+    }
+  }
+
+  function renderSkillDevicePicker() {
+    const device = selectedSkillDevice();
+    if (!device) return;
+    aiSkillDeviceKind = device.kind;
+    aiSkillDeviceName.textContent = device.name || device.kind;
+    renderSkillDeviceOptions();
+  }
+
+  function openSkillDeviceMenu() {
+    aiSkillDeviceMenu.hidden = false;
+    aiSkillDeviceTrigger.setAttribute("aria-expanded", "true");
+    aiSkillDeviceSearch.value = "";
+    renderSkillDeviceOptions();
+    setTimeout(() => aiSkillDeviceSearch.focus(), 0);
+  }
+
+  function closeSkillDeviceMenu() {
+    if (!aiSkillDeviceMenu) return;
+    aiSkillDeviceMenu.hidden = true;
+    aiSkillDeviceTrigger.setAttribute("aria-expanded", "false");
+  }
+
+  function selectSkillDevice(kind) {
+    const device = skillDevices().find((item) => item.kind === kind);
+    if (!device) return;
+    aiSkillDeviceKind = kind;
+    aiSkill.value = device.skill || "";
+    aiSkillSaved.hidden = true;
+    hideAiSettingsError();
+    closeSkillDeviceMenu();
+    renderSkillDevicePicker();
+  }
+
   function fillSkillForm() {
     aiSharedSkill.value = aiState.shared_skill || "";
     aiSharedSkillSaved.hidden = true;
-    aiSkill.value = aiState.skill || "";
+    const devices = skillDevices();
+    if (!devices.some((device) => device.kind === aiSkillDeviceKind)) {
+      aiSkillDeviceKind =
+        aiState.active_device_kind || (devices[0] && devices[0].kind) || "";
+    }
+    const selected = selectedSkillDevice();
+    aiSkill.value = selected ? selected.skill || "" : aiState.skill || "";
     aiSkillSaved.hidden = true;
+    closeSkillDeviceMenu();
+    renderSkillDevicePicker();
     aiMinVibrateLevel.value = String(aiState.min_vibrate_level ?? 15);
     aiMinVibrateSeconds.value = String(aiState.min_vibrate_seconds ?? 30);
-    aiHeartbeatLevel.value = String(aiState.heartbeat_level ?? 10);
+    aiHeartbeatLevel.value = String(aiState.heartbeat_level ?? 25);
     aiControlLimitsSaved.hidden = true;
   }
 
@@ -4258,6 +4426,7 @@
     aiSettingsPanels.forEach((panel) => {
       panel.hidden = panel.dataset.aiSettingsPanel !== name;
     });
+    if (name !== "skill") closeSkillDeviceMenu();
     hideAiSettingsError();
   }
 
@@ -4422,7 +4591,6 @@
       hideAiError();
       stopHeartbeat(false);
       await api.stop();
-      aiControlState = { action: "stop", level: 0, seconds: 0 };
       resetWaveHistory();
       renderAiControlStatus(state);
       renderControlDashboard(state);
@@ -4768,14 +4936,31 @@
     hideAiSettingsError();
   });
 
+  aiSkillDeviceTrigger.addEventListener("click", () => {
+    if (aiSkillDeviceMenu.hidden) openSkillDeviceMenu();
+    else closeSkillDeviceMenu();
+  });
+  aiSkillDeviceSearch.addEventListener("input", renderSkillDeviceOptions);
+  document.addEventListener("mousedown", (event) => {
+    if (!aiSkillDeviceMenu.hidden && !aiSkillDevicePicker.contains(event.target)) {
+      closeSkillDeviceMenu();
+    }
+  });
+
   let aiHeartbeatOn = false;
   let aiHeartbeatTimer = null;
   let aiHeartbeatSent = false;
 
-  function updateHeartbeatUi() {
-    aiHeartbeatBtn.textContent = aiHeartbeatOn ? "停止心跳" : "启动心跳";
+  function updateHeartbeatUi(label = "") {
     aiHeartbeatBtn.classList.toggle("btn-danger", aiHeartbeatOn);
-    if (!aiHeartbeatOn) aiHeartbeatStatus.textContent = "";
+    if (!aiHeartbeatOn) {
+      aiHeartbeatBtn.textContent = "启动心跳";
+      aiHeartbeatBtn.title = "";
+      return;
+    }
+    const level = Number(aiState.heartbeat_level ?? 25);
+    aiHeartbeatBtn.textContent = label || `心跳 ${level}`;
+    aiHeartbeatBtn.title = "再次点击停止心跳";
   }
 
   async function heartbeatTick() {
@@ -4783,16 +4968,20 @@
     try {
       const state = await api.get_state();
       if (state.phase !== "connected") {
-        aiHeartbeatStatus.textContent = "未连接设备";
+        updateHeartbeatUi("未连接设备");
         return;
       }
-      if (state.sound_on || (state.wave && state.wave.active)) return;
+      if (state.sound_on || (state.wave && state.wave.active)) {
+        updateHeartbeatUi();
+        return;
+      }
       const level = Number(aiState.heartbeat_level ?? 25);
       await api.vibrate(Math.round(level / 2));
       aiHeartbeatSent = true;
-      aiHeartbeatStatus.textContent = `心跳中 · ${level}`;
+      updateHeartbeatUi(`心跳 ${level}`);
     } catch (err) {
-      aiHeartbeatStatus.textContent = err.message || "心跳失败";
+      updateHeartbeatUi("心跳失败");
+      aiHeartbeatBtn.title = err.message || "心跳失败";
     }
   }
 
@@ -4874,11 +5063,14 @@
 
   aiSkillResetBtn.addEventListener("click", async () => {
     if (!api || aiBusy) return;
+    const kind = aiSkillDeviceKind || aiState.active_device_kind || "tfrock";
     aiSkillResetBtn.disabled = true;
     try {
-      const next = await api.ai_reset_skill();
+      const next = await api.ai_reset_skill(kind);
       if (next) applyAiState(next);
-      aiSkill.value = aiState.skill || "";
+      const selected = selectedSkillDevice();
+      aiSkill.value = selected ? selected.skill || "" : aiState.skill || "";
+      renderSkillDevicePicker();
       aiSkillSaved.hidden = false;
       hideAiSettingsError();
     } catch (err) {
@@ -4895,13 +5087,16 @@
       showAiSettingsError("控制规则不能为空。");
       return;
     }
+    const kind = aiSkillDeviceKind || aiState.active_device_kind || "tfrock";
     aiBusy = true;
     aiSkillSaveBtn.disabled = true;
     hideAiSettingsError();
     try {
-      const next = await api.ai_set_skill(skill);
+      const next = await api.ai_set_skill(kind, skill);
       if (next) applyAiState(next);
-      aiSkill.value = aiState.skill || "";
+      const selected = selectedSkillDevice();
+      aiSkill.value = selected ? selected.skill || "" : aiState.skill || "";
+      renderSkillDevicePicker();
       aiSkillSaved.hidden = false;
     } catch (err) {
       showAiSettingsError(errText(err));
@@ -5358,13 +5553,14 @@
     if (action) await action();
   });
   confirmCancel.addEventListener("click", closeConfirm);
+  aiControlClose.addEventListener("click", () => closeModal(aiControlModal));
   aiSettingsClose.addEventListener("click", () => closeModal(aiSettingsModal));
   newSessionClose.addEventListener("click", () => closeModal(newSessionModal));
   newSessionCancel.addEventListener("click", () => closeModal(newSessionModal));
   renameSessionClose.addEventListener("click", () => closeModal(renameSessionModal));
   renameSessionCancel.addEventListener("click", () => closeModal(renameSessionModal));
 
-  [aiSettingsModal, aiSessionListModal, newSessionModal, renameSessionModal, confirmModal].forEach((modal) => {
+  [aiSettingsModal, aiSessionListModal, newSessionModal, renameSessionModal, confirmModal, aiControlModal].forEach((modal) => {
     modal.addEventListener("mousedown", (event) => {
       if (event.target !== modal) return;
       if (modal === confirmModal) closeConfirm();
@@ -5374,6 +5570,10 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (!aiSkillDeviceMenu.hidden) {
+      closeSkillDeviceMenu();
+      return;
+    }
     if (!confirmModal.hidden) {
       closeConfirm();
     } else if (!renameSessionModal.hidden) {
@@ -5384,6 +5584,8 @@
       closeModal(aiSessionListModal);
     } else if (!aiSettingsModal.hidden) {
       closeModal(aiSettingsModal);
+    } else if (!aiControlModal.hidden) {
+      closeModal(aiControlModal);
     }
   });
 
@@ -5708,9 +5910,9 @@
       ai_model_remove: (id) => invoke("ai_model_remove", { id }),
       ai_set_roles: (roles) => invoke("ai_set_roles", { roles }),
       ai_set_shared_skill: (skill) => invoke("ai_set_shared_skill", { skill }),
-      ai_set_skill: (skill) => invoke("ai_set_skill", { skill }),
+      ai_set_skill: (kind, skill) => invoke("ai_set_skill", { kind, skill }),
       ai_reset_shared_skill: () => invoke("ai_reset_shared_skill"),
-      ai_reset_skill: () => invoke("ai_reset_skill"),
+      ai_reset_skill: (kind) => invoke("ai_reset_skill", { kind }),
       ai_set_control_limits: (minLevel, minSeconds, heartbeatLevel) =>
         invoke("ai_set_control_limits", { minLevel, minSeconds, heartbeatLevel }),
       ai_set_system_prompt: (systemPrompt) =>

@@ -439,7 +439,7 @@
         let state = svc
             .create_persona(
                 "测试人设",
-                "你是测试人设，与{{Username}}是青梅竹马，{{uSeR}}的朋友。",
+                "你是测试人设，与<user>是青梅竹马，<USER>的朋友。",
             )
             .unwrap();
         let pid = persona_id(&state, "测试人设");
@@ -448,6 +448,18 @@
             .unwrap();
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
         assert_eq!(state["sessions"][0]["user_card_name"], "小明改");
+        svc.memory_upsert_rows(
+            sid,
+            "global_data",
+            &[json!({
+                "当前详细地点": "<user>的公寓-客厅",
+                "上轮场景时间": "2026-02-03 09:00 周二",
+                "经过的时间": "3小时20分",
+                "当前时间": "2026-02-03 12:20 周二"
+            })],
+            MemoryWriteMode::User,
+        )
+        .unwrap();
         svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
             .unwrap();
         svc.send_message(sid, "你好", "req-user-card").unwrap();
@@ -455,8 +467,17 @@
         assert!(system.contains("【主角卡】\n用户的名字：小明改\n外貌：黑发，性格：安静"));
         assert!(system.contains("与小明改是青梅竹马"), "{system}");
         assert!(system.contains("小明改的朋友"), "{system}");
-        assert!(!system.contains("{{Username}}"));
-        assert!(!system.contains("{{uSeR}}"));
+        assert!(
+            system.contains("替 `小明改` 做出任何有关性高潮的决定"),
+            "{system}"
+        );
+        assert!(system.contains("描写 `小明改` 的性高潮"), "{system}");
+        assert!(system.contains("高潮后 `小明改` 不会疲劳"), "{system}");
+        assert!(system.contains("对 `小明改` 的敏感部位"), "{system}");
+        assert!(system.contains("剧情明确描写了 `小明改` 因角色行为"), "{system}");
+        assert!(system.contains("小明改的公寓-客厅"), "{system}");
+        assert!(!system.contains("<user>"));
+        assert!(!system.contains("<USER>"));
         let usage = svc.context_usage(sid, None).unwrap();
         assert!(usage["segments"]
             .as_array()
@@ -959,7 +980,7 @@
         let memory_conflict = system.find("【记忆表使用说明】").unwrap();
         assert!(base < skill && skill_end < persona && persona < worldbook, "{system}");
         assert!(worldbook < memory_rules && memory_rules < memory_conflict, "{system}");
-        assert!(system.starts_with("你正在进行角色扮演"));
+        assert!(system.starts_with("# 角色扮演基础规则"));
         assert!(system.contains("阶段性整理的快照"));
 
         let events = sink.events();
@@ -1346,6 +1367,16 @@
         );
         let state = svc.get_state().unwrap();
         assert_eq!(state["skill"], crate::prompts::DEFAULT_SKILL);
+        assert_eq!(state["default_skill"], crate::prompts::DEFAULT_SKILL);
+        assert_eq!(state["active_device_kind"], "tfrock");
+        assert_eq!(state["device_skills"][0]["kind"], "tfrock");
+        assert_eq!(state["device_skills"][0]["name"], "TF-ROCK");
+        assert_eq!(state["device_skills"][0]["active"], true);
+        assert_eq!(
+            state["device_skills"][0]["default_skill"],
+            crate::prompts::DEFAULT_SKILL
+        );
+        assert!(svc.set_device_skill("unknown", "x").is_err());
         let file = std::fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../skills/tfrock-control/SKILL.md"),
         )
@@ -1373,6 +1404,10 @@
 
         let state = svc.set_skill(" 自定义规则：只在雨夜控制玩具。 ").unwrap();
         assert_eq!(state["skill"], "自定义规则：只在雨夜控制玩具。");
+        assert_eq!(
+            state["device_skills"][0]["skill"],
+            "自定义规则：只在雨夜控制玩具。"
+        );
         assert!(svc.set_skill("   ").is_err());
 
         let cfg = read_config(&env.config());
@@ -1392,6 +1427,28 @@
         let system = &model2.requests()[0].messages[0].content;
         assert!(system.contains("自定义规则：只在雨夜控制玩具。"));
         assert!(!system.contains("TF-ROCK 控制规则"));
+
+        let state = reopened.reset_skill().unwrap();
+        assert_eq!(state["skill"], crate::prompts::DEFAULT_SKILL);
+        assert_eq!(state["device_skills"][0]["skill"], crate::prompts::DEFAULT_SKILL);
+
+        let state = reopened.set_shared_skill("自定义共享规则").unwrap();
+        assert_eq!(state["shared_skill"], "自定义共享规则");
+        let state = reopened.reset_shared_skill().unwrap();
+        assert_eq!(state["shared_skill"], crate::prompts::SHARED_CONTROL_SKILL);
+
+        let state = reopened.set_system_prompt("自定义系统提示词").unwrap();
+        assert_eq!(state["system_prompt"], "自定义系统提示词");
+        let state = reopened.reset_system_prompt().unwrap();
+        assert_eq!(state["system_prompt"], crate::prompts::BASE_ROLEPLAY_PROMPT);
+        assert_eq!(
+            state["default_system_prompt"],
+            crate::prompts::BASE_ROLEPLAY_PROMPT
+        );
+        let cfg = read_config(&env.config());
+        assert_eq!(cfg["ai"]["skill"], "");
+        assert_eq!(cfg["ai"]["shared_skill"], "");
+        assert_eq!(cfg["ai"]["system_prompt"], "");
     }
 
     #[test]
@@ -1449,6 +1506,19 @@
             "control tools execute immediately when the model calls them"
         );
         assert_eq!(snapshot["messages"][1]["has_control"], true);
+        assert_eq!(snapshot["messages"][1]["control"][0]["action"], "vibrate");
+        assert_eq!(snapshot["messages"][1]["control"][0]["level"], 30);
+        assert_eq!(snapshot["messages"][1]["control"][1]["action"], "wave");
+        assert_eq!(snapshot["messages"][1]["control"][1]["loop"], true);
+        assert_eq!(
+            snapshot["messages"][1]["control"][1]["step_list"][0]["strength"],
+            40.0
+        );
+        assert_eq!(
+            snapshot["messages"][1]["control"].as_array().unwrap().len(),
+            2,
+            "stop is not stored as a control detail"
+        );
 
         let requests = model.requests();
         assert_eq!(requests.len(), 3);
@@ -1618,7 +1688,7 @@
         assert_eq!(status["connected"], false);
         let stopped: Value = serde_json::from_str(&tool_messages[3].content).unwrap();
         assert_eq!(stopped["ok"], true);
-        assert_eq!(snapshot["messages"][1]["has_control"], true);
+        assert_eq!(snapshot["messages"][1]["has_control"], false);
     }
 
     #[test]

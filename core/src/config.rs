@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::context::DEFAULT_CONTEXT_BUDGET;
-use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL, SHARED_CONTROL_SKILL};
+use crate::prompts::{BASE_ROLEPLAY_PROMPT, SHARED_CONTROL_SKILL};
 use crate::settings::{load_config, update_config};
 
 pub const DEFAULT_AUTO_INTERVAL_LAYERS: u64 = 2;
@@ -190,22 +190,45 @@ pub fn substitute_user_placeholders(text: &str, user_name: &str) -> String {
     };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = rest.find("{{") {
+    while let Some(start) = next_placeholder_start(rest) {
         out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("}}") {
-            let token = &after[..end];
-            if token.eq_ignore_ascii_case("user") || token.eq_ignore_ascii_case("username") {
-                out.push_str(name);
-                rest = &after[end + 2..];
-                continue;
+        let after = &rest[start + 1..];
+        if rest[start..].starts_with("{{") {
+            let after = &rest[start + 2..];
+            if let Some(end) = after.find("}}") {
+                let token = &after[..end];
+                if token.eq_ignore_ascii_case("user") || token.eq_ignore_ascii_case("username") {
+                    out.push_str(name);
+                    rest = &after[end + 2..];
+                    continue;
+                }
             }
+            out.push_str("{{");
+            rest = after;
+        } else {
+            if let Some(end) = after.find('>') {
+                let token = after[..end].trim();
+                if token.eq_ignore_ascii_case("user") || token.eq_ignore_ascii_case("username") {
+                    out.push_str(name);
+                    rest = &after[end + 1..];
+                    continue;
+                }
+            }
+            out.push('<');
+            rest = after;
         }
-        out.push_str("{{");
-        rest = after;
     }
     out.push_str(rest);
     out
+}
+
+fn next_placeholder_start(text: &str) -> Option<usize> {
+    match (text.find("{{"), text.find('<')) {
+        (Some(brace), Some(angle)) => Some(brace.min(angle)),
+        (Some(brace), None) => Some(brace),
+        (None, Some(angle)) => Some(angle),
+        (None, None) => None,
+    }
 }
 
 pub fn model_section_from_config(config_path: &Path, section_name: &str) -> Value {
@@ -674,9 +697,73 @@ fn read_text_or_default(config_path: &Path, key: &str, default: &str) -> String 
     }
 }
 
-/// 当前生效的控制规则（Skill）：配置中存储的值；缺失或空白时回退到内置默认内容。
-pub fn read_skill(config_path: &Path) -> String {
-    read_text_or_default(config_path, "skill", DEFAULT_SKILL)
+/// 当前保存的设备类型（`device.kind`），缺省为 TF-ROCK。
+pub fn read_device_kind(config_path: &Path) -> crate::device::DeviceKind {
+    load_config(config_path)
+        .get("device")
+        .and_then(|device| device.get("kind"))
+        .and_then(Value::as_str)
+        .and_then(|raw| crate::device::DeviceKind::parse(raw).ok())
+        .unwrap_or(crate::device::DeviceKind::TfRock)
+}
+
+/// 某类设备当前生效的控制规则（Skill）：按设备类型读取配置，缺失或空白时回退到该设备的内置默认内容。
+pub fn read_device_skill(config_path: &Path, kind: crate::device::DeviceKind) -> String {
+    let cfg = load_config(config_path);
+    if let Some(stored) = cfg
+        .pointer(&format!("/ai/device_skills/{}", kind.as_str()))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        return stored.to_string();
+    }
+    if kind == crate::device::DeviceKind::TfRock {
+        let legacy = cfg
+            .get("ai")
+            .and_then(|ai| ai.get("skill"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if !legacy.is_empty() {
+            return legacy.to_string();
+        }
+    }
+    kind.default_skill().to_string()
+}
+
+/// 保存某类设备的控制规则；空字符串表示恢复内置默认。
+pub fn write_device_skill(
+    config_path: &Path,
+    kind: crate::device::DeviceKind,
+    skill: &str,
+) -> Result<(), String> {
+    let trimmed = skill.trim();
+    let patch = match kind {
+        crate::device::DeviceKind::TfRock => json!({ "ai": { "skill": trimmed } }),
+        #[allow(unreachable_patterns)]
+        other => json!({ "ai": { "device_skills": { other.as_str(): trimmed } } }),
+    };
+    update_config(config_path, &patch)
+}
+
+/// 给设置页展示的设备列表及各设备当前生效的控制规则与内置默认值。
+pub fn device_skill_list(
+    config_path: &Path,
+    active: crate::device::DeviceKind,
+) -> Vec<Value> {
+    crate::device::DeviceKind::all()
+        .iter()
+        .map(|kind| {
+            json!({
+                "kind": kind.as_str(),
+                "name": kind.label(),
+                "active": *kind == active,
+                "skill": read_device_skill(config_path, *kind),
+                "default_skill": kind.default_skill().to_string(),
+            })
+        })
+        .collect()
 }
 
 /// 当前生效的共享控制规则：配置中存储的值；缺失或空白时回退到内置默认内容。

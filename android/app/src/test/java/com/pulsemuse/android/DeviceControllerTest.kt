@@ -103,6 +103,7 @@ class DeviceControllerTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         assertTrue(controller.state.connected)
@@ -432,6 +433,7 @@ class DeviceControllerTest {
         soundLevel = 0,
         soundDb = -120.0,
         soundRunning = false,
+        aiControlled = false,
     )
 
     @Test

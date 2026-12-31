@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use futures::future::BoxFuture;
 use pulsemuse_core::control::ControlCore;
 use pulsemuse_core::device::{
-    DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport,
+    Device, DeviceAction, DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport,
 };
 use pulsemuse_core::platform::PlatformCapabilities;
 use pulsemuse_core::sound::{SoundCapture, SoundSnapshot};
@@ -283,7 +283,13 @@ fn control_core_wave_advances_and_finishes() {
     wait_until(|| transport.calls().iter().any(|call| call == "vibrate:15:true"));
     wait_until(|| transport.calls().iter().any(|call| call == "vibrate:25:true"));
     wait_until(|| transport.calls().iter().any(|call| call == "stop"));
-    wait_until(|| core.get_state()["wave"]["active"] == false);
+    wait_until(|| {
+        let state = core.get_state();
+        state["wave"]["active"] == false && state["running"] == false
+    });
+    let state = core.get_state();
+    assert_eq!(state["intensity"], 0);
+    assert_eq!(state["mode"], serde_json::Value::Null);
     core.shutdown();
 }
 
@@ -307,6 +313,110 @@ fn control_core_sound_resonance_tracks_level_and_stops() {
     assert_eq!(state["sound_on"], false);
     wait_until(|| transport.calls().iter().any(|call| call == "stop"));
     assert!(!sound.started.load(Ordering::SeqCst));
+    core.shutdown();
+}
+
+#[test]
+fn control_core_manual_and_preset_close_sound_resonance() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport.clone(), sound, platform);
+    wait_until(|| core.is_connected());
+
+    core.set_sound(true);
+    assert_eq!(core.get_state()["sound_on"], true);
+    core.vibrate(20).unwrap();
+    let state = core.get_state();
+    assert_eq!(state["sound_on"], false);
+    assert_eq!(state["running"], true);
+    assert_eq!(state["mode_label"], "手动");
+    wait_until(|| transport.calls().iter().any(|call| call == "vibrate:20:false"));
+
+    core.set_sound(true);
+    core.set_mode(3).unwrap();
+    let state = core.get_state();
+    assert_eq!(state["sound_on"], false);
+    assert_eq!(state["mode"], 3);
+    wait_until(|| transport.calls().iter().any(|call| call == "mode:3"));
+    core.shutdown();
+}
+
+#[test]
+fn control_core_sound_off_when_already_off_keeps_manual_output_state() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport.clone(), sound, platform);
+    wait_until(|| core.is_connected());
+
+    core.vibrate(20).unwrap();
+    let before = core.get_state();
+    assert_eq!(before["running"], true);
+    assert_eq!(before["intensity"], 40);
+    assert_eq!(before["mode_label"], "手动");
+
+    let state = core.set_sound(false);
+    assert_eq!(state["sound_on"], false);
+    assert_eq!(state["running"], true);
+    assert_eq!(state["intensity"], 40);
+    assert_eq!(state["mode_label"], "手动");
+    core.shutdown();
+}
+
+#[test]
+fn control_core_ai_actions_mark_mode_as_ai_until_manual_override_or_stop() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport.clone(), sound, platform);
+    wait_until(|| core.is_connected());
+
+    core.execute_ai(DeviceAction::Vibrate { level: 20 }).unwrap();
+    let state = core.get_state();
+    assert_eq!(state["ai_controlled"], true);
+    assert_eq!(state["mode_label"], "AI");
+    assert_eq!(state["mode"], serde_json::Value::Null);
+
+    core.vibrate(10).unwrap();
+    let state = core.get_state();
+    assert_eq!(state["ai_controlled"], false);
+    assert_eq!(state["mode_label"], "手动");
+
+    core.execute_ai(DeviceAction::Wave {
+        steps: vec![pulsemuse_core::wave::WaveStep {
+            strength: 20.0,
+            seconds: 0.2,
+        }],
+        loop_: true,
+    })
+    .unwrap();
+    let state = core.get_state();
+    assert_eq!(state["ai_controlled"], true);
+    assert_eq!(state["mode_label"], "AI");
+
+    core.execute_ai(DeviceAction::Stop).unwrap();
+    wait_until(|| core.get_state()["mode_label"] == "待机");
+    let state = core.get_state();
+    assert_eq!(state["ai_controlled"], false);
+    assert_eq!(state["mode_label"], "待机");
+    core.shutdown();
+}
+
+#[test]
+fn control_core_wave_steps_reject_overflowing_seconds() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport, sound, platform);
+    wait_until(|| core.is_connected());
+
+    let steps = vec![pulsemuse_core::wave::WaveStep {
+        strength: 10.0,
+        seconds: 1e20,
+    }];
+    assert!(core.start_wave_steps(steps, false).is_err());
+    assert!(core.is_connected());
     core.shutdown();
 }
 

@@ -374,6 +374,7 @@ pub fn ensure_card_schema(conn: &Connection) -> Result<(), String> {
     populate_missing_sync_ids(conn)?;
     crate::ai::seed_builtin_persona(conn)?;
     crate::ai::seed_builtin_persona_opening(conn)?;
+    crate::ai::seed_builtin_persona_content(conn)?;
     Ok(())
 }
 

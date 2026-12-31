@@ -9,12 +9,12 @@ use serde_json::Value;
 
 use crate::ai::AiService;
 use crate::config;
-use crate::device::Device;
+use crate::device::{Device, DeviceKind};
 use crate::events::{AiEvent, EventSink};
 use crate::ffi_control::AndroidControl;
 use crate::memory::MemoryWriteMode;
 use crate::model_client::{self, HttpModelClient};
-use crate::prompts::{BASE_ROLEPLAY_PROMPT, DEFAULT_SKILL, SHARED_CONTROL_SKILL};
+use crate::prompts::{BASE_ROLEPLAY_PROMPT, SHARED_CONTROL_SKILL};
 use crate::settings::{self, Theme};
 use crate::sync::{self, SyncResult, SyncSettings};
 use crate::tools::UnavailableDevice;
@@ -625,6 +625,16 @@ pub fn fetch_models(base_url: String, api_key: String) -> Result<Vec<String>, Co
     model_client::fetch_models(&base_url, &api_key).map_err(ai_error)
 }
 
+/// 某类设备的设备控制规则（Skill）及其内置默认值。
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DeviceSkillSetting {
+    pub kind: String,
+    pub name: String,
+    pub skill: String,
+    pub default_skill: String,
+    pub active: bool,
+}
+
 /// 设置页展示的 Skill 与系统提示词内容及内置默认值。
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct PromptSettings {
@@ -637,6 +647,8 @@ pub struct PromptSettings {
     pub min_vibrate_level: i64,
     pub min_vibrate_seconds: f64,
     pub heartbeat_level: i64,
+    pub active_device_kind: String,
+    pub device_skills: Vec<DeviceSkillSetting>,
 }
 
 /// 读取 WebDAV 同步设置（不含同步密码）。
@@ -689,16 +701,29 @@ pub fn sync_download(data_dir: String, sync_password: String) -> Result<SyncResu
 #[uniffi::export]
 pub fn read_prompt_settings(data_dir: String) -> PromptSettings {
     let path = config_file(&data_dir);
+    let active_kind = config::read_device_kind(&path);
+    let device_skills = DeviceKind::all()
+        .iter()
+        .map(|kind| DeviceSkillSetting {
+            kind: kind.as_str().to_string(),
+            name: kind.label().to_string(),
+            skill: config::read_device_skill(&path, *kind),
+            default_skill: kind.default_skill().to_string(),
+            active: *kind == active_kind,
+        })
+        .collect();
     PromptSettings {
         shared_skill: config::read_shared_skill(&path),
-        skill: config::read_skill(&path),
+        skill: config::read_device_skill(&path, active_kind),
         system_prompt: config::read_system_prompt(&path),
         default_shared_skill: SHARED_CONTROL_SKILL.to_string(),
-        default_skill: DEFAULT_SKILL.to_string(),
+        default_skill: active_kind.default_skill().to_string(),
         default_system_prompt: BASE_ROLEPLAY_PROMPT.to_string(),
         min_vibrate_level: config::read_min_vibrate_level(&path),
         min_vibrate_seconds: config::read_min_vibrate_seconds(&path),
         heartbeat_level: config::read_heartbeat_level(&path),
+        active_device_kind: active_kind.as_str().to_string(),
+        device_skills,
     }
 }
 
@@ -719,20 +744,22 @@ pub fn save_control_limits(
     .map_err(CoreError::InvalidInput)
 }
 
-/// 保存共享控制规则与设备控制规则；两者都为空表示恢复默认（同步删除标记）。
+/// 保存共享控制规则与当前设备的控制规则；空字符串表示恢复默认（同步删除标记）。
 #[uniffi::export]
 pub fn save_skill(
     data_dir: String,
     shared_skill: String,
     skill: String,
 ) -> Result<(), CoreError> {
+    let path = config_file(&data_dir);
     let patch = serde_json::json!({
         "ai": {
             "shared_skill": shared_skill.trim(),
-            "skill": skill.trim(),
         }
     });
-    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+    settings::update_config(&path, &patch).map_err(sync_error)?;
+    let kind = config::read_device_kind(&path);
+    config::write_device_skill(&path, kind, &skill).map_err(CoreError::InvalidInput)
 }
 
 #[uniffi::export]
@@ -742,9 +769,14 @@ pub fn save_shared_skill(data_dir: String, shared_skill: String) -> Result<(), C
 }
 
 #[uniffi::export]
-pub fn save_device_skill(data_dir: String, skill: String) -> Result<(), CoreError> {
-    let patch = serde_json::json!({ "ai": { "skill": skill.trim() } });
-    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+pub fn save_device_skill(
+    data_dir: String,
+    kind: String,
+    skill: String,
+) -> Result<(), CoreError> {
+    let kind = DeviceKind::parse(&kind).map_err(CoreError::InvalidInput)?;
+    config::write_device_skill(&config_file(&data_dir), kind, &skill)
+        .map_err(CoreError::InvalidInput)
 }
 
 #[uniffi::export]
@@ -754,9 +786,10 @@ pub fn reset_shared_skill(data_dir: String) -> Result<(), CoreError> {
 }
 
 #[uniffi::export]
-pub fn reset_device_skill(data_dir: String) -> Result<(), CoreError> {
-    let patch = serde_json::json!({ "ai": { "skill": "" } });
-    settings::update_config(&config_file(&data_dir), &patch).map_err(sync_error)
+pub fn reset_device_skill(data_dir: String, kind: String) -> Result<(), CoreError> {
+    let kind = DeviceKind::parse(&kind).map_err(CoreError::InvalidInput)?;
+    config::write_device_skill(&config_file(&data_dir), kind, "")
+        .map_err(CoreError::InvalidInput)
 }
 
 /// 保存系统提示词；空字符串表示恢复默认（同步删除标记）。

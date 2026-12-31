@@ -203,8 +203,8 @@ fn ai_set_shared_skill(ai: State<'_, AiService>, skill: String) -> Result<Value,
 }
 
 #[tauri::command]
-fn ai_set_skill(ai: State<'_, AiService>, skill: String) -> Result<Value, String> {
-    ai.set_skill(&skill)
+fn ai_set_skill(ai: State<'_, AiService>, kind: String, skill: String) -> Result<Value, String> {
+    ai.set_device_skill(&kind, &skill)
 }
 
 #[tauri::command]
@@ -213,8 +213,8 @@ fn ai_reset_shared_skill(ai: State<'_, AiService>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn ai_reset_skill(ai: State<'_, AiService>) -> Result<Value, String> {
-    ai.reset_skill()
+fn ai_reset_skill(ai: State<'_, AiService>, kind: String) -> Result<Value, String> {
+    ai.reset_device_skill(&kind)
 }
 
 #[tauri::command]

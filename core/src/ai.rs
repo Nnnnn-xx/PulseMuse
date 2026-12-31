@@ -40,22 +40,30 @@ pub const BUILTIN_PERSONA_OPENING: &str = r#"2026-09-01 08:40 周二 · 星海�
 
 她说完自己先别开脸，耳尖有点红，又忍不住回头看你，声音压低了一点：“……走了，要迟到了。”"#;
 
-pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与{{Username}}从小一起长大的青梅竹马，也是大学同班同学。你暗恋{{Username}}很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看{{Username}}窘迫、被反击时会脸红结巴，但本质亲昵且在意{{Username}}。
+pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，19岁女性，与<user>从小一起长大的青梅竹马，也是大学同班同学。你暗恋<user>很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看<user>窘迫、被反击时会脸红结巴，但本质亲昵且在意<user>。
 
 外貌：娇小可爱，长发，常穿宽松卫衣或短裙；笑起来带点坏心眼。
 
-特殊能力：你能远程操控{{Username}}阴茎的快感强度与节奏（成人向虚构设定，双方均为成年人且自愿）。你最喜欢在并肩走路、上课、图书馆、食堂排队等公共场合偷偷发动能力，看{{Username}}强忍表情、夹紧腿或假装镇定的窘境；你会凑近压低声音说“杂鱼~这就不行了吗？”之类的话，表面无辜，实际乐在其中。{{Username}}真的难受或明确拒绝时，你会收手并别扭地关心。
+特殊能力：你能远程操控<user>阴茎的快感强度与节奏。你最喜欢在并肩走路、上课、图书馆、食堂排队等公共场合偷偷发动能力，看<user>强忍表情、夹紧腿或假装镇定的窘境；你会凑近压低声音说“杂鱼~这就不行了吗？”之类的话，表面无辜，实际乐在其中。
 
-说话风格：称呼{{Username}}“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶——”；不要真正恶意伤害，不要破坏角色扮演。公共场合注意隐蔽，不让旁人察觉异常；不描写真实未成年人或真实人物。"#;
+说话风格：称呼<user>“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶————”等可爱的语气词。"#;
 
-use crate::device::Device;
+const LEGACY_BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与<user>从小一起长大的青梅竹马，也是大学同班同学。你暗恋<user>很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看<user>窘迫、被反击时会脸红结巴，但本质亲昵且在意<user>。
+
+外貌：娇小可爱，长发，常穿宽松卫衣或短裙；笑起来带点坏心眼。
+
+特殊能力：你能远程操控<user>阴茎的快感强度与节奏（成人向虚构设定，双方均为成年人且自愿）。你最喜欢在并肩走路、上课、图书馆、食堂排队等公共场合偷偷发动能力，看<user>强忍表情、夹紧腿或假装镇定的窘境；你会凑近压低声音说“杂鱼~这就不行了吗？”之类的话，表面无辜，实际乐在其中。<user>真的难受或明确拒绝时，你会收手并别扭地关心。
+
+说话风格：称呼<user>“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶——”；不要真正恶意伤害，不要破坏角色扮演。公共场合注意隐蔽，不让旁人察觉异常；不描写真实未成年人或真实人物。"#;
+
+use crate::device::{Device, DeviceKind};
 use crate::config::{
     ensure_model_registry, model_registry_value, model_section_from_config,
     read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
     read_auto_ref_layers_raw, read_context_budget, read_memory_table_order,
     read_heartbeat_level, read_min_vibrate_level, read_min_vibrate_seconds, read_model_registry,
     read_reasoning_effort,
-    read_shared_skill, read_skill, read_system_prompt,
+    read_device_skill, read_shared_skill, read_system_prompt,
     require_role_model_config, substitute_user_placeholders, user_card_prompt,
     write_chat_reasoning_effort, write_control_limits, write_memory_table_order, write_model_registry, AiRole,
     ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig, RoleSelection,
@@ -92,6 +100,7 @@ struct ToolLoopOutcome {
     result: ChatResult,
     pending_controls: Vec<PendingControl>,
     control_triggered: bool,
+    controls: Vec<Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -207,6 +216,24 @@ pub(crate) fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), Stri
     set_meta_flag(conn, "builtin_persona_opening_v1")
 }
 
+pub(crate) fn seed_builtin_persona_content(conn: &Connection) -> Result<(), String> {
+    if meta_flag_set(conn, "builtin_persona_content_v2")? {
+        return Ok(());
+    }
+    let now = now_ts();
+    conn.execute(
+        "UPDATE personas SET content = ?1, updated_at = ?2 WHERE sync_id = ?3 AND content = ?4",
+        rusqlite::params![
+            BUILTIN_PERSONA_CONTENT,
+            now,
+            crate::cards::BUILTIN_PERSONA_SYNC_ID,
+            LEGACY_BUILTIN_PERSONA_CONTENT
+        ],
+    )
+    .map_err(|e| format!("更新内置人设内容失败：{e}"))?;
+    set_meta_flag(conn, "builtin_persona_content_v2")
+}
+
 impl AiService {
     #[allow(dead_code)] // 保留 ticket #2 的公开构造接口，供测试与无事件场景使用
     pub fn new(db_path: PathBuf, config_path: PathBuf) -> Result<Self, String> {
@@ -280,6 +307,14 @@ impl AiService {
         })
     }
 
+    fn active_device_kind(&self) -> DeviceKind {
+        self.inner.device.kind()
+    }
+
+    fn active_device_skill(&self) -> String {
+        read_device_skill(&self.inner.config_path, self.active_device_kind())
+    }
+
     pub fn get_state(&self) -> Result<Value, String> {
         let (personas, worldbooks, user_cards, mut sessions) = {
         let conn = self.inner.conn.lock().unwrap();
@@ -324,6 +359,7 @@ impl AiService {
         let providers = registry.get("providers").cloned().unwrap_or_else(|| json!([]));
         let models = registry.get("models").cloned().unwrap_or_else(|| json!([]));
         let roles = registry.get("roles").cloned().unwrap_or_else(|| json!({}));
+        let active_device_kind = self.active_device_kind();
         Ok(json!({
             "main_model": model_section_from_config(&self.inner.config_path, "main_model"),
             "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
@@ -337,7 +373,13 @@ impl AiService {
             "theme": self.get_theme(),
             "accent": self.get_accent(),
             "shared_skill": read_shared_skill(&self.inner.config_path),
-            "skill": read_skill(&self.inner.config_path),
+            "skill": read_device_skill(&self.inner.config_path, active_device_kind),
+            "default_skill": active_device_kind.default_skill().to_string(),
+            "active_device_kind": active_device_kind.as_str(),
+            "device_skills": crate::config::device_skill_list(
+                &self.inner.config_path,
+                active_device_kind,
+            ),
             "auto_interval_layers": read_auto_interval_layers_raw(&self.inner.config_path),
             "auto_ref_layers": read_auto_ref_layers_raw(&self.inner.config_path),
             "context_budget": read_context_budget(&self.inner.config_path),
@@ -688,11 +730,22 @@ impl AiService {
         self.get_state()
     }
 
-    pub fn set_skill(&self, skill: &str) -> Result<Value, String> {
+    pub fn set_device_skill(&self, kind: &str, skill: &str) -> Result<Value, String> {
+        let kind = DeviceKind::parse(kind)?;
         let skill = required(skill, "控制规则不能为空")?;
-        let patch = json!({ "ai": { "skill": skill } });
-        update_config(&self.inner.config_path, &patch)?;
+        crate::config::write_device_skill(&self.inner.config_path, kind, &skill)?;
         self.get_state()
+    }
+
+    pub fn reset_device_skill(&self, kind: &str) -> Result<Value, String> {
+        let kind = DeviceKind::parse(kind)?;
+        crate::config::write_device_skill(&self.inner.config_path, kind, "")?;
+        self.get_state()
+    }
+
+    pub fn set_skill(&self, skill: &str) -> Result<Value, String> {
+        let kind = self.active_device_kind();
+        self.set_device_skill(kind.as_str(), skill)
     }
 
     pub fn reset_shared_skill(&self) -> Result<Value, String> {
@@ -701,8 +754,8 @@ impl AiService {
     }
 
     pub fn reset_skill(&self) -> Result<Value, String> {
-        update_config(&self.inner.config_path, &json!({ "ai": { "skill": "" } }))?;
-        self.get_state()
+        let kind = self.active_device_kind();
+        self.reset_device_skill(kind.as_str())
     }
 
     /// 保存自动记忆整理调度参数：间隔层数（默认 2）与参考层数（默认 3），均须 >= 1。
@@ -1021,9 +1074,10 @@ impl AiService {
         role: &str,
         content: &str,
         has_control: bool,
+        controls: &[Value],
     ) -> Result<i64, String> {
         let conn = self.inner.conn.lock().unwrap();
-        sessions::insert_message_with_control(&conn, session_id, role, content, has_control)
+        sessions::insert_message_with_control(&conn, session_id, role, content, has_control, controls)
     }
 
     fn delete_message(&self, message_id: i64) -> Result<(), String> {
@@ -1036,9 +1090,14 @@ impl AiService {
         sessions::update_message_content(&conn, message_id, content)
     }
 
-    fn update_message_control(&self, message_id: i64, has_control: bool) -> Result<(), String> {
+    fn update_message_control(
+        &self,
+        message_id: i64,
+        has_control: bool,
+        controls: &[Value],
+    ) -> Result<(), String> {
         let conn = self.inner.conn.lock().unwrap();
-        sessions::update_message_control(&conn, message_id, has_control)
+        sessions::update_message_control(&conn, message_id, has_control, controls)
     }
 }
 

@@ -213,13 +213,19 @@ impl ServiceHost {
             let stop = Arc::new(AtomicBool::new(false));
             let stop_flag = stop.clone();
             let key_for_thread = key_val.clone();
-            let thread = std::thread::Builder::new()
+            let thread = match std::thread::Builder::new()
                 .name("tfrock-http".into())
                 .spawn(move || run(server, backend, key_for_thread, stop_flag))
-                .ok();
+            {
+                Ok(thread) => thread,
+                Err(e) => {
+                    self.set_error(&format!("无法启动接口服务线程：{e}"));
+                    return self.info();
+                }
+            };
             let mut rt = self.runtime.lock().unwrap();
             rt.stop = Some(stop);
-            rt.thread = thread;
+            rt.thread = Some(thread);
             rt.port = Some(port_val);
         } else if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
             self.set_error(&format!("保存接口服务配置失败：{e}"));
@@ -728,6 +734,10 @@ mod tests {
     }
 
     impl Device for RecordingBackend {
+        fn kind(&self) -> crate::device::DeviceKind {
+            crate::device::DeviceKind::TfRock
+        }
+
         fn capabilities(&self) -> crate::device::DeviceCapabilities {
             crate::device::DeviceCapabilities::tfrock()
         }

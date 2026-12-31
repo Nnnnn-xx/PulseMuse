@@ -104,9 +104,9 @@ interface CoreBridge {
     fun readPromptSettings(): PromptSettings
     fun saveSkill(sharedSkill: String, skill: String)
     fun saveSharedSkill(sharedSkill: String)
-    fun saveDeviceSkill(skill: String)
+    fun saveDeviceSkill(kind: String, skill: String)
     fun resetSharedSkill()
-    fun resetDeviceSkill()
+    fun resetDeviceSkill(kind: String)
     fun saveControlLimits(minLevel: Long, minSeconds: Double, heartbeatLevel: Long)
     fun saveSystemPrompt(systemPrompt: String)
 }
@@ -168,12 +168,12 @@ class UniffiCoreBridge(private val dataDir: String) : CoreBridge {
     override fun saveSharedSkill(sharedSkill: String) =
         ffiSaveSharedSkill(dataDir, sharedSkill)
 
-    override fun saveDeviceSkill(skill: String) =
-        ffiSaveDeviceSkill(dataDir, skill)
+    override fun saveDeviceSkill(kind: String, skill: String) =
+        ffiSaveDeviceSkill(dataDir, kind, skill)
 
     override fun resetSharedSkill() = ffiResetSharedSkill(dataDir)
 
-    override fun resetDeviceSkill() = ffiResetDeviceSkill(dataDir)
+    override fun resetDeviceSkill(kind: String) = ffiResetDeviceSkill(dataDir, kind)
 
     override fun saveControlLimits(minLevel: Long, minSeconds: Double, heartbeatLevel: Long) =
         ffiSaveControlLimits(dataDir, minLevel, minSeconds, heartbeatLevel)

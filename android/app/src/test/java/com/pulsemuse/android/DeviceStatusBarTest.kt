@@ -44,6 +44,7 @@ class DeviceStatusBarTest {
         elapsed: Double = 17.5,
         duration: Double = 30.0,
         looping: Boolean = false,
+        aiControlled: Boolean = false,
     ) = ControlSnapshot(
         phase = if (connected) "connected" else "disconnected",
         error = null,
@@ -70,6 +71,7 @@ class DeviceStatusBarTest {
         soundLevel = 0,
         soundDb = -120.0,
         soundRunning = false,
+        aiControlled = aiControlled,
     )
 
     private fun setupState(
@@ -226,6 +228,34 @@ class DeviceStatusBarTest {
         val idle = deriveDeviceHudView(ControlUiState())
         assertFalse(idle.active)
         assertEquals("--", idle.countdown)
+
+        val aiWave = deriveDeviceHudView(
+            ControlUiState(
+                connected = true,
+                running = true,
+                aiControlled = true,
+                wave = WaveProgress(
+                    active = true,
+                    index = 1,
+                    total = 2,
+                    strength = 60.0,
+                    remaining = 12.5,
+                    elapsed = 17.5,
+                    duration = 30.0,
+                ),
+            ),
+        )
+        assertEquals("AI", aiWave.mode)
+
+        val aiManual = deriveDeviceHudView(
+            ControlUiState(connected = true, running = true, intensity = 40, aiControlled = true),
+        )
+        assertEquals("AI", aiManual.mode)
+
+        val manual = deriveDeviceHudView(
+            ControlUiState(connected = true, running = true, intensity = 40),
+        )
+        assertEquals("手动", manual.mode)
     }
 
     @Test

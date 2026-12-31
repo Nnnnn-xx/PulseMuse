@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -49,17 +50,21 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.pulsemuse.android.AiControlRecord
 import com.pulsemuse.android.AiState
 import com.pulsemuse.android.AppState
 import com.pulsemuse.android.ChatMessage
 import com.pulsemuse.android.SessionSummary
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -75,6 +80,7 @@ fun AiScreen(state: AppState) {
     var showLibrary by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<SessionSummary?>(null) }
     var deleteTarget by remember { mutableStateOf<SessionSummary?>(null) }
+    var controlDetail by remember { mutableStateOf<ChatMessage?>(null) }
     var hudExpanded by rememberSaveable { mutableStateOf(false) }
     var bottomBarHeight by remember { mutableStateOf(0.dp) }
     val density = LocalDensity.current
@@ -92,6 +98,9 @@ fun AiScreen(state: AppState) {
 
     LaunchedEffect(Unit) {
         ai.ensureSession()
+    }
+    LaunchedEffect(ai.activeSessionId) {
+        controlDetail = null
     }
     LaunchedEffect(Unit) {
         while (isActive) {
@@ -211,7 +220,7 @@ fun AiScreen(state: AppState) {
                             contentPadding = PaddingValues(vertical = 8.dp),
                         ) {
                             items(visibleMessages, key = { it.id }) { message ->
-                                MessageBubble(message)
+                                MessageBubble(message, onShowControl = { controlDetail = it })
                             }
                             if (ai.isStreaming) {
                                 item(key = "streaming") {
@@ -222,8 +231,10 @@ fun AiScreen(state: AppState) {
                                             content = ai.streamingText ?: "",
                                             isOpening = false,
                                             hasControl = ai.streamingControl,
+                                            controls = ai.streamingControls,
                                         ),
                                         streaming = true,
+                                        onShowControl = { controlDetail = it },
                                     )
                                 }
                             }
@@ -391,6 +402,21 @@ fun AiScreen(state: AppState) {
         if (showLibrary) {
             ModalOverlay(onDismiss = { showLibrary = false }) {
                 RoleLibraryPanel(ai = ai, onDismiss = { showLibrary = false })
+            }
+        }
+        controlDetail?.let { message ->
+            val liveControls = when {
+                message.id == -1L && ai.isStreaming -> ai.streamingControls
+                message.id == -1L -> ai.messages.lastOrNull { it.role == "assistant" }?.controls
+                    ?: message.controls
+                else -> ai.messages.firstOrNull { it.id == message.id }?.controls
+                    ?: message.controls
+            }
+            ModalOverlay(onDismiss = { controlDetail = null }) {
+                ControlDetailPanel(
+                    controls = liveControls,
+                    onDismiss = { controlDetail = null },
+                )
             }
         }
         renameTarget?.let { session ->
@@ -761,7 +787,11 @@ private fun RoleLibraryPanel(ai: AiState, onDismiss: () -> Unit) {
 }
 
 @Composable
-fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
+fun MessageBubble(
+    message: ChatMessage,
+    streaming: Boolean = false,
+    onShowControl: ((ChatMessage) -> Unit)? = null,
+) {
     val isUser = message.role == "user"
     val colors = pulseColors
     val bubbleColor = if (isUser) {
@@ -813,6 +843,9 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .padding(bottom = 4.dp)
+                                .clickable(enabled = onShowControl != null) {
+                                    onShowControl?.invoke(message)
+                                }
                                 .testTag("bubble-control-marker"),
                         ) {
                             Icon(
@@ -827,6 +860,14 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                                 color = controlColor,
                                 modifier = Modifier.padding(start = 4.dp),
                             )
+                            if (onShowControl != null) {
+                                Text(
+                                    "查看 ›",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = controlColor.copy(alpha = 0.75f),
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
                         }
                     }
                     if (streaming && message.content.isEmpty()) {
@@ -857,6 +898,175 @@ fun MessageBubble(message: ChatMessage, streaming: Boolean = false) {
                                 colors.accent.copy(alpha = 0.28f)
                             },
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatControlSeconds(value: Double?): String {
+    val n = value ?: return "--"
+    if (!n.isFinite() || n <= 0.0) return "--"
+    val rounded = kotlin.math.round(n * 10.0) / 10.0
+    return if (rounded == rounded.toLong().toDouble()) rounded.toLong().toString() else rounded.toString()
+}
+
+@Composable
+private fun ControlDetailPanel(controls: List<AiControlRecord>, onDismiss: () -> Unit) {
+    val colors = pulseColors
+    Column(
+        modifier = Modifier
+            .padding(16.dp)
+            .heightIn(max = 520.dp)
+            .verticalScroll(rememberScrollState())
+            .testTag("control-detail-dialog"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("设备控制指令", style = MaterialTheme.typography.titleMedium)
+        if (controls.isEmpty()) {
+            Text(
+                "这条消息没有记录具体控制参数。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted,
+            )
+        } else {
+            controls.forEach { record -> ControlRecordCard(record) }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("control-detail-close"),
+            ) {
+                Text("关闭")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ControlRecordCard(record: AiControlRecord) {
+    val colors = pulseColors
+    val title: String
+    val badge: String
+    val desc: String
+    val metrics = mutableListOf<Pair<String, String>>()
+    when (record.action) {
+        "vibrate" -> {
+            val timed = record.seconds != null && record.seconds > 0.0
+            title = "震动"
+            badge = if (timed) "定时" else "持续"
+            metrics += "强度" to "${record.level ?: "--"} / 100"
+            metrics += "时长" to if (timed) "${formatControlSeconds(record.seconds)} 秒" else "持续"
+            desc = if (timed) {
+                "按该强度持续指定时长，结束后自动停止。"
+            } else {
+                "按该强度持续输出，直到收到下一次控制指令或手动停止。"
+            }
+        }
+        "wave" -> {
+            val total = record.steps.sumOf { if (it.seconds.isFinite() && it.seconds > 0.0) it.seconds else 0.0 }
+            title = "波形序列"
+            badge = if (record.loop) "循环" else "单次"
+            metrics += "步数" to "${record.steps.size} 步"
+            metrics += "总时长" to "${formatControlSeconds(total)} 秒"
+            desc = if (record.loop) {
+                "按顺序循环播放每一段，直到收到停止指令。"
+            } else {
+                "按顺序播放一次每一段，全部结束后自动停止。"
+            }
+        }
+        else -> {
+            title = "设备控制"
+            badge = "未知"
+            desc = record.error?.takeIf { it.isNotBlank() }?.let { "执行失败：$it" }
+                ?: "未识别的控制指令。"
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = colors.surface2,
+        border = BorderStroke(1.dp, colors.borderSoft),
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = colors.accentSoft,
+                ) {
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.accent,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            if (metrics.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    metrics.forEach { (label, value) ->
+                        Column {
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                            Text(
+                                value,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = colors.muted)
+            if (record.action == "wave" && record.steps.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    record.steps.forEachIndexed { index, step ->
+                        val strength = step.strength.coerceIn(0.0, 100.0)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                "${index + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.muted,
+                                modifier = Modifier.width(14.dp),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(colors.track),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth((strength / 100.0).toFloat())
+                                        .fillMaxHeight()
+                                        .background(colors.accent),
+                                )
+                            }
+                            Text(
+                                "强度 ${strength.roundToInt()}% · ${formatControlSeconds(step.seconds)} 秒",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.fg,
+                            )
+                        }
                     }
                 }
             }

@@ -111,6 +111,7 @@ class ControlScreenTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -164,6 +165,7 @@ class ControlScreenTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -223,6 +225,7 @@ class ControlScreenTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -284,6 +287,7 @@ class ControlScreenTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -342,6 +346,7 @@ class ControlScreenTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -438,6 +443,7 @@ class ControlScreenTest {
         soundLevel = 0,
         soundDb = -120.0,
         soundRunning = false,
+        aiControlled = false,
     )
 
     @Test
@@ -471,6 +477,7 @@ class ControlScreenTest {
             soundLevel = 0,
             soundDb = -120.0,
             soundRunning = false,
+            aiControlled = false,
         )
         controller.refresh()
         val soundPermissions = FakeSoundPermissionUi()
@@ -518,6 +525,7 @@ class ControlScreenTest {
             soundLevel = 30,
             soundDb = -12.0,
             soundRunning = true,
+            aiControlled = false,
         )
         controller.refresh()
         composeRule.setContent {

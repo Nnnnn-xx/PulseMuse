@@ -641,6 +641,10 @@ impl Controller {
 }
 
 impl Device for Controller {
+    fn kind(&self) -> DeviceKind {
+        self.inner.core.selected_device().kind
+    }
+
     fn capabilities(&self) -> DeviceCapabilities {
         DeviceCapabilities::tfrock()
     }
@@ -663,6 +667,10 @@ impl Device for Controller {
             }
             DeviceAction::SetHeat { on } => Controller::set_heat(self, on).map(|_| ()),
         }
+    }
+
+    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
+        self.inner.core.execute_ai(action)
     }
 
     fn status(&self) -> Result<Value, String> {

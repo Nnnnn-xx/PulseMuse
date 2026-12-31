@@ -9,17 +9,20 @@ pub struct MessageRow {
     pub content: String,
     pub is_opening: bool,
     pub has_control: bool,
+    pub control: String,
     pub created_at: i64,
 }
 
 impl MessageRow {
     pub fn to_json(&self) -> Value {
+        let control: Value = serde_json::from_str(&self.control).unwrap_or_else(|_| json!([]));
         json!({
             "id": self.id,
             "role": self.role,
             "content": self.content,
             "is_opening": self.is_opening,
             "has_control": self.has_control,
+            "control": control,
             "created_at": self.created_at,
         })
     }
@@ -71,6 +74,7 @@ pub fn ensure_session_schema(conn: &Connection) -> Result<(), String> {
              content TEXT NOT NULL,
              is_opening INTEGER NOT NULL DEFAULT 0,
              has_control INTEGER NOT NULL DEFAULT 0,
+             control TEXT NOT NULL DEFAULT '[]',
              created_at INTEGER NOT NULL,
              updated_at INTEGER NOT NULL
          );
@@ -100,6 +104,12 @@ pub fn ensure_session_schema(conn: &Connection) -> Result<(), String> {
         "messages",
         "has_control",
         "has_control INTEGER NOT NULL DEFAULT 0",
+    )?;
+    crate::ai::ensure_column(
+        conn,
+        "messages",
+        "control",
+        "control TEXT NOT NULL DEFAULT '[]'",
     )?;
     populate_missing_session_sync_ids(conn)?;
     Ok(())
@@ -280,7 +290,7 @@ pub fn session_context(conn: &Connection, session_id: i64) -> Result<SessionCont
 
 pub fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageRow>, String> {
     conn.prepare(
-        "SELECT id, role, content, is_opening, has_control, created_at
+        "SELECT id, role, content, is_opening, has_control, control, created_at
          FROM messages WHERE session_id = ?1 ORDER BY id ASC",
     )
     .and_then(|mut stmt| {
@@ -291,7 +301,8 @@ pub fn load_messages(conn: &Connection, session_id: i64) -> Result<Vec<MessageRo
                 content: row.get(2)?,
                 is_opening: row.get::<_, i64>(3)? != 0,
                 has_control: row.get::<_, i64>(4)? != 0,
-                created_at: row.get(5)?,
+                control: row.get(5)?,
+                created_at: row.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()
@@ -305,7 +316,7 @@ pub fn insert_message(
     role: &str,
     content: &str,
 ) -> Result<i64, String> {
-    insert_message_with_kind(conn, session_id, role, content, false, false)
+    insert_message_with_kind(conn, session_id, role, content, false, false, &[])
 }
 
 pub fn insert_message_with_control(
@@ -314,8 +325,9 @@ pub fn insert_message_with_control(
     role: &str,
     content: &str,
     has_control: bool,
+    controls: &[Value],
 ) -> Result<i64, String> {
-    insert_message_with_kind(conn, session_id, role, content, false, has_control)
+    insert_message_with_kind(conn, session_id, role, content, false, has_control, controls)
 }
 
 pub fn insert_opening_message(
@@ -323,7 +335,7 @@ pub fn insert_opening_message(
     session_id: i64,
     content: &str,
 ) -> Result<i64, String> {
-    insert_message_with_kind(conn, session_id, "assistant", content, true, false)
+    insert_message_with_kind(conn, session_id, "assistant", content, true, false, &[])
 }
 
 fn insert_message_with_kind(
@@ -333,17 +345,20 @@ fn insert_message_with_kind(
     content: &str,
     is_opening: bool,
     has_control: bool,
+    controls: &[Value],
 ) -> Result<i64, String> {
     let ts = now_ts();
+    let control = serde_json::to_string(controls).unwrap_or_else(|_| "[]".into());
     conn.execute(
-        "INSERT INTO messages (session_id, role, content, is_opening, has_control, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+        "INSERT INTO messages (session_id, role, content, is_opening, has_control, control, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
         rusqlite::params![
             session_id,
             role,
             content,
             if is_opening { 1 } else { 0 },
             if has_control { 1 } else { 0 },
+            control,
             ts
         ],
     )
@@ -378,11 +393,13 @@ pub fn update_message_control(
     conn: &Connection,
     message_id: i64,
     has_control: bool,
+    controls: &[Value],
 ) -> Result<(), String> {
+    let control = serde_json::to_string(controls).unwrap_or_else(|_| "[]".into());
     let changed = conn
         .execute(
-            "UPDATE messages SET has_control = ?1, updated_at = ?2 WHERE id = ?3",
-            rusqlite::params![if has_control { 1 } else { 0 }, now_ts(), message_id],
+            "UPDATE messages SET has_control = ?1, control = ?2, updated_at = ?3 WHERE id = ?4",
+            rusqlite::params![if has_control { 1 } else { 0 }, control, now_ts(), message_id],
         )
         .map_err(|e| format!("更新消息失败：{e}"))?;
     if changed == 0 {

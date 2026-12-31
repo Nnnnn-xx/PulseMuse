@@ -407,22 +407,28 @@ impl ShareControl {
         self.cancel_poll_locked();
         self.inner.tickets.stop();
         self.replace_lifecycle(Lifecycle::off().with_epoch(epoch));
-        let teardown = |control: &ShareControl| {
-            let _ = control.inner.tunnel.disable_funnel();
-            let _ = control.inner.tunnel.stop();
-        };
         match self.inner.op.try_lock() {
-            Ok(_guard) => teardown(self),
+            Ok(_guard) => self.teardown_if_epoch(epoch),
             Err(_) => {
                 let control = self.clone();
                 let _ = thread::Builder::new()
                     .name("pulsemuse-share-teardown".into())
                     .spawn(move || {
                         let _guard = control.inner.op.lock().unwrap();
-                        teardown(&control);
+                        control.teardown_if_epoch(epoch);
                     });
             }
         }
+    }
+
+    fn teardown_if_epoch(&self, epoch: u64) {
+        // 如果等待锁期间已经重新开启分享（epoch 被新的 enable 推进），
+        // 不能把新隧道/新 Funnel 关掉。
+        if self.inner.lifecycle.lock().unwrap().epoch != epoch {
+            return;
+        }
+        let _ = self.inner.tunnel.disable_funnel();
+        let _ = self.inner.tunnel.stop();
     }
 
     fn set_funnel_error(&self, epoch: u64, error: crate::tunnel::FunnelError) {
@@ -561,6 +567,29 @@ mod tests {
             share_link("https://node.tailnet.ts.net", "abc123"),
             "https://node.tailnet.ts.net/share#t=abc123"
         );
+    }
+
+    #[test]
+    fn stale_disable_teardown_does_not_stop_a_newer_enable() {
+        let tickets = Arc::new(ShareState::new());
+        tickets.start();
+        let tunnel = Arc::new(crate::tunnel::FakeTunnel::default());
+        let control = ShareControl::new(tickets, tunnel.clone(), Duration::from_millis(5));
+        control.enable(1234);
+        assert!(tunnel.funnel_enabled());
+
+        // 模拟 disable 捕获旧 epoch 后，teardown 执行前已重新开启分享并推进 epoch。
+        let stale_epoch = control.next_epoch();
+        let newer = control.next_epoch();
+        control.replace_lifecycle(Lifecycle::starting().with_epoch(newer));
+        control.teardown_if_epoch(stale_epoch);
+
+        assert!(
+            tunnel.funnel_enabled(),
+            "stale disable teardown must not close tunnel of a newer enable"
+        );
+        assert_eq!(tunnel.funnel_disable_calls(), 0);
+        assert_eq!(tunnel.stop_calls(), 0);
     }
 
     #[test]

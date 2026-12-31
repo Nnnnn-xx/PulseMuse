@@ -377,10 +377,27 @@ fn local_content(item: &str, config_path: &Path) -> Option<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .trim();
-            if shared.is_empty() && skill.is_empty() {
+            let device_skills: serde_json::Map<String, Value> = cfg
+                .pointer("/ai/device_skills")
+                .and_then(Value::as_object)
+                .map(|map| {
+                    map.iter()
+                        .filter(|(kind, _)| kind.as_str() != "tfrock")
+                        .filter_map(|(kind, value)| {
+                            let text = value.as_str()?.trim();
+                            Some((kind.clone(), json!(text)))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if shared.is_empty() && skill.is_empty() && device_skills.is_empty() {
                 None
             } else {
-                Some(json!({ "shared_skill": shared, "skill": skill }))
+                let mut content = json!({ "shared_skill": shared, "skill": skill });
+                if !device_skills.is_empty() {
+                    content["device_skills"] = Value::Object(device_skills);
+                }
+                Some(content)
             }
         }
         ITEM_SYSTEM_PROMPT => {
@@ -411,10 +428,22 @@ fn apply_local(item: &str, content: Option<&Value>, config_path: &Path) -> Resul
                 .and_then(|value| value.get("skill"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            update_config(
-                config_path,
-                &json!({ "ai": { "shared_skill": shared, "skill": skill } }),
-            )
+            let mut patch = json!({ "ai": { "shared_skill": shared, "skill": skill } });
+            if let Some(device_skills) = content
+                .and_then(|value| value.get("device_skills"))
+                .and_then(Value::as_object)
+            {
+                let cleaned: serde_json::Map<String, Value> = device_skills
+                    .iter()
+                    .filter(|(kind, _)| kind.as_str() != "tfrock")
+                    .filter_map(|(kind, value)| {
+                        let text = value.as_str()?;
+                        Some((kind.clone(), json!(text.trim())))
+                    })
+                    .collect();
+                patch["ai"]["device_skills"] = Value::Object(cleaned);
+            }
+            update_config(config_path, &patch)
         }
         ITEM_SYSTEM_PROMPT => {
             let prompt = content

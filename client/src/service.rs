@@ -191,6 +191,8 @@ fn request_client_key(request: &Request) -> Option<String> {
     None
 }
 
+const GUEST_QUEUE_CAPACITY: usize = 64;
+
 struct GuestQueue {
     pending: Mutex<VecDeque<Request>>,
     ready: Condvar,
@@ -204,9 +206,15 @@ impl GuestQueue {
         }
     }
 
-    fn push(&self, request: Request) {
-        self.pending.lock().unwrap().push_back(request);
+    fn push(&self, request: Request) -> Result<(), Request> {
+        let mut queue = self.pending.lock().unwrap();
+        if queue.len() >= GUEST_QUEUE_CAPACITY {
+            return Err(request);
+        }
+        queue.push_back(request);
+        drop(queue);
         self.ready.notify_one();
+        Ok(())
     }
 
     fn pop(&self, stop: &AtomicBool, timeout: Duration) -> Option<Request> {
@@ -262,7 +270,13 @@ pub fn run(
                     || path == "/share"
                     || path.starts_with("/share/");
                 if is_guest {
-                    queue.push(request);
+                    if let Err(request) = queue.push(request) {
+                        respond(
+                            request,
+                            503,
+                            json!({"ok": false, "error": "访客服务繁忙，请稍后重试"}),
+                        );
+                    }
                 } else {
                     handle(
                         request,
@@ -938,6 +952,22 @@ fn handle(
     };
     let path = stripped.as_deref().unwrap_or(path.as_str());
 
+    // 访客页面与 API 只允许本机直连或 ShareGate（同为回环连接）访问；
+    // 接口服务监听 0.0.0.0 时，局域网客户端不能绕过限时网关直接打访客入口。
+    if (path == "/share" || path.starts_with("/share/"))
+        && !request
+            .remote_addr()
+            .map(|addr| addr.ip().is_loopback())
+            .unwrap_or(false)
+    {
+        respond(
+            request,
+            403,
+            json!({"ok": false, "error": "访客页面仅允许本机或分享网关访问"}),
+        );
+        return;
+    }
+
     if method == Method::Get && path == "/share" {
         respond_html(request, 200, SHARE_PAGE);
         return;
@@ -1070,6 +1100,10 @@ mod tests {
     }
 
     impl Device for RecordingBackend {
+        fn kind(&self) -> pulsemuse_core::device::DeviceKind {
+            pulsemuse_core::device::DeviceKind::TfRock
+        }
+
         fn capabilities(&self) -> pulsemuse_core::device::DeviceCapabilities {
             pulsemuse_core::device::DeviceCapabilities::tfrock()
         }

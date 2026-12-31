@@ -96,6 +96,24 @@ pub(crate) fn ensure_tls_provider() {
     });
 }
 
+/// Shared HTTP client builder. Android's rustls-platform-verifier 0.2.0 treats
+/// transient PKIX/OCSP failures as a revoked certificate, so Android uses the
+/// bundled Mozilla root set instead of the platform verifier.
+pub(crate) fn http_client_builder() -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    #[cfg(target_os = "android")]
+    {
+        let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|der| reqwest::Certificate::from_der(der.as_ref()).ok());
+        builder.tls_certs_only(roots)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        builder
+    }
+}
+
 #[derive(Default)]
 pub struct HttpModelClient;
 
@@ -182,7 +200,7 @@ async fn http_fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>,
         return Err("供应商 Base URL 不能为空".to_string());
     }
     crate::util::validate_models_fetch_url(base_url)?;
-    let client = reqwest::Client::builder()
+    let client = http_client_builder()
         .timeout(Duration::from_secs(20))
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -196,7 +214,7 @@ async fn http_fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>,
     let response = builder
         .send()
         .await
-        .map_err(|e| format!("获取模型列表失败：{e}"))?;
+        .map_err(|e| format!("获取模型列表失败：{}", describe_reqwest_error(&e)))?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if !status.is_success() {
@@ -230,6 +248,20 @@ pub fn build_request_body(request: &ChatRequest) -> Value {
         }
     }
     body
+}
+
+fn describe_reqwest_error(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let part = cause.to_string();
+        if !part.is_empty() && !text.contains(&part) {
+            text.push_str("：");
+            text.push_str(&part);
+        }
+        source = cause.source();
+    }
+    text
 }
 
 fn truncate(text: &str, limit: usize) -> String {
@@ -477,7 +509,7 @@ async fn http_chat_stream(
     crate::util::validate_transport_url(&request.base_url, "模型 Base URL ")?;
     let url = chat_completions_url(&request.base_url);
     let body = build_request_body(&request);
-    let client = reqwest::Client::builder()
+    let client = http_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("初始化模型请求失败：{e}"))?;
@@ -492,7 +524,7 @@ async fn http_chat_stream(
         _ = wait_for_cancel(cancel.clone()) => {
             return Ok(ChatResult { cancelled: true, ..Default::default() });
         }
-        result = builder.send() => result.map_err(|e| format!("模型接口请求失败：{e}"))?,
+        result = builder.send() => result.map_err(|e| format!("模型接口请求失败：{}", describe_reqwest_error(&e)))?,
     };
     let status = response.status();
     if !status.is_success() {

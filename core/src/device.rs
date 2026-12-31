@@ -24,6 +24,21 @@ impl DeviceKind {
         }
     }
 
+    pub fn all() -> &'static [DeviceKind] {
+        &[DeviceKind::TfRock]
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DeviceKind::TfRock => "TF-ROCK",
+        }
+    }
+
+    pub fn default_skill(self) -> &'static str {
+        match self {
+            DeviceKind::TfRock => crate::prompts::DEFAULT_SKILL,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -89,9 +104,14 @@ pub enum DeviceAction {
 
 /// 设备控制接缝：工具层、MCP 与 HTTP 接口只依赖此 trait，不直接依赖 BLE 或具体协议。
 pub trait Device: Send + Sync {
+    fn kind(&self) -> DeviceKind;
     fn capabilities(&self) -> DeviceCapabilities;
     fn is_connected(&self) -> bool;
     fn execute(&self, action: DeviceAction) -> Result<(), String>;
+    /// 执行由 AI 工具触发的动作；控制状态可据此把模式标记为 AI。
+    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
+        self.execute(action)
+    }
     fn status(&self) -> Result<Value, String>;
 }
 

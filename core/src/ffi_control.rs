@@ -212,6 +212,7 @@ pub struct ControlSnapshot {
     pub sound_level: i32,
     pub sound_db: f64,
     pub sound_running: bool,
+    pub ai_controlled: bool,
 }
 
 struct AndroidTransport(Arc<dyn BleTransport>);
@@ -467,17 +468,18 @@ impl AndroidControl {
             sound_level: snap.sound_level,
             sound_db: snap.sound_db,
             sound_running: snap.sound_running,
+            ai_controlled: snap.ai_controlled,
         }
     }
 
     /// Set manual intensity as 0–100; mapped to the device's 0–50 level.
-    /// Returns the clamped percentage applied by the core.
+    /// Returns the actual percentage applied by the core (even steps only).
     pub fn set_intensity(&self, percent: i64) -> Result<u8, ControlError> {
         let clamped = percent.clamp(0, 100) as u8;
         let level = intensity_to_device_level(clamped);
         self.core
             .vibrate(level as i64)
-            .map(|_| clamped)
+            .map(|_| (level * 2).min(100))
             .map_err(ControlError::Failed)
     }
 
@@ -571,6 +573,10 @@ impl AndroidControl {
 }
 
 impl Device for AndroidControl {
+    fn kind(&self) -> DeviceKind {
+        self.core.selected_device().kind
+    }
+
     fn capabilities(&self) -> DeviceCapabilities {
         self.core.capabilities()
     }
@@ -581,6 +587,10 @@ impl Device for AndroidControl {
 
     fn execute(&self, action: DeviceAction) -> Result<(), String> {
         self.core.execute(action)
+    }
+
+    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
+        self.core.execute_ai(action)
     }
 
     fn status(&self) -> Result<Value, String> {

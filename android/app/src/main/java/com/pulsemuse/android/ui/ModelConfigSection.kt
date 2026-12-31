@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -309,18 +310,22 @@ private fun ProviderEditor(ai: AiState, provider: ProviderConfig?, onDismiss: ()
                 value = name,
                 onValueChange = { name = it },
                 label = { Text("名称") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("provider-name"),
             )
             OutlinedTextField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
                 label = { Text("Base URL") },
+                singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag("provider-base-url"),
             )
             OutlinedTextField(
                 value = apiKey,
                 onValueChange = { apiKey = it },
                 label = { Text("API Key") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.fillMaxWidth().testTag("provider-api-key"),
             )
             PulseButton(
