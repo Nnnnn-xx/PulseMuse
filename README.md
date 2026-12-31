@@ -6,26 +6,42 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 
 ## 截图
 
-桌面端（深色）：
-
-<p>
-  <img src="docs/screenshots/desktop-dark-control.png" width="49%" alt="桌面端控制页（深色）">
-  <img src="docs/screenshots/desktop-dark-ai.png" width="49%" alt="桌面端 AI 页（深色）">
-</p>
-
-安卓端：
-
-<p>
-  <img src="docs/screenshots/android-light-control.png" width="49%" alt="安卓端控制页（浅色）">
-  <img src="docs/screenshots/android-dark-ai.png" width="49%" alt="安卓端 AI 页（深色）">
-</p>
+截图全部收起，按平台和外观分组，点击展开查看。
 
 <details>
-<summary>更多截图（桌面浅色、安卓外观设置）</summary>
+<summary>桌面端 · 深色</summary>
+<p><img src="docs/screenshots/desktop-dark-control.png" width="100%" alt="桌面端控制页（深色）：仪表盘与强度面板"></p>
+<p><img src="docs/screenshots/desktop-dark-wave.png" width="100%" alt="桌面端控制页序列面板（深色）"></p>
+<p><img src="docs/screenshots/desktop-dark-sound.png" width="100%" alt="桌面端控制页声音共鸣面板（深色）"></p>
+<p><img src="docs/screenshots/desktop-dark-ai.png" width="100%" alt="桌面端 AI 页（深色）"></p>
+</details>
+
+<details>
+<summary>桌面端 · 浅色</summary>
+<p><img src="docs/screenshots/desktop-light-control.png" width="100%" alt="桌面端控制页（浅色）：仪表盘与强度面板"></p>
+<p><img src="docs/screenshots/desktop-light-wave.png" width="100%" alt="桌面端控制页序列面板（浅色）"></p>
+<p><img src="docs/screenshots/desktop-light-sound.png" width="100%" alt="桌面端控制页声音共鸣面板（浅色）"></p>
+<p><img src="docs/screenshots/desktop-light-ai.png" width="100%" alt="桌面端 AI 页（浅色）"></p>
+</details>
+
+<details>
+<summary>安卓端 · 深色</summary>
 <p>
-  <img src="docs/screenshots/desktop-light-control.png" width="49%" alt="桌面端控制页（浅色）">
-  <img src="docs/screenshots/desktop-light-ai.png" width="49%" alt="桌面端 AI 页（浅色）">
+  <img src="docs/screenshots/android-dark-control.png" width="49%" alt="安卓端控制页（深色）">
+  <img src="docs/screenshots/android-dark-ai.png" width="49%" alt="安卓端 AI 页（深色）">
 </p>
+</details>
+
+<details>
+<summary>安卓端 · 浅色</summary>
+<p>
+  <img src="docs/screenshots/android-light-control.png" width="49%" alt="安卓端控制页（浅色）">
+  <img src="docs/screenshots/android-light-ai.png" width="49%" alt="安卓端 AI 页（浅色）">
+</p>
+</details>
+
+<details>
+<summary>安卓端 · 外观设置</summary>
 <p>
   <img src="docs/screenshots/android-appearance.png" width="49%" alt="安卓端外观设置">
 </p>
