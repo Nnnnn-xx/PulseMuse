@@ -2,6 +2,7 @@ package com.pulsemuse.android
 
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -120,19 +121,16 @@ class ControlScreenTest {
         composeRule.onNodeWithTag("control-dashboard").assertIsDisplayed()
         composeRule.onNodeWithText("80%").assertExists()
         composeRule.onNodeWithTag("dashboard-waveform").assertIsDisplayed()
-        composeRule.onNodeWithTag("dashboard-stop").assertIsNotEnabled()
+        composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled()
         composeRule.onNodeWithTag("device-AA:BB").assertDoesNotExist()
         composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertIsEnabled()
-        composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsEnabled()
-        composeRule.onNodeWithText("启动").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("apply-intensity").performScrollTo().performClick()
+        composeRule.onNodeWithTag("dashboard-stop").performClick()
         assertEquals(listOf(0), bridge.intensities)
 
         bridge.snapshotValue = bridge.snapshotValue.copy(running = true)
         controller.refresh()
-        composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsNotEnabled()
-        composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsEnabled().performClick()
+        composeRule.onNodeWithText("停止").assertExists()
+        composeRule.onNodeWithTag("dashboard-stop").performClick()
         assertEquals(1, bridge.stopCalls)
     }
 
@@ -234,8 +232,9 @@ class ControlScreenTest {
             .performTouchInput { swipeRight() }
         composeRule.waitForIdle()
         assertEquals(emptyList<Int>(), bridge.intensities)
-        composeRule.onNodeWithTag("apply-intensity").performScrollTo().assertIsEnabled()
-        composeRule.onNodeWithTag("stop-button").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled()
+        composeRule.onNodeWithTag("dashboard-stop").performClick()
+        assertEquals(listOf(0), bridge.intensities)
     }
 
     @Test
@@ -247,7 +246,6 @@ class ControlScreenTest {
 
         composeRule.onNodeWithText("状态：未连接").assertIsDisplayed()
         composeRule.onNodeWithTag("intensity-slider").assertIsNotEnabled()
-        composeRule.onNodeWithTag("stop-button").assertIsNotEnabled()
         composeRule.onNodeWithTag("control-tab-sound").performScrollTo().performClick()
         composeRule.onNodeWithTag("sound-toggle").assertIsNotEnabled()
         composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
@@ -295,7 +293,7 @@ class ControlScreenTest {
         composeRule.onNodeWithTag("control-dashboard").assertIsDisplayed()
         composeRule.onNodeWithTag("dashboard-strength").assertExists()
         composeRule.onNodeWithText("60 / 100").assertExists()
-        composeRule.onNodeWithText("波形").assertExists()
+        composeRule.onNodeWithTag("dashboard-mode").assertExists()
         composeRule.onNodeWithText("17/∞").assertExists()
         composeRule.onNodeWithText("80%").assertExists()
         composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled().performClick()
@@ -351,7 +349,7 @@ class ControlScreenTest {
         }
 
         composeRule.onNodeWithTag("control-dashboard").assertIsDisplayed()
-        composeRule.onNodeWithText("预设 3").assertExists()
+        composeRule.onNodeWithText("模式 3").assertExists()
         composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled()
     }
 

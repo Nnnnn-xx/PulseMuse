@@ -58,6 +58,9 @@ fn number(value: Option<&Value>, field: &str) -> Result<f64, String> {
     }
 }
 
+/// 单个步骤允许的最长时长（秒），避免 `Duration::from_secs_f64` 溢出导致 worker 线程 panic。
+pub const MAX_STEP_SECONDS: f64 = 3600.0;
+
 /// 校验并规范化步骤：接受数组或单个步骤对象。
 pub fn parse_steps(raw: &Value) -> Result<Vec<WaveStep>, String> {
     let items: Vec<&Value> = match raw {
@@ -81,6 +84,11 @@ pub fn parse_steps(raw: &Value) -> Result<Vec<WaveStep>, String> {
         }
         if seconds <= 0.0 {
             return Err(format!("第 {idx} 步的 seconds 必须大于 0（收到 {seconds}）"));
+        }
+        if seconds > MAX_STEP_SECONDS {
+            return Err(format!(
+                "第 {idx} 步的 seconds 不能超过 {MAX_STEP_SECONDS}（收到 {seconds}）"
+            ));
         }
         steps.push(WaveStep { strength, seconds });
     }

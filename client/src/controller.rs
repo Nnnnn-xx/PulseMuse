@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -25,6 +25,7 @@ const DEFAULT_API_PORT: u16 = 8765;
 const DEFAULT_LISTEN: &str = "127.0.0.1";
 const SERVICE_API_KEY_SECRET: &str = "service_api_key";
 const MIN_API_KEY_LEN: usize = 16;
+const SHARE_STATE_DIR_NAME: &str = "pulsemuse-share";
 
 #[derive(Clone, Serialize)]
 pub struct ServiceInfo {
@@ -43,13 +44,37 @@ struct Inner {
     service_op: Mutex<()>,
     share: Arc<ShareState>,
     share_control: ShareControl,
+    share_gate: Mutex<Option<crate::share_gate::ShareGate>>,
+    service_epoch: AtomicU64,
     config_path: PathBuf,
     closing: AtomicBool,
 }
 
-#[derive(Clone)]
 pub struct Controller {
     inner: Arc<Inner>,
+    refs: Arc<AtomicUsize>,
+    counted: bool,
+}
+
+impl Clone for Controller {
+    fn clone(&self) -> Self {
+        if self.counted {
+            self.refs.fetch_add(1, Ordering::SeqCst);
+        }
+        Self {
+            inner: self.inner.clone(),
+            refs: self.refs.clone(),
+            counted: self.counted,
+        }
+    }
+}
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        if self.counted && self.refs.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.shutdown();
+        }
+    }
 }
 
 fn generate_key() -> String {
@@ -150,7 +175,10 @@ fn local_urls(port: u16, listen: &str) -> Vec<String> {
 
 impl Controller {
     pub fn new(address: Option<String>, name: Option<String>) -> Self {
-        let tunnel: Arc<dyn Tunnel> = Arc::new(RealTunnel::new(data_dir().join("tailscale")));
+        // 目录名不能叫 "tailscale"：Tailscale 在 Windows 上会对名为 tailscale 的状态目录重置 ACL，
+        // 非管理员进程会因 Access is denied 退回内存状态库并导致登录失败。
+        let tunnel: Arc<dyn Tunnel> =
+            Arc::new(RealTunnel::new(data_dir().join(SHARE_STATE_DIR_NAME)));
         Self::new_with_config(
             default_config_path(),
             address,
@@ -196,7 +224,6 @@ impl Controller {
         } else {
             ControlCore::new_detached(transport, monitor, platform, selection)
         };
-        let _ = tunnel.cleanup_orphan();
         let share = Arc::new(ShareState::new());
         let share_control = ShareControl::new(share.clone(), tunnel, poll_interval);
         let inner = Arc::new(Inner {
@@ -213,10 +240,25 @@ impl Controller {
             service_op: Mutex::new(()),
             share,
             share_control,
+            share_gate: Mutex::new(None),
+            service_epoch: AtomicU64::new(0),
             config_path,
             closing: AtomicBool::new(false),
         });
-        Controller { inner }
+        Controller {
+            inner,
+            refs: Arc::new(AtomicUsize::new(1)),
+            counted: true,
+        }
+    }
+
+    /// 供 HTTP 线程持有的非计数引用，避免与 `Inner` 形成 Arc 环导致 Controller 永不释放。
+    fn uncounted_clone(&self) -> Self {
+        Self {
+            inner: self.inner.clone(),
+            refs: self.refs.clone(),
+            counted: false,
+        }
     }
 
     /// 测试用构造：指定配置路径且不启动 BLE 扫描线程。
@@ -399,17 +441,34 @@ impl Controller {
                 return self.get_state();
             }
             let stop = Arc::new(AtomicBool::new(false));
-            let backend: Arc<dyn ServiceBackend> = Arc::new(self.clone());
+            let backend: Arc<dyn ServiceBackend> = Arc::new(self.uncounted_clone());
             let stop_flag = stop.clone();
             let share = self.inner.share.clone();
-            let thread = thread::Builder::new()
+            let thread = match thread::Builder::new()
                 .name("tfrock-http".into())
                 .spawn(move || service::run(server, backend, stop_flag, share))
-                .ok();
+            {
+                Ok(thread) => thread,
+                Err(e) => {
+                    self.set_service_error(&format!("启动接口服务线程失败：{e}"));
+                    return self.get_state();
+                }
+            };
             let mut rt = self.inner.service_runtime.lock().unwrap();
             rt.stop = Some(stop);
-            rt.thread = thread;
+            rt.thread = Some(thread);
             rt.port = Some(port_val);
+            drop(rt);
+            match crate::share_gate::ShareGate::start(port_val) {
+                Ok(gate) => {
+                    *self.inner.share_gate.lock().unwrap() = Some(gate);
+                }
+                Err(e) => {
+                    self.stop_service();
+                    self.set_service_error(&e);
+                    return self.get_state();
+                }
+            }
         } else if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
             self.set_service_error(&format!("保存接口服务配置失败：{e}"));
             return self.get_state();
@@ -439,9 +498,8 @@ impl Controller {
 
     /// 开启或结束远程分享。分享状态不持久化，关闭接口服务或退出应用都会一并结束。
     pub fn set_share(&self, enabled: bool) -> Value {
-        let _guard = self.inner.service_op.lock().unwrap();
         if enabled {
-            self.enable_share_locked();
+            self.enable_share_detached();
         } else {
             self.inner.share_control.disable();
         }
@@ -450,16 +508,34 @@ impl Controller {
 
     /// 从错误态或等待登录态重试远程分享（重新启动隧道或重新发起登录）。
     pub fn retry_share(&self) -> Value {
-        let _guard = self.inner.service_op.lock().unwrap();
-        self.enable_share_locked();
+        self.enable_share_detached();
         self.get_state()
     }
 
-    /// 接口服务已开启时才启动/重试分享，调用方需持有 service_op 锁。
-    fn enable_share_locked(&self) {
-        let service = self.inner.service.lock().unwrap();
-        if service.enabled {
-            self.inner.share_control.enable(service.port);
+    /// 只在锁内读取网关端口，隧道启动不持有 service_op，避免长时间阻塞服务开关；启动后校验服务代次。
+    fn enable_share_detached(&self) {
+        let (port, generation) = {
+            let _guard = self.inner.service_op.lock().unwrap();
+            let generation = self.inner.service_epoch.load(Ordering::SeqCst);
+            let enabled = self.inner.service.lock().unwrap().enabled;
+            let port = if enabled {
+                self.inner
+                    .share_gate
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|gate| gate.port())
+            } else {
+                None
+            };
+            (port, generation)
+        };
+        let Some(port) = port else {
+            return;
+        };
+        self.inner.share_control.enable(port);
+        if self.inner.service_epoch.load(Ordering::SeqCst) != generation {
+            self.inner.share_control.disable();
         }
     }
 
@@ -514,7 +590,9 @@ impl Controller {
     }
 
     fn stop_service(&self) {
+        self.inner.service_epoch.fetch_add(1, Ordering::SeqCst);
         self.inner.share_control.disable();
+        let _ = self.inner.share_gate.lock().unwrap().take();
         let (stop, thread, port) = {
             let mut rt = self.inner.service_runtime.lock().unwrap();
             let port = rt.port.take();
@@ -598,6 +676,12 @@ mod service_tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::path::PathBuf;
+
+    #[test]
+    fn share_state_dir_name_avoids_tailscale_acl_trigger() {
+        // Tailscale 在 Windows 上会重置名为 "tailscale" 的状态目录 ACL，非管理员会失败。
+        assert_ne!(SHARE_STATE_DIR_NAME.to_ascii_lowercase(), "tailscale");
+    }
 
     struct TempDir(PathBuf);
 
@@ -848,9 +932,11 @@ mod service_tests {
         let state = ctrl.set_share(true);
         assert_eq!(state["share"]["active"], true);
         assert_eq!(state["share"]["guest_online"], false);
-        assert_eq!(fake.started_ports(), vec![port]);
+        let funnel_port = fake.funnel_ports()[0];
+        assert_eq!(fake.started_ports(), vec![funnel_port]);
+        assert_ne!(funnel_port, port);
         assert!(fake.funnel_enabled());
-        assert_eq!(fake.funnel_ports(), vec![port]);
+        assert_eq!(fake.funnel_ports(), vec![funnel_port]);
         assert_eq!(fake.funnel_paths(), vec!["/share"]);
         let link = state["share"]["link"].as_str().unwrap().to_string();
         let prefix = "https://node.tailnet.ts.net/share#t=";
@@ -965,10 +1051,12 @@ mod service_tests {
         assert_eq!(state["share"]["active"], true);
         let link = state["share"]["link"].as_str().unwrap();
         assert!(link.starts_with("https://node.tailnet.ts.net/share#t="));
+        let funnel_port = fake.funnel_ports()[0];
         assert_eq!(fake.start_calls(), 1);
-        assert_eq!(fake.started_ports(), vec![port]);
+        assert_eq!(fake.started_ports(), vec![funnel_port]);
+        assert_ne!(funnel_port, port);
         assert!(fake.funnel_enabled());
-        assert_eq!(fake.funnel_ports(), vec![port]);
+        assert_eq!(fake.funnel_ports(), vec![funnel_port]);
         assert!(state["share"]["login_url"].is_null());
         ctrl.shutdown();
     }
@@ -1151,8 +1239,10 @@ mod service_tests {
         let link = state["share"]["link"].as_str().unwrap();
         assert!(link.starts_with("https://node.tailnet.ts.net/share#t="));
         assert!(fake.funnel_enabled());
+        let funnel_port = fake.funnel_ports()[0];
         assert_eq!(fake.funnel_enable_calls(), 2);
-        assert_eq!(fake.funnel_ports(), vec![port]);
+        assert_eq!(fake.funnel_ports(), vec![funnel_port]);
+        assert_ne!(funnel_port, port);
 
         let state = ctrl.set_share(false);
         assert_eq!(state["share"]["state"], "off");
@@ -1187,7 +1277,7 @@ mod service_tests {
         fake.set_orphan(true);
         fake.set_orphan_funnel(true);
         let (_temp, ctrl) = test_controller_with_fake("share-orphan", &fake);
-        assert_eq!(fake.cleanup_calls(), 1);
+        assert!(wait_for(|| fake.cleanup_calls() == 1));
         assert!(!fake.orphan_running(), "orphan instance must be cleaned on startup");
         assert!(
             !fake.orphan_funnel_running(),
@@ -1195,5 +1285,26 @@ mod service_tests {
         );
         assert!(ctrl.open_share_login().is_err());
         assert!(ctrl.open_share_help().is_err());
+    }
+
+    #[test]
+    fn dropping_last_controller_stops_running_service() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        let (_temp, ctrl) = test_controller_with_fake("share-drop", &fake);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let state = ctrl.set_service(
+            true,
+            Some(port as i64),
+            Some("secret-key-12345".into()),
+            Some("127.0.0.1".into()),
+        );
+        assert_eq!(state["service"]["enabled"], true, "{state}");
+        drop(ctrl);
+        assert!(
+            wait_for(|| std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()),
+            "dropping the last Controller must stop the HTTP listener"
+        );
     }
 }

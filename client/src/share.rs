@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -188,6 +188,7 @@ impl ShareState {
 
 #[derive(Default)]
 struct Lifecycle {
+    epoch: u64,
     phase: SharePhase,
     login_url: Option<String>,
     error: Option<String>,
@@ -196,6 +197,11 @@ struct Lifecycle {
 }
 
 impl Lifecycle {
+    fn with_epoch(mut self, epoch: u64) -> Self {
+        self.epoch = epoch;
+        self
+    }
+
     fn off() -> Self {
         Self::default()
     }
@@ -244,6 +250,8 @@ struct ControlInner {
     op: Mutex<()>,
     lifecycle: Mutex<Lifecycle>,
     cancel: Mutex<Option<Arc<AtomicBool>>>,
+    epoch: AtomicU64,
+    cleanup_thread: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
 /// 分享控制生命周期：关闭 → 等待登录 → 启动隧道 → 运行中；失败进入错误态并可重试。
@@ -254,6 +262,15 @@ pub struct ShareControl {
 
 impl ShareControl {
     pub fn new(tickets: Arc<ShareState>, tunnel: Arc<dyn Tunnel>, poll_interval: Duration) -> Self {
+        let cleanup_handle = {
+            let tunnel = tunnel.clone();
+            thread::Builder::new()
+                .name("pulsemuse-share-cleanup".into())
+                .spawn(move || {
+                    let _ = tunnel.cleanup_orphan();
+                })
+                .ok()
+        };
         Self {
             inner: Arc::new(ControlInner {
                 tickets,
@@ -262,6 +279,8 @@ impl ShareControl {
                 op: Mutex::new(()),
                 lifecycle: Mutex::new(Lifecycle::off()),
                 cancel: Mutex::new(None),
+                epoch: AtomicU64::new(0),
+                cleanup_thread: Mutex::new(cleanup_handle),
             }),
         }
     }
@@ -279,6 +298,19 @@ impl ShareControl {
 
     fn replace_lifecycle(&self, next: Lifecycle) {
         *self.inner.lifecycle.lock().unwrap() = next;
+    }
+
+    fn next_epoch(&self) -> u64 {
+        self.inner.epoch.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn transition(&self, epoch: u64, next: Lifecycle) -> bool {
+        let mut lifecycle = self.inner.lifecycle.lock().unwrap();
+        if lifecycle.epoch != epoch {
+            return false;
+        }
+        *lifecycle = next.with_epoch(epoch);
+        true
     }
 
     /// 当前分享的展示信息：把生命周期状态、公网源站与票据投影成控制器返回的 `share` 对象。
@@ -315,55 +347,109 @@ impl ShareControl {
     pub fn enable(&self, local_port: u16) {
         let _guard = self.inner.op.lock().unwrap();
         self.cancel_poll_locked();
+        if let Some(handle) = self.inner.cleanup_thread.lock().unwrap().take() {
+            let _ = handle.join();
+        }
         let status = self.status();
         if status.phase == SharePhase::Running && self.inner.tickets.active() {
             return;
         }
         self.inner.tickets.stop();
+        let epoch = self.next_epoch();
+        self.replace_lifecycle(Lifecycle::starting().with_epoch(epoch));
         if self.inner.tunnel.is_logged_in() {
-            self.start_tunnel_locked(local_port);
+            self.start_tunnel_epoch(local_port, epoch);
             return;
         }
         match self.inner.tunnel.start_login() {
             Ok(Some(url)) => {
-                self.replace_lifecycle(Lifecycle::waiting_login(url));
+                if !self.transition(epoch, Lifecycle::waiting_login(url)) {
+                    return;
+                }
                 let cancel = Arc::new(AtomicBool::new(false));
                 *self.inner.cancel.lock().unwrap() = Some(cancel.clone());
                 let control = self.clone();
-                let _ = thread::Builder::new()
+                match thread::Builder::new()
                     .name("pulsemuse-share-login".into())
-                    .spawn(move || control.poll_login_until_done(local_port, cancel));
+                    .spawn(move || control.poll_login_until_done(local_port, cancel, epoch))
+                {
+                    Ok(_) => {}
+                    Err(e) => {
+                        self.inner.cancel.lock().unwrap().take();
+                        self.transition(
+                            epoch,
+                            Lifecycle::error(format!("无法启动登录轮询线程：{e}"), None),
+                        );
+                    }
+                }
             }
-            Ok(None) => self.start_tunnel_locked(local_port),
-            Err(e) => self.replace_lifecycle(Lifecycle::error(e, None)),
+            Ok(None) => {
+                if self.transition(epoch, Lifecycle::starting()) {
+                    self.start_tunnel_epoch(local_port, epoch);
+                }
+            }
+            Err(e) => {
+                self.transition(epoch, Lifecycle::error(e, None));
+            }
         }
     }
 
-    /// 关闭分享：取消登录轮询、终止隧道实例并作废票据与访客会话。
+    /// 关闭分享：立即作废票据与访客会话，再在后台/当前线程终止隧道实例。
     pub fn disable(&self) {
-        let _guard = self.inner.op.lock().unwrap();
+        let phase = self.status().phase;
+        let has_work = phase != SharePhase::Off
+            || self.inner.tickets.active()
+            || self.inner.cancel.lock().unwrap().is_some();
+        if !has_work {
+            return;
+        }
+        let epoch = self.next_epoch();
         self.cancel_poll_locked();
-        let _ = self.inner.tunnel.disable_funnel();
-        let _ = self.inner.tunnel.stop();
         self.inner.tickets.stop();
-        self.replace_lifecycle(Lifecycle::off());
+        self.replace_lifecycle(Lifecycle::off().with_epoch(epoch));
+        let teardown = |control: &ShareControl| {
+            let _ = control.inner.tunnel.disable_funnel();
+            let _ = control.inner.tunnel.stop();
+        };
+        match self.inner.op.try_lock() {
+            Ok(_guard) => teardown(self),
+            Err(_) => {
+                let control = self.clone();
+                let _ = thread::Builder::new()
+                    .name("pulsemuse-share-teardown".into())
+                    .spawn(move || {
+                        let _guard = control.inner.op.lock().unwrap();
+                        teardown(&control);
+                    });
+            }
+        }
     }
 
-    fn set_funnel_error(&self, error: crate::tunnel::FunnelError) {
-        self.inner.tickets.stop();
-        self.replace_lifecycle(Lifecycle::funnel_error(error));
-    }
-
-    fn start_tunnel_locked(&self, local_port: u16) {
-        self.replace_lifecycle(Lifecycle::starting());
-        if let Err(e) = self.inner.tunnel.start(local_port) {
+    fn set_funnel_error(&self, epoch: u64, error: crate::tunnel::FunnelError) {
+        if self.transition(epoch, Lifecycle::funnel_error(error)) {
             self.inner.tickets.stop();
-            self.replace_lifecycle(Lifecycle::error(e, None));
+        }
+    }
+
+    fn start_tunnel_epoch(&self, local_port: u16, epoch: u64) {
+        if !self.transition(epoch, Lifecycle::starting()) {
+            return;
+        }
+        if let Err(e) = self.inner.tunnel.start(local_port) {
+            if self.transition(epoch, Lifecycle::error(e, None)) {
+                self.inner.tickets.stop();
+            }
+            return;
+        }
+        if !self.inner.lifecycle.lock().unwrap().epoch.eq(&epoch) {
             return;
         }
         if let Err(e) = self.inner.tunnel.enable_funnel(local_port) {
             let _ = self.inner.tunnel.disable_funnel();
-            self.set_funnel_error(e);
+            self.set_funnel_error(epoch, e);
+            return;
+        }
+        if self.inner.lifecycle.lock().unwrap().epoch != epoch {
             return;
         }
         match self.inner.tunnel.funnel_origin() {
@@ -371,22 +457,26 @@ impl ShareControl {
                 let origin = origin.trim_end_matches('/').to_string();
                 if !origin.starts_with("https://") || origin.len() <= "https://".len() {
                     let _ = self.inner.tunnel.disable_funnel();
-                    self.set_funnel_error(crate::tunnel::FunnelError::new(
-                        "Tailscale Funnel 未返回有效的公网 HTTPS 地址",
-                    ));
+                    self.set_funnel_error(
+                        epoch,
+                        crate::tunnel::FunnelError::new(
+                            "Tailscale Funnel 未返回有效的公网 HTTPS 地址",
+                        ),
+                    );
                     return;
                 }
-                self.inner.tickets.start();
-                self.replace_lifecycle(Lifecycle::running(origin));
+                if self.transition(epoch, Lifecycle::running(origin)) {
+                    self.inner.tickets.start();
+                }
             }
             Err(e) => {
                 let _ = self.inner.tunnel.disable_funnel();
-                self.set_funnel_error(e);
+                self.set_funnel_error(epoch, e);
             }
         }
     }
 
-    fn poll_login_until_done(&self, local_port: u16, cancel: Arc<AtomicBool>) {
+    fn poll_login_until_done(&self, local_port: u16, cancel: Arc<AtomicBool>, epoch: u64) {
         loop {
             if cancel.load(Ordering::SeqCst) {
                 return;
@@ -394,10 +484,9 @@ impl ShareControl {
             match self.inner.tunnel.poll_login() {
                 Ok(true) => {
                     let _guard = self.inner.op.lock().unwrap();
-                    if cancel.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if self.status().phase != SharePhase::WaitingLogin {
+                    if cancel.load(Ordering::SeqCst)
+                        || self.inner.lifecycle.lock().unwrap().phase != SharePhase::WaitingLogin
+                    {
                         return;
                     }
                     {
@@ -410,7 +499,7 @@ impl ShareControl {
                             *slot = None;
                         }
                     }
-                    self.start_tunnel_locked(local_port);
+                    self.start_tunnel_epoch(local_port, epoch);
                     return;
                 }
                 Ok(false) => thread::sleep(self.inner.poll_interval),
@@ -419,8 +508,8 @@ impl ShareControl {
                     if cancel.load(Ordering::SeqCst) {
                         return;
                     }
-                    if self.status().phase == SharePhase::WaitingLogin {
-                        self.replace_lifecycle(Lifecycle::error(e, None));
+                    if self.inner.lifecycle.lock().unwrap().phase == SharePhase::WaitingLogin {
+                        self.transition(epoch, Lifecycle::error(e, None));
                     }
                     return;
                 }

@@ -1,6 +1,7 @@
 //! 远程分享的隧道适配器接缝与内置 Tailscale 用户态实例实现。
 
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
@@ -33,9 +34,12 @@ fn control_socket(state_dir: &Path) -> String {
 
 fn stable_path_hash(state_dir: &Path) -> u64 {
     let canonical = fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
-    let text = canonical.to_string_lossy();
+    let text = canonical.to_string_lossy().into_owned();
     #[cfg(windows)]
-    let text = text.to_ascii_lowercase();
+    let text = text
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&text)
+        .to_ascii_lowercase();
     // FNV-1a 64-bit：固定算法，保证同一状态目录在不同进程/重启间得到相同管道名。
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
     for byte in text.as_bytes() {
@@ -45,15 +49,95 @@ fn stable_path_hash(state_dir: &Path) -> u64 {
     hash
 }
 
+fn daemon_args(state_dir: &Path, socket: &str) -> Vec<String> {
+    let mut args = vec![
+        "--tun=userspace-networking".to_string(),
+        format!("--statedir={}", state_dir.display()),
+        format!("--socket={socket}"),
+        "--port=0".to_string(),
+        format!(
+            "--syspolicy-file={}",
+            state_dir.join("syspolicy.json").display()
+        ),
+    ];
+    #[cfg(windows)]
+    args.push("--windows-mode=dev".to_string());
+    args
+}
+
 /// Funnel 只挂载访客页面路径，避免把本地 API/MCP 接口暴露到公网。
 fn funnel_enable_args(local_port: u16) -> Vec<String> {
     vec![
         "funnel".into(),
         "--bg".into(),
+        "--yes".into(),
         format!("--set-path={SHARE_PATH}"),
         local_port.to_string(),
     ]
 }
+
+#[cfg(windows)]
+fn acquire_instance_lock(state_dir: &Path) -> Option<isize> {
+    use windows::core::PCWSTR;
+    use windows::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows::Win32::System::Threading::CreateMutexW;
+
+    let name = format!(
+        r"Local\pulsemuse-tailscale-{:016x}-instance",
+        stable_path_hash(state_dir)
+    );
+    let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let handle = CreateMutexW(None, false, PCWSTR(wide.as_ptr())).ok()?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(handle);
+            None
+        } else {
+            Some(handle.0 as isize)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn release_instance_lock(handle: isize) {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    unsafe {
+        let _ = CloseHandle(HANDLE(handle as *mut core::ffi::c_void));
+    }
+}
+
+#[cfg(unix)]
+fn acquire_instance_lock(state_dir: &Path) -> Option<isize> {
+    use std::os::unix::io::AsRawFd;
+    let path = state_dir.join("instance.lock");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(path)
+        .ok()?;
+    let ok = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0 };
+    if !ok {
+        return None;
+    }
+    Some(Box::into_raw(Box::new(file)) as isize)
+}
+
+#[cfg(unix)]
+fn release_instance_lock(handle: isize) {
+    unsafe {
+        let file = Box::from_raw(handle as *mut fs::File);
+        drop(file);
+    }
+}
+
+#[cfg(not(any(windows, unix)))]
+fn acquire_instance_lock(_state_dir: &Path) -> Option<isize> {
+    None
+}
+
+#[cfg(not(any(windows, unix)))]
+fn release_instance_lock(_handle: isize) {}
 
 /// 查询指定 PID 的可执行文件路径；查询失败或无权限时返回 `None`（调用方应拒绝终止该进程）。
 #[cfg(windows)]
@@ -194,7 +278,12 @@ fn extract_funnel_origin(text: &str) -> Option<String> {
 
 fn classify_funnel_error(detail: &str) -> FunnelError {
     let raw = detail.trim();
-    let lower = raw.to_lowercase();
+    let lower = raw
+        .to_lowercase()
+        .split_whitespace()
+        .filter(|token| !token.contains("://"))
+        .collect::<Vec<_>>()
+        .join(" ");
     let message = if raw.is_empty() {
         "内置 Tailscale 未返回具体错误".to_string()
     } else {
@@ -208,6 +297,8 @@ fn classify_funnel_error(detail: &str) -> FunnelError {
     }
     let https_missing = lower.contains("https")
         && (lower.contains("not enabled")
+            || lower.contains("must be enabled")
+            || lower.contains("funnel not available")
             || lower.contains("disabled")
             || lower.contains("enable https")
             || lower.contains("certificate")
@@ -279,12 +370,25 @@ pub fn open_url(url: &str) -> Result<(), String> {
     }
     #[cfg(windows)]
     {
-        let mut cmd = Command::new("cmd");
-        cmd.args(["/C", "start", "", url]);
-        hide_console(&mut cmd);
-        cmd.spawn()
-            .map(|_| ())
-            .map_err(|e| format!("无法打开浏览器：{e}"))
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        let wide: Vec<u16> = url.encode_utf16().chain(Some(0)).collect();
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                PCWSTR(wide.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as isize;
+        if code <= 32 {
+            return Err(format!("无法打开浏览器：ShellExecuteW 返回 {code}"));
+        }
+        Ok(())
     }
     #[cfg(target_os = "macos")]
     {
@@ -383,18 +487,26 @@ pub struct RealTunnel {
     daemon: Mutex<Option<Child>>,
     login_child: Mutex<Option<Child>>,
     funnel_origin: Mutex<Option<String>>,
+    instance_lock: Option<isize>,
 }
 
 impl RealTunnel {
     pub fn new(state_dir: PathBuf) -> Self {
+        let _ = fs::create_dir_all(&state_dir);
         let socket = control_socket(&state_dir);
+        let instance_lock = acquire_instance_lock(&state_dir);
         Self {
             state_dir,
             socket,
             daemon: Mutex::new(None),
             login_child: Mutex::new(None),
             funnel_origin: Mutex::new(None),
+            instance_lock,
         }
+    }
+
+    fn owns_instance(&self) -> bool {
+        self.instance_lock.is_some()
     }
 
     fn marker_path(&self) -> PathBuf {
@@ -413,6 +525,15 @@ impl RealTunnel {
                 if let Ok((_, daemon)) = resolve_binaries() {
                     if pid_matches_daemon(pid, &daemon, &probe_process_exe) {
                         kill_pid(pid);
+                        for _ in 0..20 {
+                            if !pid_matches_daemon(pid, &daemon, &probe_process_exe) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        if pid_matches_daemon(pid, &daemon, &probe_process_exe) {
+                            return;
+                        }
                     }
                 }
             }
@@ -426,6 +547,10 @@ impl RealTunnel {
     }
 
     fn run_cli(&self, args: &[&str]) -> Result<String, String> {
+        self.run_cli_timeout(args, Duration::from_secs(10))
+    }
+
+    fn run_cli_timeout(&self, args: &[&str], timeout: Duration) -> Result<String, String> {
         let (cli, _) = resolve_binaries()?;
         let mut cmd = Command::new(cli);
         cmd.arg(format!("--socket={}", self.socket));
@@ -434,12 +559,56 @@ impl RealTunnel {
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
         hide_console(&mut cmd);
-        let output = cmd
-            .output()
+        let mut child = cmd
+            .spawn()
             .map_err(|e| format!("无法运行内置 Tailscale 客户端：{e}"))?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if output.status.success() {
+        let mut stdout_pipe = child.stdout.take();
+        let mut stderr_pipe = child.stderr.take();
+        let stdout_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = stdout_pipe.as_mut() {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let stderr_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(pipe) = stderr_pipe.as_mut() {
+                let _ = pipe.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(format!(
+                        "内置 Tailscale 命令超时（{} 秒）",
+                        timeout.as_secs()
+                    ));
+                }
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err(format!("等待内置 Tailscale 命令失败：{e}"));
+                }
+            }
+        };
+        let stdout = stdout_reader.join().unwrap_or_default();
+        let stderr = stderr_reader.join().unwrap_or_default();
+        let stdout = String::from_utf8_lossy(&stdout);
+        let stderr = String::from_utf8_lossy(&stderr);
+        if status.success() {
             Ok(stdout.into_owned())
         } else {
             let detail = stderr.trim();
@@ -483,9 +652,31 @@ impl RealTunnel {
         let mut cmd = Command::new(cli);
         cmd.arg(format!("--socket={}", self.socket)).arg("up");
         cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::null());
-        cmd.stderr(Stdio::null());
+        let log = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.state_dir.join("login-up.log"))
+            .ok();
+        match log {
+            Some(file) => {
+                let err_file = file.try_clone().ok();
+                cmd.stdout(Stdio::from(file));
+                if let Some(err_file) = err_file {
+                    cmd.stderr(Stdio::from(err_file));
+                } else {
+                    cmd.stderr(Stdio::null());
+                }
+            }
+            None => {
+                cmd.stdout(Stdio::null());
+                cmd.stderr(Stdio::null());
+            }
+        }
         hide_console(&mut cmd);
+        if let Some(mut old) = self.login_child.lock().unwrap().take() {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
         let child = cmd
             .spawn()
             .map_err(|e| format!("无法发起 Tailscale 登录：{e}"))?;
@@ -494,6 +685,9 @@ impl RealTunnel {
     }
 
     fn ensure_daemon(&self) -> Result<(), String> {
+        if !self.owns_instance() {
+            return Err("已有另一个 PulseMuse 实例正在使用远程分享状态目录".into());
+        }
         let (_, daemon_bin) = resolve_binaries()?;
         let mut guard = self.daemon.lock().unwrap();
         if let Some(child) = guard.as_mut() {
@@ -514,11 +708,18 @@ impl RealTunnel {
             .append(true)
             .open(&log_path)
             .ok();
+        let logs_dir = self.state_dir.join("logs");
+        let _ = fs::create_dir_all(&logs_dir);
+        // 用户态实例没有常驻服务，最后一个 CLI 客户端断开时默认会 disconnect Tailscale；
+        // UnattendedMode=always 让守护进程保持 WantRunning，登录后状态稳定在 Running。
+        let _ = fs::write(
+            self.state_dir.join("syspolicy.json"),
+            r#"{"UnattendedMode":"always"}"#,
+        );
         let mut cmd = Command::new(daemon_bin);
-        cmd.arg("--tun=userspace-networking")
-            .arg(format!("--statedir={}", self.state_dir.display()))
-            .arg(format!("--socket={}", self.socket))
-            .arg("--port=0")
+        cmd.args(daemon_args(&self.state_dir, &self.socket))
+            .env("TS_LOGS_DIR", &logs_dir)
+            .env("TS_NO_LOGS_NO_SUPPORT", "1")
             .stdin(Stdio::null());
         match log {
             Some(file) => {
@@ -573,7 +774,24 @@ impl RealTunnel {
 
 impl Tunnel for RealTunnel {
     fn is_logged_in(&self) -> bool {
-        self.marker_path().is_file()
+        if !self.marker_path().is_file() {
+            return false;
+        }
+        if let Ok(status) = self.status_json() {
+            let backend = status
+                .get("BackendState")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let auth_url = status
+                .get("AuthURL")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if backend == "NeedsLogin" || !auth_url.is_empty() {
+                let _ = fs::remove_file(self.marker_path());
+                return false;
+            }
+        }
+        true
     }
 
     fn start_login(&self) -> Result<Option<String>, String> {
@@ -583,7 +801,7 @@ impl Tunnel for RealTunnel {
             return Ok(None);
         }
         self.spawn_login_up()?;
-        let deadline = Instant::now() + Duration::from_secs(15);
+        let deadline = Instant::now() + Duration::from_secs(60);
         loop {
             if let Ok(status) = self.status_json() {
                 let backend = status
@@ -623,7 +841,20 @@ impl Tunnel for RealTunnel {
 
     fn start(&self, _local_port: u16) -> Result<(), String> {
         self.ensure_daemon()?;
-        if self.backend_state()? != "Running" {
+        let status = self.status_json()?;
+        let backend = status
+            .get("BackendState")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let auth_url = status
+            .get("AuthURL")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if backend != "Running" {
+            if backend == "NeedsLogin" || !auth_url.is_empty() {
+                let _ = fs::remove_file(self.marker_path());
+                return Err("Tailscale 登录已失效，请重试分享以重新登录".into());
+            }
             // 已保存登录态时 `up` 只是让实例重新连接，不再需要交互登录。
             self.spawn_login_up()?;
         }
@@ -659,7 +890,7 @@ impl Tunnel for RealTunnel {
         let args = funnel_enable_args(local_port);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = self
-            .run_cli(&arg_refs)
+            .run_cli_timeout(&arg_refs, Duration::from_secs(45))
             .map_err(|e| classify_funnel_error(&e))?;
         let origin = match extract_funnel_origin(&out) {
             Some(origin) => origin,
@@ -674,11 +905,17 @@ impl Tunnel for RealTunnel {
     }
 
     fn disable_funnel(&self) -> Result<(), String> {
+        if !self.owns_instance() {
+            return Ok(());
+        }
         *self.funnel_origin.lock().unwrap() = None;
         self.run_cli(&["funnel", "reset"]).map(|_| ())
     }
 
     fn stop(&self) -> Result<(), String> {
+        if !self.owns_instance() {
+            return Ok(());
+        }
         if self.funnel_origin.lock().unwrap().take().is_some() {
             let _ = self.run_cli(&["funnel", "reset"]);
         }
@@ -702,6 +939,9 @@ impl Tunnel for RealTunnel {
     }
 
     fn cleanup_orphan(&self) -> Result<(), String> {
+        if !self.owns_instance() {
+            return Ok(());
+        }
         *self.funnel_origin.lock().unwrap() = None;
         // 若上次残留实例仍在响应专用控制管道，先关闭其 Funnel，再终止进程。
         if self.status_json().is_ok() {
@@ -715,6 +955,9 @@ impl Tunnel for RealTunnel {
 impl Drop for RealTunnel {
     fn drop(&mut self) {
         let _ = self.stop();
+        if let Some(handle) = self.instance_lock.take() {
+            release_instance_lock(handle);
+        }
     }
 }
 
@@ -829,6 +1072,18 @@ mod tests {
     }
 
     #[test]
+    fn daemon_args_use_user_pipe_on_windows() {
+        let args = daemon_args(Path::new("state"), r"\\.\pipe\dummy");
+        assert!(args.iter().any(|a| a == "--tun=userspace-networking"));
+        assert!(args.iter().any(|a| a == "--socket=\\\\.\\pipe\\dummy"));
+        assert!(args.iter().any(|a| a.starts_with("--syspolicy-file=")));
+        #[cfg(windows)]
+        assert!(args.iter().any(|a| a == "--windows-mode=dev"));
+        #[cfg(not(windows))]
+        assert!(!args.iter().any(|a| a == "--windows-mode=dev"));
+    }
+
+    #[test]
     fn funnel_only_mounts_guest_share_path() {
         assert_eq!(SHARE_PATH, "/share");
         assert_eq!(
@@ -836,6 +1091,7 @@ mod tests {
             vec![
                 "funnel".to_string(),
                 "--bg".to_string(),
+                "--yes".to_string(),
                 format!("--set-path={SHARE_PATH}"),
                 "8765".to_string(),
             ]
@@ -871,6 +1127,19 @@ mod tests {
             &expected,
             &probe_expected
         ));
+    }
+
+    #[test]
+    fn fake_tunnel_stop_tears_down_funnel_state_and_origin() {
+        let tunnel = FakeTunnel::default();
+        tunnel.enable_funnel(8765).unwrap();
+        assert!(tunnel.funnel_enabled());
+        assert_eq!(tunnel.funnel_ports(), vec![8765]);
+        assert!(tunnel.funnel_origin().is_ok());
+        tunnel.stop().unwrap();
+        assert!(!tunnel.funnel_enabled());
+        assert!(tunnel.funnel_ports().is_empty());
+        assert!(tunnel.funnel_origin().is_err());
     }
 
     #[test]
@@ -1105,6 +1374,9 @@ impl Tunnel for FakeTunnel {
         state.funnel_ports.push(local_port);
         state.funnel_paths.push(SHARE_PATH.to_string());
         state.funnel_enabled = true;
+        if state.funnel_origin.is_empty() {
+            state.funnel_origin = "https://node.tailnet.ts.net".into();
+        }
         Ok(())
     }
 
@@ -1113,6 +1385,9 @@ impl Tunnel for FakeTunnel {
         if let Some(err) = state.funnel_origin_error.clone() {
             return Err(err);
         }
+        if !state.funnel_enabled {
+            return Err(FunnelError::new("Funnel 未开启"));
+        }
         Ok(state.funnel_origin.clone())
     }
 
@@ -1120,12 +1395,19 @@ impl Tunnel for FakeTunnel {
         let mut state = self.inner.lock().unwrap();
         state.funnel_disable_calls += 1;
         state.funnel_enabled = false;
+        state.funnel_ports.clear();
+        state.funnel_paths.clear();
+        state.funnel_origin = String::new();
         Ok(())
     }
 
     fn stop(&self) -> Result<(), String> {
         let mut state = self.inner.lock().unwrap();
         state.stop_calls += 1;
+        state.funnel_enabled = false;
+        state.funnel_ports.clear();
+        state.funnel_paths.clear();
+        state.funnel_origin = String::new();
         Ok(())
     }
 

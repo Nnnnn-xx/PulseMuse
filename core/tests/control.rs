@@ -236,10 +236,12 @@ fn control_core_connects_applies_status_and_executes_commands() {
     let state = core.get_state();
     assert_eq!(state["phase"], "connected");
     assert_eq!(state["battery"], 80);
-    assert_eq!(state["running"], true);
+    assert_eq!(state["running"], false);
+    assert_eq!(state["intensity"], 0);
+    assert_eq!(state["mode"], serde_json::Value::Null);
     let status = core.api_status().unwrap();
-    assert_eq!(status["mode"], 3);
     assert_eq!(status["heating"], true);
+    assert!(transport.calls().iter().any(|call| call == "stop"));
     assert!(platform.active.load(Ordering::SeqCst));
 
     core.vibrate(30).unwrap();

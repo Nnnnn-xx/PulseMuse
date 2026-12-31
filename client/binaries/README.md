@@ -23,7 +23,7 @@ $env:TFROCK_TAILSCALE_DIR = "$PWD/client/binaries"
 cargo run --manifest-path client/Cargo.toml
 
 # 3. 发布打包：合并 sidecar externalBin 配置
-cargo tauri build --config client/tauri.sidecar.conf.json
+cd client && cargo tauri build --config tauri.sidecar.conf.json
 ```
 
 `tauri.sidecar.conf.json` 单独声明 `bundle.externalBin`，这样源码仓库在未准备二进制时仍能正常编译与运行测试；发布时需要先执行准备脚本再带该配置构建。

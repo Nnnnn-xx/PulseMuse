@@ -60,7 +60,7 @@
                     <option value="tfrock">TF-ROCK</option>
                   </select>
                 </div>
-                <button type="button" class="btn btn-ghost" id="deviceScanBtn">扫描设备</button>
+                <button type="button" class="btn" id="deviceScanBtn">扫描设备</button>
               </div>
               <div class="modal-actions device-actions">
                 <span class="form-hint" id="deviceScanHint"></span>
@@ -95,12 +95,19 @@
                 </div>
                 <span class="dash-battery" id="dashBattery">--</span>
               </div>
+              <div class="dash-heat">
+                <span class="dash-countdown-label">加热</span>
+                <label class="switch" for="heatToggle">
+                  <input type="checkbox" id="heatToggle" aria-label="加热" disabled>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
               <div class="dash-countdown">
                 <span class="dash-countdown-label">剩余时间</span>
                 <strong id="dashCountdown">--</strong>
               </div>
               <div class="dash-actions">
-                <button type="button" class="btn btn-primary" id="dashStopBtn" disabled>停止</button>
+                <button type="button" class="btn btn-primary" id="dashStopBtn" disabled>启动</button>
                 <button type="button" class="btn btn-ghost" id="dashDisconnectBtn">断开连接</button>
               </div>
             </aside>
@@ -132,6 +139,12 @@
                 </svg>
                 声音共鸣
               </button>
+              <button type="button" class="console-mode" data-control-pane="drag" aria-pressed="false" id="consoleModeDrag">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>
+                </svg>
+                指滑遥控
+              </button>
             </div>
           </div>
 
@@ -141,22 +154,13 @@
                 <div class="hero-head">
                   <div>
                     <h2 id="manualTitle">手动强度</h2>
-                    <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
+                    <p class="card-desc">拖动滑块调节强度。</p>
                   </div>
                   <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
                 </div>
                 <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
                 <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
                 <div class="scale-ends"><span>0</span><span>100</span></div>
-                <div class="actions">
-                  <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
-                  <button type="button" class="btn" id="stopBtn" disabled>停止</button>
-                  <label class="switch actions-switch">
-                    <input type="checkbox" id="heatToggle" disabled>
-                    <span class="switch-track" aria-hidden="true"></span>
-                    <span class="switch-label">加热</span>
-                  </label>
-                </div>
               </section>
               <section class="pane-section" aria-labelledby="modesTitle">
                 <div class="card-head">
@@ -269,6 +273,24 @@
               </section>
             </div>
           </div>
+
+          <div class="console-pane" id="controlPaneDrag" role="region" aria-label="指滑遥控" hidden>
+            <div class="pane-grid pane-drag">
+              <section class="pane-section" aria-labelledby="dragTitle">
+                <div class="card-head">
+                  <div>
+                    <h2 id="dragTitle">指滑遥控</h2>
+                    <p class="card-desc">在画布上上下滑动控制强度，越靠上强度越高，左右滑动不影响；松手停止。</p>
+                  </div>
+                  <output class="value hero-value" id="dragLevelValue" aria-live="polite">0 / 100</output>
+                </div>
+                <div class="drag-pad-wrap">
+                  <canvas id="dragPad" class="drag-pad is-disabled" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-disabled="true" aria-label="指滑遥控画布，上下滑动调节强度"></canvas>
+                </div>
+                <div class="scale-ends"><span>下 · 弱</span><span>上 · 强</span></div>
+              </section>
+            </div>
+          </div>
         </section>
       </div>
     </section>
@@ -296,13 +318,11 @@
               </span>
             </div>
             <div class="service-field service-field-listen">
-              <label class="field-label" for="serviceListen">监听地址</label>
-              <span class="input-wrap">
-                <select id="serviceListen">
-                  <option value="127.0.0.1">仅本机（127.0.0.1）</option>
-                  <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
-                </select>
-              </span>
+              <span class="field-label" id="serviceListenLabel">监听地址</span>
+              <div class="segmented" id="serviceListen" role="radiogroup" aria-labelledby="serviceListenLabel">
+                <button type="button" class="segment is-selected" data-value="127.0.0.1" role="radio" aria-checked="true">仅本机（127.0.0.1）</button>
+                <button type="button" class="segment" data-value="0.0.0.0" role="radio" aria-checked="false">所有网卡（0.0.0.0）</button>
+              </div>
             </div>
           </div>
           <div class="service-field">
@@ -333,7 +353,7 @@
         <div class="card-head">
           <h2 id="shareTitle">远程分享</h2>
           <div class="service-switches">
-            <label class="switch" for="shareToggle">
+            <label class="switch" for="shareToggle" id="shareSwitch">
               <input type="checkbox" id="shareToggle" aria-label="开启远程分享">
               <span class="switch-track" aria-hidden="true"></span>
               <span class="switch-label">分享控制</span>
@@ -341,6 +361,10 @@
           </div>
         </div>
         <p class="card-desc">开启后生成临时分享链接，访客用浏览器打开即可查看设备状态，调整即时或定时强度、停止设备并选择预设模式 1–10。同一时间只允许一名访客在线；关闭分享或关闭接口服务立即失效，不跨重启保存。</p>
+        <p class="share-loading" id="shareLoading" role="status" aria-live="polite" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="shareLoadingText">正在启动内置 Tailscale…</span>
+        </p>
         <p class="share-disabled-hint" id="shareDisabledHint">接口服务未开启，无法开启远程分享。</p>
         <div class="share-login" id="shareLogin" hidden>
           <p class="share-login-title">需要登录 Tailscale</p>

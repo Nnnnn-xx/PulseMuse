@@ -21,6 +21,13 @@
 | github.com/fxamacker/cbor/v2 | MIT | https://github.com/fxamacker/cbor |
 | github.com/mdlayher/netlink | MIT | https://github.com/mdlayher/netlink |
 
-完整依赖树与对应许可文本以 Tailscale 1.106.6 源码仓库 `go.mod` 及各依赖仓库的 `LICENSE` 为准：
+随包一并分发以下许可与依赖清单文件（位于 `licenses/`，并打入安装包资源）：
+
+- `client/binaries/LICENSE.tailscale`：Tailscale 自身 BSD-3-Clause 许可全文
+- `licenses/Apache-2.0.txt`：Apache-2.0 许可标准正文（gvisor 等依赖使用）
+- `licenses/modules/`：上述主要第三方依赖各自上游仓库的 `LICENSE` 原文（含实际版权声明）
+- `licenses/tailscale-v1.106.6-go.mod`：固定版本 Tailscale 的完整 Go 依赖清单，用于追溯全部内嵌模块
+
+完整依赖树与各依赖仓库的 `LICENSE`/`NOTICE` 原文以 Tailscale 1.106.6 源码仓库为准：
 
 - https://github.com/tailscale/tailscale/tree/v1.106.6

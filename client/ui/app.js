@@ -11,8 +11,8 @@
 
   const levelSlider = $("levelSlider");
   const levelValue = $("levelValue");
-  const applyBtn = $("applyBtn");
-  const stopBtn = $("stopBtn");
+  const dragPad = $("dragPad");
+  const dragLevelValue = $("dragLevelValue");
   const heatToggle = $("heatToggle");
   const modeButtons = [];
   const modes = $("modes");
@@ -54,6 +54,7 @@
     intensity: $("controlPaneIntensity"),
     wave: $("controlPaneWave"),
     sound: $("controlPaneSound"),
+    drag: $("controlPaneDrag"),
   };
   const waveStepCount = $("waveStepCount");
   const waveTotalDuration = $("waveTotalDuration");
@@ -71,6 +72,9 @@
   const servicePromptCopyBtn = $("servicePromptCopyBtn");
   const servicePromptCopied = $("servicePromptCopied");
   const shareToggle = $("shareToggle");
+  const shareSwitch = $("shareSwitch");
+  const shareLoading = $("shareLoading");
+  const shareLoadingText = $("shareLoadingText");
   const shareDisabledHint = $("shareDisabledHint");
   const shareLive = $("shareLive");
   const shareLink = $("shareLink");
@@ -479,6 +483,10 @@
     renderAccentSwatches();
     syncWindowBackdrop();
     if (aiHudCanvas) renderAiControlStatus(state);
+    if (!controlPanes.drag.hidden) ensureDragLoop();
+  });
+  window.addEventListener("resize", () => {
+    if (!controlPanes.drag.hidden) ensureDragLoop();
   });
 
   let aiReady = false;
@@ -595,7 +603,20 @@
     waveAlert.hidden = true;
   }
 
-  levelSlider.addEventListener("input", () => paintRange(levelSlider, "level"));
+  let sliderSendAt = 0;
+  levelSlider.addEventListener("input", () => {
+    paintRange(levelSlider, "level");
+    const connected = state && state.phase === "connected";
+    const soundOn = Boolean(state && state.sound_on);
+    const waveActive = Boolean(state && state.wave && state.wave.active);
+    if (connected && !soundOn && !waveActive && deviceVibrationState(state).active) {
+      const now = performance.now();
+      if (now - sliderSendAt >= 60) {
+        sliderSendAt = now;
+        send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
+      }
+    }
+  });
   sensSlider.addEventListener("input", () => {
     paintRange(sensSlider, "sens");
     if (api) {
@@ -603,18 +624,278 @@
     }
   });
 
-  applyBtn.addEventListener("click", () => {
+  function startManualOutput() {
     send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
-  });
+  }
   function stopDeviceOutput() {
     stopHeartbeat(false);
     resetWaveHistory();
+    finishDragControl();
     send(() => api.stop());
   }
-  stopBtn.addEventListener("click", stopDeviceOutput);
-  dashStopBtn.addEventListener("click", stopDeviceOutput);
-  heatToggle.addEventListener("change", () => {
-    send(() => api.set_heat(heatToggle.checked));
+  dashStopBtn.addEventListener("click", () => {
+    if (dragDragging || deviceVibrationState(state).active) {
+      stopDeviceOutput();
+    } else if (state && !state.sound_on && !(state.wave && state.wave.active)) {
+      startManualOutput();
+    }
+  });
+  heatToggle.addEventListener("change", async () => {
+    const desired = heatToggle.checked;
+    const ok = await send(() => api.set_heat(desired));
+    if (!ok) {
+      heatToggle.checked = !desired;
+    }
+  });
+
+  let dragDragging = false;
+  let dragPointerId = null;
+  let dragEnabled = false;
+  let dragValue = 0;
+  let dragSamples = [];
+  let dragLastSampleAt = 0;
+  let dragLastSendAt = 0;
+  let dragSendPending = false;
+  let dragLoop = 0;
+  const DRAG_WINDOW_MS = 6000;
+
+  function ensureDragLoop() {
+    if (dragLoop || controlPanes.drag.hidden) return;
+    dragLoop = requestAnimationFrame(dragFrame);
+  }
+
+  function controlPanelVisible() {
+    const panel = $("panel-control");
+    return !controlPanes.drag.hidden && (!panel || !panel.hidden);
+  }
+
+  function pruneDragSamples(now) {
+    const cutoff = now - DRAG_WINDOW_MS - 1000;
+    while (dragSamples.length && dragSamples[0].t < cutoff) dragSamples.shift();
+  }
+
+  function dragFrame(now) {
+    dragLoop = 0;
+    if (!controlPanelVisible()) return;
+    pruneDragSamples(now);
+    if (dragDragging) {
+      if (now - dragLastSampleAt >= 50) recordDragSample(now, dragValue);
+      flushDragLevel(now);
+    }
+    drawDragPad(now);
+    if (dragDragging || dragSamples.length) {
+      dragLoop = requestAnimationFrame(dragFrame);
+    }
+  }
+
+  function recordDragSample(now, level) {
+    dragSamples.push({ t: now, level });
+    const cutoff = now - DRAG_WINDOW_MS - 1000;
+    while (dragSamples.length && dragSamples[0].t < cutoff) dragSamples.shift();
+    dragLastSampleAt = now;
+  }
+
+  function dragLevelFromY(clientY) {
+    const rect = dragPad.getBoundingClientRect();
+    if (rect.height <= 0) return 0;
+    const ratio = 1 - (clientY - rect.top) / rect.height;
+    return Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+  }
+
+  function setDragLevel(level) {
+    dragValue = Math.max(0, Math.min(100, Math.round(level)));
+    dragLevelValue.textContent = `${dragValue} / 100`;
+  }
+
+  function sendDragLevel() {
+    if (!api || !dragEnabled) return;
+    const now = performance.now();
+    if (now - dragLastSendAt < 45) return;
+    dragLastSendAt = now;
+    send(() => api.vibrate(Math.round(dragValue / 2)));
+  }
+
+  function finishDragControl(stop = false) {
+    const wasDragging = dragDragging;
+    if (dragPointerId !== null) {
+      try {
+        if (dragPad.hasPointerCapture(dragPointerId)) {
+          dragPad.releasePointerCapture(dragPointerId);
+        }
+      } catch (_) {}
+    }
+    dragDragging = false;
+    dragPointerId = null;
+    if (wasDragging) {
+      recordDragSample(performance.now(), 0);
+      if (dashStopBtn) dashStopBtn.textContent = "启动";
+      if (stop && api) {
+        stopHeartbeat(false);
+        resetWaveHistory();
+        send(() => api.stop());
+      }
+    }
+  }
+
+  function setDragEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (dragEnabled === next) return;
+    dragEnabled = next;
+    dragPad.classList.toggle("is-disabled", !dragEnabled);
+    dragPad.setAttribute("aria-disabled", dragEnabled ? "false" : "true");
+    if (!dragEnabled) finishDragControl(false);
+    ensureDragLoop();
+  }
+
+  function onDragDown(event) {
+    if (!dragEnabled || (event.pointerType === "mouse" && event.button !== 0)) return;
+    event.preventDefault();
+    dragPointerId = event.pointerId;
+    dragDragging = true;
+    if (dashStopBtn) dashStopBtn.textContent = "停止";
+    try {
+      dragPad.setPointerCapture(event.pointerId);
+    } catch (_) {}
+    const now = performance.now();
+    setDragLevel(dragLevelFromY(event.clientY));
+    dragLastSendAt = 0;
+    sendDragLevel();
+    recordDragSample(now, dragValue);
+    ensureDragLoop();
+  }
+
+  function onDragMove(event) {
+    if (!dragDragging || event.pointerId !== dragPointerId) return;
+    event.preventDefault();
+    setDragLevel(dragLevelFromY(event.clientY));
+    const now = performance.now();
+    if (now - dragLastSampleAt >= 40) recordDragSample(now, dragValue);
+    sendDragLevel();
+  }
+
+  function onDragUp(event) {
+    if (!dragDragging || (event && event.pointerId !== dragPointerId)) return;
+    finishDragControl(true);
+    ensureDragLoop();
+  }
+
+  function drawDragPad(now) {
+    pruneDragSamples(now);
+    const rect = dragPad.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(rect.width * dpr));
+    const height = Math.max(1, Math.floor(rect.height * dpr));
+    if (dragPad.width !== width || dragPad.height !== height) {
+      dragPad.width = width;
+      dragPad.height = height;
+    }
+    const ctx = dragPad.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 12;
+    const padR = 12;
+    const padT = 14;
+    const padB = 26;
+    const plotW = Math.max(1, w - padL - padR);
+    const plotH = Math.max(1, h - padT - padB);
+    const cutoff = now - DRAG_WINDOW_MS;
+    while (dragSamples.length && dragSamples[0].t < cutoff) dragSamples.shift();
+
+    drawHudGraphGrid(ctx, w, h, padL, padR, padT, padB);
+
+    const points = [];
+    for (const item of dragSamples) {
+      const x = padL + ((item.t - cutoff) / DRAG_WINDOW_MS) * plotW;
+      const y = padT + plotH - (item.level / 100) * plotH;
+      points.push([x, y]);
+    }
+    const currentX = padL + plotW;
+    const currentY = padT + plotH - (dragValue / 100) * plotH;
+    if (dragDragging) {
+      if (!points.length || points[points.length - 1][0] < currentX - 1) {
+        points.push([currentX, currentY]);
+      }
+    }
+    if (points.length) {
+      drawHudWavePath(ctx, w, h, points, dragDragging, padT + plotH, padT);
+    } else {
+      ctx.fillStyle = hudColor("--muted", "#6f6878");
+      ctx.font = "13px 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(dragEnabled ? "按住并上下滑动" : "连接设备后可用", w / 2, h / 2);
+    }
+    if (dragDragging) {
+      const lineColor = hudColor("--hud-wave-line", "#b51f55");
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = lineColor;
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(padL, currentY);
+      ctx.lineTo(currentX, currentY);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = lineColor;
+      ctx.beginPath();
+      ctx.arc(currentX, currentY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = hudColor("--muted", "#6f6878");
+    ctx.font = "11px 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif";
+    ctx.textBaseline = "alphabetic";
+    ctx.textAlign = "left";
+    ctx.fillText("-6s", padL, h - 8);
+    ctx.textAlign = "right";
+    ctx.fillText("现在", padL + plotW, h - 8);
+  }
+
+  dragPad.addEventListener("pointerdown", onDragDown);
+  dragPad.addEventListener("pointermove", onDragMove);
+  dragPad.addEventListener("pointerup", onDragUp);
+  dragPad.addEventListener("pointercancel", onDragUp);
+  dragPad.addEventListener("lostpointercapture", () => {
+    if (dragDragging) finishDragControl(true);
+  });
+  window.addEventListener("blur", () => {
+    if (dragDragging) finishDragControl(true);
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && dragDragging) finishDragControl(true);
+  });
+  dragPad.addEventListener("keydown", (event) => {
+    if (!dragEnabled) return;
+    let next = null;
+    if (event.key === "ArrowUp") next = dragValue + 5;
+    else if (event.key === "ArrowDown") next = dragValue - 5;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = 100;
+    if (next === null) return;
+    event.preventDefault();
+    if (!dragDragging) {
+      dragDragging = true;
+      if (dashStopBtn) dashStopBtn.textContent = "停止";
+      dragLastSampleAt = performance.now();
+      ensureDragLoop();
+    }
+    setDragLevel(next);
+    recordDragSample(performance.now(), dragValue);
+    sendDragLevel();
+  });
+  dragPad.addEventListener("keyup", (event) => {
+    if (!dragDragging) return;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown" || event.key === "Home" || event.key === "End") {
+      finishDragControl(true);
+    }
+  });
+  dragPad.addEventListener("blur", () => {
+    if (dragDragging) finishDragControl(true);
   });
   statusPill.addEventListener("click", () => selectTab(0));
 
@@ -732,6 +1013,15 @@
       panels[i].hidden = !selected;
     });
     if (focus) tabs[index].focus();
+    if (index === 0) {
+      ensureDragLoop();
+    } else {
+      if (dragDragging) finishDragControl(true);
+      if (dragLoop) {
+        cancelAnimationFrame(dragLoop);
+        dragLoop = 0;
+      }
+    }
     if (index === 2) {
       requestAnimationFrame(() => scrollAiToBottom());
     }
@@ -761,6 +1051,11 @@
     Object.entries(controlPanes).forEach(([paneName, pane]) => {
       pane.hidden = paneName !== name;
     });
+    if (name === "drag") {
+      ensureDragLoop();
+    } else if (dragDragging) {
+      finishDragControl(true);
+    }
   }
 
   consoleModes.forEach((btn, i) => {
@@ -890,9 +1185,48 @@
     serviceLocalError = "";
     applyState(state);
   });
-  serviceListen.addEventListener("change", () => {
+  const serviceListenButtons = Array.from(serviceListen.querySelectorAll(".segment"));
+  let serviceListenChoice = "127.0.0.1";
+  function setServiceListenChoice(value) {
+    serviceListenChoice = value === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
+    serviceListenButtons.forEach((btn) => {
+      const selected = btn.dataset.value === serviceListenChoice;
+      btn.classList.toggle("is-selected", selected);
+      btn.setAttribute("aria-checked", selected ? "true" : "false");
+      btn.tabIndex = selected ? 0 : -1;
+    });
+  }
+  function setServiceListenDisabled(disabled) {
+    serviceListenButtons.forEach((btn) => {
+      btn.disabled = disabled;
+    });
+  }
+  function selectServiceListen(value) {
+    if (serviceListenChoice === value) return;
+    setServiceListenChoice(value);
     serviceLocalError = "";
     applyState(state);
+  }
+  serviceListenButtons.forEach((btn, index) => {
+    btn.tabIndex = btn.dataset.value === serviceListenChoice ? 0 : -1;
+    btn.addEventListener("click", () => {
+      if (btn.disabled) return;
+      selectServiceListen(btn.dataset.value);
+    });
+    btn.addEventListener("keydown", (event) => {
+      if (btn.disabled) return;
+      const key = event.key;
+      let next = -1;
+      if (key === "ArrowRight" || key === "ArrowDown") next = (index + 1) % serviceListenButtons.length;
+      else if (key === "ArrowLeft" || key === "ArrowUp") next = (index - 1 + serviceListenButtons.length) % serviceListenButtons.length;
+      else if (key === "Home") next = 0;
+      else if (key === "End") next = serviceListenButtons.length - 1;
+      if (next < 0) return;
+      event.preventDefault();
+      const target = serviceListenButtons[next];
+      selectServiceListen(target.dataset.value);
+      target.focus();
+    });
   });
   genKeyBtn.addEventListener("click", () => {
     serviceKey.value = generateKey();
@@ -933,7 +1267,7 @@
     serviceToggle.disabled = true;
     try {
       const portArg = Number.isInteger(port) ? port : null;
-      const listenArg = serviceListen.value === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
+      const listenArg = serviceListenChoice === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
       const next = await api.set_service(want, portArg, key, listenArg);
       if (next) applyState(next);
     } catch (err) {
@@ -957,6 +1291,7 @@
     shareBusy = true;
     shareLocalError = "";
     shareToggle.disabled = true;
+    applyState(state);
     try {
       const next = await api.set_share(want);
       if (next) applyState(next);
@@ -980,7 +1315,10 @@
     shareHelpBtn.disabled = true;
     try {
       const next = await action();
-      if (next) applyState(next);
+      if (next) {
+        shareLocalError = "";
+        applyState(next);
+      }
     } catch (err) {
       shareLocalError = errText(err);
     } finally {
@@ -1000,6 +1338,7 @@
     shareLocalError = "";
     try {
       await action();
+      shareLocalError = "";
     } catch (err) {
       shareLocalError = errText(err);
     }
@@ -1036,6 +1375,7 @@
     for (const device of discoveredDevices) {
       const button = document.createElement("button");
       button.type = "button";
+      button.dataset.address = device.address;
       button.className =
         "device-item" + (device.address === selectedDiscoveredAddress ? " is-selected" : "");
       const name = document.createElement("span");
@@ -1047,7 +1387,10 @@
       button.append(name, meta);
       button.addEventListener("click", () => {
         selectedDiscoveredAddress = device.address;
-        renderDeviceList();
+        for (const item of deviceList.children) {
+          item.classList.toggle("is-selected", item.dataset.address === device.address);
+        }
+        deviceConnectBtn.disabled = !selectedDiscoveredAddress;
       });
       deviceList.appendChild(button);
     }
@@ -1058,8 +1401,9 @@
     if (!api || deviceScanning) return;
     deviceScanning = true;
     deviceScanBtn.disabled = true;
+    deviceScanBtn.textContent = "正在扫描…";
     deviceConnectBtn.disabled = true;
-    deviceScanHint.textContent = "正在扫描…";
+    deviceScanHint.textContent = "";
     discoveredDevices = [];
     selectedDiscoveredAddress = null;
     renderDeviceList();
@@ -1075,6 +1419,8 @@
     } finally {
       deviceScanning = false;
       deviceScanBtn.disabled = false;
+      deviceScanBtn.textContent =
+        state.phase === "connected" ? "重新扫描" : "扫描设备";
     }
   }
 
@@ -1890,7 +2236,7 @@
         tone: "ok",
         summary: `声音共鸣中 · 强度 ${level} / 100`,
         title: "声音共鸣中",
-        mode: "声音共鸣",
+        mode: "共鸣",
         levelText: `${level} / 100`,
         remainingText: "持续",
         durationText: "持续",
@@ -1981,6 +2327,11 @@
     return view;
   }
 
+  function presetModeLabel(value) {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= 1 && n <= 10 ? `模式 ${n}` : "待机";
+  }
+
   function deriveControlDashboard(deviceState) {
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
     const view = {
@@ -2001,7 +2352,7 @@
         tone: active ? "ok" : "idle",
         title: active ? "声音共鸣中" : "声音共鸣",
         summary: active ? `按系统音量实时输出 · 强度 ${level} / 100` : "已开启，等待音频",
-        mode: "声音共鸣",
+        mode: "共鸣",
         levelText: `${level} / 100`,
         durationText: active ? "持续" : "--",
         countdown: active ? "∞" : "--",
@@ -2015,7 +2366,7 @@
         tone: "ok",
         title: "波形播放中",
         summary: `第 ${wave.index}/${wave.total} 步 · 强度 ${strength}% · 剩余 ${remaining} 秒${wave.loop ? " · 循环" : ""}`,
-        mode: "波形",
+        mode: "序列",
         levelText: `${strength}%`,
         durationText: wave.loop
           ? `${Math.floor(Number(wave.elapsed) || 0)}/∞`
@@ -2024,16 +2375,29 @@
         countdown: formatHudTime(remaining),
       };
     }
+    if (dragDragging) {
+      return {
+        ...view,
+        tone: "ok",
+        title: "指滑遥控中",
+        summary: `强度 ${dragValue} / 100`,
+        mode: "指滑",
+        levelText: `${dragValue} / 100`,
+        durationText: "持续",
+        countdown: "∞",
+      };
+    }
     if (deviceState && deviceState.running) {
       const intensity = Number(deviceState.intensity);
       const levelText = Number.isFinite(intensity) ? `${Math.round(intensity)} / 100` : "--";
-      if (deviceState.mode !== null && deviceState.mode !== undefined) {
+      if (Number.isInteger(deviceState.mode) && deviceState.mode >= 1 && deviceState.mode <= 10) {
+        const label = presetModeLabel(deviceState.mode);
         return {
           ...view,
           tone: "ok",
           title: "预设模式中",
-          summary: `预设 ${deviceState.mode} 档输出中`,
-          mode: `预设 ${deviceState.mode}`,
+          summary: `${label}输出中`,
+          mode: label,
           levelText,
           durationText: "持续",
           countdown: "∞",
@@ -2049,9 +2413,6 @@
         durationText: "持续",
         countdown: "∞",
       };
-    }
-    if (deviceState && deviceState.mode !== null && deviceState.mode !== undefined) {
-      return { ...view, mode: `预设 ${deviceState.mode}` };
     }
     return view;
   }
@@ -2069,7 +2430,11 @@
     const live = view.tone === "ok";
     deviceDashboardView.classList.toggle("is-live", live);
     deviceZone.classList.toggle("is-live", live);
-    dashStopBtn.disabled = !deviceVibrationState(s).active;
+    const connected = s.phase === "connected";
+    const active = connected && (dragDragging || deviceVibrationState(s).active);
+    const canStart = connected && !s.sound_on && !(s.wave && s.wave.active);
+    dashStopBtn.disabled = !connected || (!active && !canStart);
+    dashStopBtn.textContent = active ? "停止" : "启动";
     drawDashWave(s);
   }
 
@@ -5023,12 +5388,14 @@
   });
 
   async function send(fn) {
-    if (!api) return;
+    if (!api) return false;
     try {
       const next = await fn();
       if (next) applyState(next);
+      return true;
     } catch (err) {
       console.error(err);
+      return false;
     }
   }
 
@@ -5093,35 +5460,48 @@
     const connected = s.phase === "connected";
     const connecting = s.phase === "connecting";
     deviceScanBtn.disabled = connecting || deviceScanning;
-    deviceScanBtn.textContent = connected ? "重新扫描" : "扫描设备";
+    deviceScanBtn.textContent = deviceScanning
+      ? "正在扫描…"
+      : connected
+        ? "重新扫描"
+        : "扫描设备";
     deviceConnectBtn.hidden = connected;
     if (connecting) {
       deviceConnectBtn.disabled = true;
     }
     renderDevicePanel(s);
-    renderDeviceList();
     const soundOn = Boolean(s.sound_on);
     const wave = s.wave || EMPTY_WAVE;
     const waveActive = Boolean(wave.active);
     const manualEnabled = connected && !soundOn && !waveActive;
     const manualRunning = connected && Boolean(s.running) && !waveActive && !soundOn;
-    tabControl.classList.toggle("is-running", waveActive || soundOn || manualRunning);
+    const dragActive = connected && dragDragging;
+    tabControl.classList.toggle(
+      "is-running",
+      waveActive || soundOn || manualRunning || dragActive
+    );
     consoleModes.forEach((btn) => {
       const pane = btn.dataset.controlPane;
       const running =
-        pane === "wave" ? waveActive : pane === "sound" ? soundOn : manualRunning;
+        pane === "wave"
+          ? waveActive
+          : pane === "sound"
+            ? soundOn
+            : pane === "drag"
+              ? dragActive
+              : manualRunning;
       btn.classList.toggle("is-running", running);
     });
     renderAiControlStatus(s);
     renderControlDashboard(s);
 
     levelSlider.disabled = !manualEnabled;
-    applyBtn.disabled = !manualEnabled;
-    heatToggle.disabled = !manualEnabled;
+    setDragEnabled(manualEnabled);
+    heatToggle.disabled = !connected;
+    heatToggle.checked = Boolean(s.heating);
     for (const btn of modeButtons) {
       btn.disabled = !manualEnabled;
     }
-    stopBtn.disabled = !connected;
 
     if (!soundBusy) {
       soundToggle.checked = soundOn;
@@ -5153,7 +5533,7 @@
     const service = s.service || EMPTY_SERVICE;
     if (!serviceFormInit && service.key) {
       servicePort.value = String(service.port);
-      serviceListen.value = service.listen === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
+      setServiceListenChoice(service.listen === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1");
       serviceKey.value = service.key;
       serviceFormInit = true;
     }
@@ -5164,7 +5544,7 @@
       serviceToggle.disabled = false;
     }
     servicePort.disabled = serviceEnabled;
-    serviceListen.disabled = serviceEnabled;
+    setServiceListenDisabled(serviceEnabled);
     serviceKey.disabled = serviceEnabled;
     genKeyBtn.disabled = serviceEnabled;
     serviceLive.hidden = !serviceEnabled;
@@ -5189,9 +5569,23 @@
     const shareActive = Boolean(share.active);
     const shareState = share.state || (shareActive ? "running" : "off");
     shareDisabledHint.hidden = serviceEnabled;
+    const shareBusyOrStarting = shareBusy || shareState === "starting";
     if (!shareBusy) {
       shareToggle.checked = shareState !== "off";
-      shareToggle.disabled = !serviceEnabled;
+    }
+    shareToggle.disabled = !serviceEnabled || shareBusyOrStarting;
+    shareSwitch.classList.toggle(
+      "is-loading",
+      shareBusyOrStarting || (shareState === "waiting_login" && !share.login_url)
+    );
+    shareLoading.hidden = !shareBusyOrStarting;
+    if (shareBusyOrStarting) {
+      const opening = shareState === "starting" || shareToggle.checked;
+      shareLoadingText.textContent = opening
+        ? shareState === "starting"
+          ? "正在启动内置 Tailscale 并生成分享链接…"
+          : "正在开启远程分享，请稍候…"
+        : "正在关闭远程分享，请稍候…";
     }
     shareToggle.title = serviceEnabled ? "" : "请先开启接口服务";
     shareLive.hidden = !shareActive;
@@ -5208,6 +5602,7 @@
     }
     const waitingLogin = shareState === "waiting_login";
     shareLogin.hidden = !waitingLogin;
+    shareLoginStatus.classList.toggle("is-waiting", waitingLogin);
     if (waitingLogin) {
       shareLoginUrl.textContent = share.login_url || "";
       shareLoginStatus.textContent = share.login_url
@@ -5217,7 +5612,7 @@
     const shareMessage = shareLocalError || share.error || "";
     shareAlert.hidden = !shareMessage;
     shareError.textContent = shareMessage;
-    shareRetryBtn.hidden = !(shareState === "error" && !shareLocalError);
+    shareRetryBtn.hidden = !(shareState === "error" || Boolean(shareLocalError));
     if (!shareBusy) {
       shareRetryBtn.disabled = false;
     }

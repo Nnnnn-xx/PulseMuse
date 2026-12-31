@@ -1,8 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::Read;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,14 @@ pub struct ServiceRuntime {
 pub trait ServiceBackend: Send + Sync {
     fn api_key(&self) -> String;
     fn device(&self) -> &dyn Device;
+
+    fn set_sound(&self, _on: bool) -> Result<(), String> {
+        Err("当前后端不支持声音共鸣".into())
+    }
+
+    fn set_sensitivity(&self, _value: f64) -> Result<(), String> {
+        Err("当前后端不支持声音共鸣".into())
+    }
 }
 
 impl ServiceBackend for Controller {
@@ -40,15 +48,27 @@ impl ServiceBackend for Controller {
     fn device(&self) -> &dyn Device {
         self
     }
+
+    fn set_sound(&self, on: bool) -> Result<(), String> {
+        Controller::set_sound(self, on);
+        Ok(())
+    }
+
+    fn set_sensitivity(&self, value: f64) -> Result<(), String> {
+        Controller::set_sensitivity(self, value);
+        Ok(())
+    }
 }
 
 const MAX_AUTH_FAILURES: u32 = 5;
 const AUTH_LOCKOUT: Duration = Duration::from_secs(30);
+const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 #[derive(Default)]
 struct AuthLimiter {
     failures: u32,
     blocked_until: Option<Instant>,
+    last_failure: Option<Instant>,
 }
 
 impl AuthLimiter {
@@ -58,6 +78,7 @@ impl AuthLimiter {
             Some(_) => {
                 self.blocked_until = None;
                 self.failures = 0;
+                self.last_failure = None;
                 false
             }
             None => false,
@@ -65,6 +86,7 @@ impl AuthLimiter {
     }
 
     fn record_failure(&mut self, now: Instant) {
+        self.last_failure = Some(now);
         self.failures += 1;
         if self.failures >= MAX_AUTH_FAILURES {
             self.blocked_until = Some(now + AUTH_LOCKOUT);
@@ -74,31 +96,127 @@ impl AuthLimiter {
 
     fn record_success(&mut self) {
         self.failures = 0;
+        self.last_failure = None;
+    }
+
+    fn is_stale(&mut self, now: Instant) -> bool {
+        if self.is_blocked(now) {
+            return false;
+        }
+        self.last_failure
+            .map(|at| now.duration_since(at) >= AUTH_LOCKOUT)
+            .unwrap_or(true)
     }
 }
 
-/// 按客户端地址隔离失败计数，避免任意来源用错误密钥锁死所有调用方。
+/// 按客户端身份隔离失败计数；Funnel 代理后使用可信代理追加的 X-Forwarded-For。
 #[derive(Default)]
 struct AuthLimiters {
-    clients: HashMap<IpAddr, AuthLimiter>,
+    clients: HashMap<String, AuthLimiter>,
     fallback: AuthLimiter,
 }
 
 impl AuthLimiters {
-    fn limiter_for(&mut self, ip: Option<IpAddr>, now: Instant) -> &mut AuthLimiter {
+    fn limiter_for(&mut self, key: Option<&str>, now: Instant) -> &mut AuthLimiter {
         if self.clients.len() > 256 {
-            self.clients
-                .retain(|_, limiter| limiter.is_blocked(now) || limiter.failures > 0);
+            let mut stale = Vec::new();
+            for (key, limiter) in self.clients.iter_mut() {
+                if limiter.is_stale(now) {
+                    stale.push(key.clone());
+                }
+            }
+            for key in stale {
+                self.clients.remove(&key);
+            }
         }
-        match ip {
-            Some(ip) => self.clients.entry(ip).or_default(),
+        match key {
+            Some(key) => self.clients.entry(key.to_string()).or_default(),
             None => &mut self.fallback,
         }
     }
 }
 
-fn request_ip(request: &Request) -> Option<IpAddr> {
-    request.remote_addr().map(|addr| addr.ip())
+struct SharedLimiters {
+    inner: Mutex<AuthLimiters>,
+}
+
+impl Default for SharedLimiters {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(AuthLimiters::default()),
+        }
+    }
+}
+
+impl SharedLimiters {
+    fn is_blocked(&self, key: Option<&str>, now: Instant) -> bool {
+        let mut inner = self.inner.lock().unwrap();
+        inner.limiter_for(key, now).is_blocked(now)
+    }
+
+    fn record_failure(&self, key: Option<&str>, now: Instant) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.limiter_for(key, now).record_failure(now);
+    }
+
+    fn record_success(&self, key: Option<&str>, now: Instant) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.limiter_for(key, now).record_success();
+    }
+}
+
+fn request_client_key(request: &Request) -> Option<String> {
+    let remote = request.remote_addr().map(|addr| addr.ip());
+    if let Some(ip) = remote {
+        if ip.is_loopback() {
+            if let Some(header) = request
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("X-Forwarded-For"))
+            {
+                // 可信代理（Tailscale Funnel）在末尾追加真实客户端地址；取最后一跳避免客户端伪造前缀。
+                if let Some(last) = header
+                    .value
+                    .as_str()
+                    .split(',')
+                    .rev()
+                    .find_map(|part| part.trim().parse::<IpAddr>().ok())
+                {
+                    return Some(last.to_string());
+                }
+            }
+        }
+        return Some(ip.to_string());
+    }
+    None
+}
+
+struct GuestQueue {
+    pending: Mutex<VecDeque<Request>>,
+    ready: Condvar,
+}
+
+impl GuestQueue {
+    fn new() -> Self {
+        Self {
+            pending: Mutex::new(VecDeque::new()),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn push(&self, request: Request) {
+        self.pending.lock().unwrap().push_back(request);
+        self.ready.notify_one();
+    }
+
+    fn pop(&self, stop: &AtomicBool, timeout: Duration) -> Option<Request> {
+        let mut queue = self.pending.lock().unwrap();
+        if queue.is_empty() && !stop.load(Ordering::SeqCst) {
+            let (guard, _) = self.ready.wait_timeout(queue, timeout).unwrap();
+            queue = guard;
+        }
+        queue.pop_front()
+    }
 }
 
 pub fn run(
@@ -107,17 +225,54 @@ pub fn run(
     stop: Arc<AtomicBool>,
     share: Arc<ShareState>,
 ) {
-    let mut limiters = AuthLimiters::default();
-    let mut share_limiters = AuthLimiters::default();
+    let limiters = Arc::new(SharedLimiters::default());
+    let share_limiters = Arc::new(SharedLimiters::default());
+    let queue = Arc::new(GuestQueue::new());
+    const GUEST_WORKERS: usize = 8;
+    for _ in 0..GUEST_WORKERS {
+        let backend = backend.clone();
+        let stop = stop.clone();
+        let share = share.clone();
+        let limiters = limiters.clone();
+        let share_limiters = share_limiters.clone();
+        let queue = queue.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) {
+                let Some(request) = queue.pop(&stop, Duration::from_millis(200)) else {
+                    continue;
+                };
+                handle(
+                    request,
+                    backend.as_ref(),
+                    &limiters,
+                    &share_limiters,
+                    share.as_ref(),
+                );
+            }
+        });
+    }
     while !stop.load(Ordering::SeqCst) {
         match server.recv_timeout(Duration::from_millis(200)) {
-            Ok(Some(request)) => handle(
-                request,
-                backend.as_ref(),
-                &mut limiters,
-                &mut share_limiters,
-                share.as_ref(),
-            ),
+            Ok(Some(request)) => {
+                let url = request.url().to_owned();
+                let path = url.split('?').next().unwrap_or("/");
+                let is_guest = path == "/"
+                    || path == "/session"
+                    || path.starts_with("/api/")
+                    || path == "/share"
+                    || path.starts_with("/share/");
+                if is_guest {
+                    queue.push(request);
+                } else {
+                    handle(
+                        request,
+                        backend.as_ref(),
+                        &limiters,
+                        &share_limiters,
+                        share.as_ref(),
+                    );
+                }
+            }
             Ok(None) => {}
             Err(_) => break,
         }
@@ -167,11 +322,15 @@ fn respond_raw(
     extra_headers: &[(&[u8], &[u8])],
 ) {
     let mut response = Response::from_string(body)
+        .with_chunked_threshold(usize::MAX)
         .with_status_code(code)
         .with_header(
             Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap(),
         )
-        .with_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+        .with_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap())
+        .with_header(Header::from_bytes(&b"X-Content-Type-Options"[..], &b"nosniff"[..]).unwrap())
+        .with_header(Header::from_bytes(&b"X-Frame-Options"[..], &b"DENY"[..]).unwrap())
+        .with_header(Header::from_bytes(&b"Referrer-Policy"[..], &b"no-referrer"[..]).unwrap());
     for (name, value) in extra_headers {
         response = response.with_header(Header::from_bytes(*name, *value).unwrap());
     }
@@ -193,7 +352,30 @@ fn respond_empty(request: Request, code: u16) {
 }
 
 fn respond_html(request: Request, code: u16, html: &str) {
-    respond_raw(request, code, HTML_CONTENT_TYPE, html.to_string(), &[]);
+    use rand::distributions::Alphanumeric;
+    use rand::Rng;
+    let nonce: String = rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(24)
+        .map(char::from)
+        .collect();
+    let body = html.replace("__CSP_NONCE__", &nonce);
+    let csp = format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    );
+    respond_raw(
+        request,
+        code,
+        HTML_CONTENT_TYPE,
+        body,
+        &[
+            (b"Content-Security-Policy", csp.as_bytes()),
+            (
+                b"Permissions-Policy",
+                b"camera=(), microphone=(), geolocation=()",
+            ),
+        ],
+    );
 }
 
 fn respond_with_cookie(request: Request, code: u16, value: Value, cookie: String) {
@@ -203,6 +385,35 @@ fn respond_with_cookie(request: Request, code: u16, value: Value, cookie: String
         &value,
         &[(b"Set-Cookie", cookie.as_bytes())],
     );
+}
+
+fn guest_post_guard(request: &Request) -> Result<(), (u16, &'static str)> {
+    if let Some(header) = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Sec-Fetch-Site"))
+    {
+        let site = header.value.as_str().trim();
+        if !site.eq_ignore_ascii_case("same-origin") && !site.eq_ignore_ascii_case("none") {
+            return Err((403, "禁止跨站请求"));
+        }
+    }
+    let json = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Content-Type"))
+        .map(|h| {
+            h.value
+                .as_str()
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("application/json")
+        })
+        .unwrap_or(false);
+    if !json {
+        return Err((415, "Content-Type 必须是 application/json"));
+    }
+    Ok(())
 }
 
 fn share_cookie_from_headers(headers: &[Header]) -> Option<String> {
@@ -227,13 +438,26 @@ fn ok_status(mut body: Value) -> Value {
 }
 
 fn read_text(request: &mut Request) -> Result<String, String> {
+    if let Some(len) = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Content-Length"))
+        .and_then(|h| h.value.as_str().trim().parse::<usize>().ok())
+    {
+        if len > MAX_BODY_BYTES {
+            return Err("请求体过大".into());
+        }
+    }
     let mut text = String::new();
     {
         let reader = request.as_reader();
         reader
-            .take(1024 * 1024)
+            .take((MAX_BODY_BYTES + 1) as u64)
             .read_to_string(&mut text)
             .map_err(|_| "读取请求体失败".to_string())?;
+    }
+    if text.len() > MAX_BODY_BYTES {
+        return Err("请求体过大".into());
     }
     Ok(text)
 }
@@ -260,14 +484,14 @@ enum Route {
 /// 访客只能拿到控制页需要的最小状态：连接、运行状态、模式与当前强度/波形活动。
 fn guest_status_payload(status: Value) -> Value {
     let mut out = serde_json::Map::new();
-    for key in ["connected", "running", "mode"] {
+    for key in ["connected", "running", "mode", "mode_label", "sound_on"] {
         if let Some(value) = status.get(key) {
             out.insert(key.into(), value.clone());
         }
     }
     let wave = status.get("wave").and_then(Value::as_object).map(|wave| {
         let mut projected = serde_json::Map::new();
-        for key in ["active", "strength"] {
+        for key in ["active", "strength", "index", "total", "remaining", "loop"] {
             if let Some(value) = wave.get(key) {
                 projected.insert(key.into(), value.clone());
             }
@@ -276,6 +500,13 @@ fn guest_status_payload(status: Value) -> Value {
     });
     out.insert("wave".into(), wave.unwrap_or(Value::Null));
     Value::Object(out)
+}
+
+fn respond_with_device_status(request: Request, backend: &dyn ServiceBackend) {
+    match backend.device().status() {
+        Ok(status) => respond(request, 200, ok_status(guest_status_payload(status))),
+        Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
+    }
 }
 
 fn execute_device_action(request: Request, backend: &dyn ServiceBackend, action: DeviceAction) {
@@ -301,17 +532,20 @@ fn execute_device_action(request: Request, backend: &dyn ServiceBackend, action:
 fn handle_share_session(
     mut request: Request,
     share: &ShareState,
-    share_limiters: &mut AuthLimiters,
+    share_limiters: &SharedLimiters,
 ) {
-    let ip = request_ip(&request);
+    let ip = request_client_key(&request);
     let now = Instant::now();
-    let limiter = share_limiters.limiter_for(ip, now);
-    if limiter.is_blocked(now) {
+    if share_limiters.is_blocked(ip.as_deref(), now) {
         respond(
             request,
             429,
             json!({"ok": false, "error": "分享票据尝试次数过多，请稍后再试"}),
         );
+        return;
+    }
+    if let Err((code, error)) = guest_post_guard(&request) {
+        respond(request, code, json!({"ok": false, "error": error}));
         return;
     }
     let body = match read_body(&mut request) {
@@ -325,13 +559,14 @@ fn handle_share_session(
     let presented = share_cookie_from_headers(request.headers());
     match share.exchange(ticket, presented.as_deref()) {
         ExchangeOutcome::Session(token) => {
-            limiter.record_success();
-            let cookie =
-                format!("{SHARE_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/share");
+            share_limiters.record_success(ip.as_deref(), now);
+            let cookie = format!(
+                "{SHARE_COOKIE}={token}; HttpOnly; SameSite=Strict; Secure; Path=/share"
+            );
             respond_with_cookie(request, 200, json!({"ok": true}), cookie);
         }
         ExchangeOutcome::Busy => {
-            limiter.record_success();
+            share_limiters.record_success(ip.as_deref(), now);
             respond(
                 request,
                 409,
@@ -339,7 +574,7 @@ fn handle_share_session(
             );
         }
         ExchangeOutcome::Invalid => {
-            limiter.record_failure(now);
+            share_limiters.record_failure(ip.as_deref(), now);
             respond(
                 request,
                 401,
@@ -374,11 +609,22 @@ fn handle_share_api(
         return;
     }
 
+    if *method == Method::Post {
+        if let Err((code, error)) = guest_post_guard(&request) {
+            respond(request, code, json!({"ok": false, "error": error}));
+            return;
+        }
+    }
     let allowed = (*method == Method::Get && path == "/share/api/status")
         || (*method == Method::Post
             && matches!(
                 path,
-                "/share/api/vibrate" | "/share/api/stop" | "/share/api/mode"
+                "/share/api/vibrate"
+                    | "/share/api/stop"
+                    | "/share/api/mode"
+                    | "/share/api/wave"
+                    | "/share/api/sound"
+                    | "/share/api/sensitivity"
             ));
     if !allowed {
         respond(request, 403, json!({"ok": false, "error": "访客无权访问该接口"}));
@@ -398,7 +644,13 @@ fn handle_share_api(
                     return;
                 }
             };
-            let action = match pulsemuse_core::tools::parse_vibrate_args(&body) {
+            let action = match pulsemuse_core::tools::parse_vibrate_args_with_limits(
+                &body,
+                pulsemuse_core::tools::ControlLimits {
+                    min_level: 0,
+                    min_seconds: 30.0,
+                },
+            ) {
                 Ok((level, Some(seconds))) => DeviceAction::Wave {
                     steps: vec![pulsemuse_core::tools::timed_vibrate_step(level, seconds)],
                     loop_: false,
@@ -412,6 +664,83 @@ fn handle_share_api(
                 }
             };
             execute_device_action(request, backend, action);
+        }
+        "/share/api/wave" => {
+            let body = match read_body(&mut request) {
+                Ok(body) => body,
+                Err(e) => {
+                    respond(request, 400, json!({"ok": false, "error": e}));
+                    return;
+                }
+            };
+            let raw = if let Some(steps) = body.get("steps") {
+                steps.clone()
+            } else {
+                json!({"strength": body.get("strength"), "seconds": body.get("seconds")})
+            };
+            let steps = match wave::parse_steps(&raw) {
+                Ok(steps) => steps,
+                Err(e) => {
+                    respond(request, 400, json!({"ok": false, "error": e}));
+                    return;
+                }
+            };
+            let loop_flag = match body.get("loop") {
+                None => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => {
+                    respond(request, 400, json!({"ok": false, "error": "\"loop\" 必须是 true 或 false"}));
+                    return;
+                }
+            };
+            execute_device_action(request, backend, DeviceAction::Wave { steps, loop_: loop_flag });
+        }
+        "/share/api/sound" => {
+            let body = match read_body(&mut request) {
+                Ok(body) => body,
+                Err(e) => {
+                    respond(request, 400, json!({"ok": false, "error": e}));
+                    return;
+                }
+            };
+            let Some(on) = body.get("on").and_then(Value::as_bool) else {
+                respond(request, 400, json!({"ok": false, "error": "\"on\" 必须是 true 或 false"}));
+                return;
+            };
+            if !backend.device().is_connected() {
+                respond(request, 503, json!({"ok": false, "error": "设备未连接"}));
+                return;
+            }
+            if let Err(e) = backend.set_sound(on) {
+                respond(request, 400, json!({"ok": false, "error": e}));
+                return;
+            }
+            respond_with_device_status(request, backend);
+        }
+        "/share/api/sensitivity" => {
+            let body = match read_body(&mut request) {
+                Ok(body) => body,
+                Err(e) => {
+                    respond(request, 400, json!({"ok": false, "error": e}));
+                    return;
+                }
+            };
+            let value = match body.get("value").and_then(Value::as_f64) {
+                Some(v) if (0.0..=100.0).contains(&v) => v,
+                _ => {
+                    respond(request, 400, json!({"ok": false, "error": "\"value\" 必须是 0–100 的数字"}));
+                    return;
+                }
+            };
+            if !backend.device().is_connected() {
+                respond(request, 503, json!({"ok": false, "error": "设备未连接"}));
+                return;
+            }
+            if let Err(e) = backend.set_sensitivity(value) {
+                respond(request, 400, json!({"ok": false, "error": e}));
+                return;
+            }
+            respond_with_device_status(request, backend);
         }
         "/share/api/mode" => {
             let body = match read_body(&mut request) {
@@ -587,14 +916,27 @@ fn handle_mcp(mut request: Request, backend: &dyn ServiceBackend) {
 fn handle(
     request: Request,
     backend: &dyn ServiceBackend,
-    limiters: &mut AuthLimiters,
-    share_limiters: &mut AuthLimiters,
+    limiters: &SharedLimiters,
+    share_limiters: &SharedLimiters,
     share: &ShareState,
 ) {
     let method = request.method().clone();
     let url = request.url().to_string();
     let path = url.split('?').next().unwrap_or("/").to_string();
-    let ip = request_ip(&request);
+    let ip = request_client_key(&request);
+
+    // Tailscale Funnel 以 --set-path=/share 挂载时会剥掉 /share 前缀再转发：
+    // 公网 /share -> 本地 /，/share/session -> /session，/share/api/* -> /api/*。
+    let stripped = if path == "/" {
+        Some("/share".to_owned())
+    } else if path == "/session" {
+        Some("/share/session".to_owned())
+    } else if path.starts_with("/api/") {
+        Some(format!("/share{path}"))
+    } else {
+        None
+    };
+    let path = stripped.as_deref().unwrap_or(path.as_str());
 
     if method == Method::Get && path == "/share" {
         respond_html(request, 200, SHARE_PAGE);
@@ -619,8 +961,7 @@ fn handle(
     };
 
     let now = Instant::now();
-    let limiter = limiters.limiter_for(ip, now);
-    if limiter.is_blocked(now) {
+    if limiters.is_blocked(ip.as_deref(), now) {
         respond(
             request,
             429,
@@ -634,7 +975,7 @@ fn handle(
     if !key.is_empty() {
         let given = api_key_from_headers(request.headers());
         if !constant_time_eq(given.as_bytes(), key.as_bytes()) {
-            limiter.record_failure(now);
+            limiters.record_failure(ip.as_deref(), now);
             respond(
                 request,
                 401,
@@ -642,7 +983,7 @@ fn handle(
             );
             return;
         }
-        limiter.record_success();
+        limiters.record_success(ip.as_deref(), now);
     }
 
     match route {
@@ -671,6 +1012,8 @@ mod tests {
         Status,
         SetMode(i64),
         SetHeat(bool),
+        Sound(bool),
+        Sensitivity(u16),
     }
 
     /// 测试用记录型假后端：实现普通接口所需的 `ServiceBackend`。
@@ -768,6 +1111,18 @@ mod tests {
 
         fn device(&self) -> &dyn Device {
             self
+        }
+
+        fn set_sound(&self, on: bool) -> Result<(), String> {
+            self.record(BackendCall::Sound(on))?;
+            if let Some(status) = self.status.lock().unwrap().as_object_mut() {
+                status.insert("sound_on".into(), Value::Bool(on));
+            }
+            Ok(())
+        }
+
+        fn set_sensitivity(&self, value: f64) -> Result<(), String> {
+            self.record(BackendCall::Sensitivity(value.round() as u16))
         }
     }
 
@@ -1415,6 +1770,20 @@ mod tests {
         assert!(body.contains("/share/session"));
         assert!(body.contains("clearTicketFromHash"));
         assert!(body.contains("id=\"retryBtn\""));
+        for endpoint in [
+            "/share/api/status",
+            "/share/api/vibrate",
+            "/share/api/stop",
+            "/share/api/mode",
+            "/share/api/wave",
+            "/share/api/sound",
+            "/share/api/sensitivity",
+        ] {
+            assert!(body.contains(endpoint), "guest page must reference {endpoint}");
+        }
+        for field in ["connected", "running", "sound_on", "wave"] {
+            assert!(body.contains(field), "guest page must render status field {field}");
+        }
         assert!(body.contains("#0b0a0d"), "page should use Noir Rose dark tokens");
         assert!(body.contains("#b51f55"), "page should use Noir Rose light accent");
         assert!(!body.contains("电量"));
@@ -1434,7 +1803,67 @@ mod tests {
         assert!(set_cookie.contains(&format!("{SHARE_COOKIE}=")));
         assert!(set_cookie.contains("HttpOnly"));
         assert!(set_cookie.contains("SameSite=Strict"));
+        assert!(set_cookie.contains("Secure"));
         assert!(set_cookie.contains("Path=/share"));
+    }
+
+    #[test]
+    fn funnel_stripped_paths_reach_guest_surface_only() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+
+        // Funnel 以 --set-path=/share 挂载时会剥掉前缀：公网 GET /share 到达本地 "/"。
+        let (status, headers, body) = http_full(server.port, "GET", "/", &[], None);
+        assert_eq!(status, 200);
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name.eq_ignore_ascii_case("content-type")
+                && value.starts_with("text/html")));
+        assert!(body.contains("访客控制"));
+
+        // 公网 POST /share/session 到达本地 "/session"。
+        let body = json!({"ticket": ticket}).to_string();
+        let (status, headers, _) = http_full(server.port, "POST", "/session", &[], Some(&body));
+        assert_eq!(status, 200);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+
+        // 公网 GET /share/api/status 到达本地 "/api/status"。
+        let (status, _, body) = http_full(
+            server.port,
+            "GET",
+            "/api/status",
+            &[("Cookie", &cookie)],
+            None,
+        );
+        assert_eq!(status, 200);
+        let stripped_status = parse_json(&body);
+        assert_eq!(stripped_status["ok"], true);
+        assert!(stripped_status.get("connected").is_some());
+        for forbidden in ["battery", "heating", "capabilities"] {
+            assert!(stripped_status.get(forbidden).is_none());
+        }
+        // 公网 POST /share/api/vibrate 到达本地 /api/vibrate。
+        let (status, _, _) = http_full(
+            server.port,
+            "POST",
+            "/api/vibrate",
+            &[("Cookie", &cookie)],
+            Some(r#"{"level":30}"#),
+        );
+        assert_eq!(status, 200);
+        assert!(server.backend.calls().contains(&BackendCall::Vibrate(15)));
+
+        // 去掉前缀的本地路径不会绕过既有 API Key 鉴权或暴露其它接口。
+        let (status, _, _) = http_full(
+            server.port,
+            "GET",
+            "/status",
+            &[("Cookie", &cookie)],
+            None,
+        );
+        assert_eq!(status, 401);
+        let (status, _, _) = http_full(server.port, "POST", "/session", &[], Some("{}"));
+        assert_eq!(status, 401);
     }
 
     #[test]
@@ -1454,19 +1883,20 @@ mod tests {
         assert_eq!(status, 200);
         let json = parse_json(&body);
         assert_eq!(json["connected"], true);
-        for forbidden in ["battery", "heating", "sound_on", "capabilities"] {
+        for forbidden in ["battery", "heating", "capabilities"] {
             assert!(
                 json.get(forbidden).is_none(),
                 "guest status must not expose {forbidden}: {json}"
             );
         }
+        assert!(json.get("sound_on").is_some());
         assert!(json.get("wave").is_some());
 
         let (status, _, body) = guest("POST", "/share/api/vibrate", Some(r#"{"level":30}"#));
         assert_eq!(status, 200);
         let json = parse_json(&body);
         assert_eq!(json["ok"], true);
-        for forbidden in ["battery", "heating", "sound_on", "capabilities"] {
+        for forbidden in ["battery", "heating", "capabilities"] {
             assert!(
                 json.get(forbidden).is_none(),
                 "guest action response must not expose {forbidden}: {json}"
@@ -1498,6 +1928,18 @@ mod tests {
         // 参数校验保持在访客面上。
         let (status, _, _) = guest("POST", "/share/api/vibrate", Some(r#"{"level":30,"seconds":5}"#));
         assert_eq!(status, 400);
+        let (status, _, _) = guest(
+            "POST",
+            "/share/api/vibrate",
+            Some(r#"{"level":30,"seconds":1e30}"#),
+        );
+        assert_eq!(status, 400);
+        let (status, _, _) = guest(
+            "POST",
+            "/share/api/vibrate",
+            Some(r#"{"level":30,"seconds":30.5}"#),
+        );
+        assert_eq!(status, 200);
         let (status, _, _) = guest("POST", "/share/api/mode", Some(r#"{"mode":11}"#));
         assert_eq!(status, 400);
 
@@ -1518,18 +1960,57 @@ mod tests {
             let (status, _, _) = guest(method, path, body);
             assert_eq!(status, 401, "{method} {path}");
         }
+        assert_eq!(
+            server.backend.calls(),
+            calls_before,
+            "cookie-authenticated ordinary/MCP requests must not reach device"
+        );
 
-        // 访客面不存在波形/加热等越权能力。
+        // 访客可使用的四种模式：波形、声音共鸣与敏感度；加热仍对访客关闭。
+        let (status, _, _) = guest(
+            "POST",
+            "/share/api/wave",
+            Some(r#"{"steps":[{"strength":25,"seconds":2}],"loop":true}"#),
+        );
+        assert_eq!(status, 200);
+        assert!(server
+            .backend
+            .calls()
+            .contains(&BackendCall::Wave(vec![(25.0, 2.0)], true)));
+        let (status, _, body) = guest("POST", "/share/api/sound", Some(r#"{"on":true}"#));
+        assert_eq!(status, 200);
+        assert_eq!(parse_json(&body)["sound_on"], true);
+        assert!(server.backend.calls().contains(&BackendCall::Sound(true)));
+        let (status, _, _) = guest(
+            "POST",
+            "/share/api/sensitivity",
+            Some(r#"{"value":72}"#),
+        );
+        assert_eq!(status, 200);
+        assert!(server
+            .backend
+            .calls()
+            .contains(&BackendCall::Sensitivity(72)));
+
+        let calls_before_rejected = server.backend.calls();
+
+        // 访客面不存在加热等越权能力；错误参数被拒绝。
         for (method, path, body) in [
-            ("POST", "/share/api/wave", Some(r#"{"steps":[{"strength":10,"seconds":1}]}"#)),
             ("POST", "/share/api/heat", Some(r#"{"on":true}"#)),
             ("GET", "/share/api/wave", None),
             ("POST", "/share/api/status", Some("{}")),
+            ("POST", "/share/api/sound", Some(r#"{"on":"yes"}"#)),
+            ("POST", "/share/api/sensitivity", Some(r#"{"value":120}"#)),
+            ("POST", "/share/api/wave", Some(r#"{"steps":[]}"#)),
         ] {
             let (status, _, _) = guest(method, path, body);
-            assert!(matches!(status, 401 | 403 | 404), "{method} {path} -> {status}");
+            assert!(matches!(status, 400..=404), "{method} {path} -> {status}");
         }
-        assert_eq!(server.backend.calls(), calls_before, "rejected guest requests must not reach device");
+        assert_eq!(
+            server.backend.calls(),
+            calls_before_rejected,
+            "rejected guest requests must not reach device"
+        );
     }
 
     #[test]
@@ -1649,5 +2130,226 @@ mod tests {
         );
         assert_eq!(status, 503);
         assert_eq!(parse_json(&body)["error"], "设备未连接");
+    }
+
+    #[test]
+    fn auth_limiter_locks_out_and_recovers_per_ip() {
+        let mut limiters = AuthLimiters::default();
+        let now = Instant::now();
+        for _ in 0..MAX_AUTH_FAILURES {
+            let limiter = limiters.limiter_for(Some("10.0.0.1"), now);
+            assert!(!limiter.is_blocked(now));
+            limiter.record_failure(now);
+        }
+        let limiter = limiters.limiter_for(Some("10.0.0.1"), now);
+        assert!(limiter.is_blocked(now));
+        assert!(!limiter.is_blocked(now + AUTH_LOCKOUT));
+        assert!(!limiters.limiter_for(Some("10.0.0.2"), now).is_blocked(now));
+    }
+
+    #[test]
+    fn share_gate_rejects_ambiguous_framing_and_oversized_requests() {
+        use crate::share_gate::ShareGate;
+        let server = TestServer::start("secret-key-123");
+        let gate = ShareGate::start_with(server.port, Duration::from_secs(2), 2, 8).unwrap();
+        let cases: [(Vec<u8>, &str); 4] = [
+            (
+                b"POST /session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\n{}".to_vec(),
+                "HTTP/1.1 400",
+            ),
+            (
+                b"POST /session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\n{}".to_vec(),
+                "HTTP/1.1 400",
+            ),
+            (
+                format!(
+                    "POST /session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                    MAX_BODY_BYTES + 1
+                )
+                .into_bytes(),
+                "HTTP/1.1 413",
+            ),
+            (
+                format!(
+                    "GET /{} HTTP/1.1\r\nHost: x\r\n\r\n",
+                    "a".repeat(crate::share_gate::MAX_HEADER_BYTES + 1024)
+                )
+                .into_bytes(),
+                "HTTP/1.1 431",
+            ),
+        ];
+        for (request, expected) in cases {
+            let mut stream = TcpStream::connect(("127.0.0.1", gate.port())).unwrap();
+            stream.write_all(&request).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut reply = String::new();
+            let _ = std::io::Read::read_to_string(&mut stream, &mut reply);
+            assert!(
+                reply.starts_with(expected),
+                "expected {expected}, got {:?}",
+                reply.chars().take(60).collect::<String>()
+            );
+        }
+    }
+
+    #[test]
+    fn share_gate_forwards_guest_exchange_and_api() {
+        use crate::share_gate::ShareGate;
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+        let gate = ShareGate::start_with(server.port, Duration::from_secs(2), 2, 4).unwrap();
+        let body = serde_json::json!({ "ticket": ticket }).to_string();
+        let (status, headers, _) =
+            http_full(gate.port(), "POST", "/session", &[], Some(&body));
+        assert_eq!(status, 200);
+        let set_cookie = headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+            .map(|(_, value)| value.clone())
+            .unwrap();
+        assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("Secure"));
+        let cookie = set_cookie.split(';').next().unwrap().to_string();
+        let (status, _, status_body) =
+            http_full(gate.port(), "GET", "/api/status", &[("Cookie", &cookie)], None);
+        assert_eq!(status, 200, "{status_body}");
+        assert!(status_body.contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn share_gate_enforces_timeout_bounded_queue_and_recovers() {
+        use crate::share_gate::ShareGate;
+        let server = TestServer::start("secret-key-123");
+        let gate = ShareGate::start_with(server.port, Duration::from_millis(500), 1, 1).unwrap();
+
+        // 一个 slow 占满 worker + 一个排队。
+        let mut slow = Vec::new();
+        for _ in 0..2 {
+            let mut s = TcpStream::connect(("127.0.0.1", gate.port())).unwrap();
+            s.write_all(b"POST /session HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{")
+                .unwrap();
+            slow.push(s);
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        // 队列已满，新连接立即 503。
+        let mut extra = TcpStream::connect(("127.0.0.1", gate.port())).unwrap();
+        extra
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        extra.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut busy = String::new();
+        std::io::Read::read_to_string(&mut extra, &mut busy).unwrap();
+        assert!(busy.starts_with("HTTP/1.1 503"), "{busy}");
+
+        // slow 请求在超时后收到 408 并被关闭。
+        for mut s in slow {
+            s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut reply = String::new();
+            std::io::Read::read_to_string(&mut s, &mut reply).unwrap();
+            assert!(
+                reply.starts_with("HTTP/1.1 408") || reply.starts_with("HTTP/1.1 400"),
+                "{reply}"
+            );
+        }
+        // worker 归还后正常访客请求恢复。
+        let mut ok = TcpStream::connect(("127.0.0.1", gate.port())).unwrap();
+        ok.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        ok.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut page = String::new();
+        std::io::Read::read_to_string(&mut ok, &mut page).unwrap();
+        assert!(page.starts_with("HTTP/1.1 200"), "{}", page.chars().take(80).collect::<String>());
+        assert!(page.contains("访客控制"));
+    }
+
+    #[test]
+    fn oversized_declared_body_is_rejected_and_slow_guest_post_does_not_block_local_api() {
+        let server = TestServer::start("secret-key-123");
+
+        // 声明超过 1 MiB 的请求体在读取前被拒绝；不发 body 也能立刻收到 400。
+        let request = format!(
+            "POST /share/session HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            server.port,
+            MAX_BODY_BYTES + 1
+        );
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 400"), "{reply}");
+
+        // 一个挂起的公网请求不应阻塞本机普通接口。
+        let mut slow = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        let slow_head = format!(
+            "POST /share/session HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{",
+            server.port
+        );
+        slow.write_all(slow_head.as_bytes()).unwrap();
+        std::thread::sleep(Duration::from_millis(80));
+        let (status, _, _) = http_full(
+            server.port,
+            "GET",
+            "/status",
+            &[("X-API-Key", "secret-key-123")],
+            None,
+        );
+        assert_eq!(status, 200);
+        drop(slow);
+    }
+
+    #[test]
+    fn guest_post_requires_json_content_type_and_same_origin() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+        let (_, headers, _) = exchange(server.port, &ticket, None);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+
+        // 无 Content-Type 的简单跨站 POST 被拒绝。
+        let body = format!("{{\"ticket\":\"{ticket}\"}}");
+        let request = format!(
+            "POST /share/session HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+            server.port,
+            body.len(),
+            body
+        );
+        let mut stream = TcpStream::connect(("127.0.0.1", server.port)).unwrap();
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = String::new();
+        std::io::Read::read_to_string(&mut stream, &mut reply).unwrap();
+        assert!(reply.starts_with("HTTP/1.1 415"), "{reply}");
+
+        let (status, _, _) = http_full(
+            server.port,
+            "POST",
+            "/share/api/sound",
+            &[("Cookie", &cookie), ("Sec-Fetch-Site", "cross-site")],
+            Some(r#"{"on":true}"#),
+        );
+        assert_eq!(status, 403);
+    }
+
+    #[test]
+    fn guest_sound_and_sensitivity_reject_disconnected_without_side_effect() {
+        let server = TestServer::start("secret-key-123");
+        let ticket = server.share.start().ticket.unwrap();
+        let (_, headers, _) = exchange(server.port, &ticket, None);
+        let cookie = cookie_value(&set_cookie_from(&headers).unwrap());
+        server.backend.set_connected(false);
+        let before = server.backend.calls();
+        let (status, _, _) = http_full(
+            server.port,
+            "POST",
+            "/share/api/sound",
+            &[("Cookie", &cookie)],
+            Some(r#"{"on":true}"#),
+        );
+        assert_eq!(status, 503);
+        let (status, _, _) = http_full(
+            server.port,
+            "POST",
+            "/share/api/sensitivity",
+            &[("Cookie", &cookie)],
+            Some(r#"{"value":60}"#),
+        );
+        assert_eq!(status, 503);
+        assert_eq!(server.backend.calls(), before);
     }
 }

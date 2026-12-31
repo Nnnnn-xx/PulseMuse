@@ -2654,6 +2654,7 @@ version = "1.1.0"
 dependencies = [
  "btleplug",
  "futures",
+ "libc",
  "pulsemuse-core",
  "rand",
  "serde",
