@@ -40,13 +40,6 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 </p>
 </details>
 
-<details>
-<summary>安卓端 · 外观设置</summary>
-<p>
-  <img src="docs/screenshots/android-appearance.png" width="49%" alt="安卓端外观设置">
-</p>
-</details>
-
 ## 快速开始
 
 - **桌面端**：从 [Releases](https://github.com/Nnnnn-xx/PulseMuse/releases) 下载 `PulseMuse.exe` 运行（或从源码构建：`cd client && cargo build --release`，产物在 `client/target/release/PulseMuse.exe`）。
