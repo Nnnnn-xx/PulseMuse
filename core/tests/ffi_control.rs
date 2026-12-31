@@ -428,3 +428,99 @@ fn device_selection_persists_in_config_json() {
     assert_eq!(json["device"]["kind"], "tfrock");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn android_control_runs_interface_service_with_shared_logic() {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let dir = std::env::temp_dir().join(format!(
+        "pulsemuse-ffi-service-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config_path = dir
+        .join("config.json")
+        .to_string_lossy()
+        .into_owned();
+    let port = {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.local_addr().unwrap().port()
+    };
+
+    let transport = Arc::new(FakeTransport::default());
+    let foreground = Arc::new(FakeForeground::default());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(transport, foreground, sound, None, "TF-ROCK".into(), "tfrock".into());
+
+    let initial = control.init_service(config_path.clone());
+    assert!(!initial.enabled);
+    assert_eq!(initial.port, 8765);
+    assert_eq!(initial.listen, "127.0.0.1");
+    assert!(initial.key.chars().count() >= 16);
+
+    let key = "android-service-key-123456";
+    let started = control.set_service(true, Some(port as i32), Some(key.into()), None);
+    assert!(started.enabled);
+    assert_eq!(started.port, port as i32);
+    assert_eq!(started.urls, vec![format!("http://127.0.0.1:{port}")]);
+
+    let request = |with_key: Option<&str>| -> String {
+        let mut stream = TcpStream::connect_timeout(
+            &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+            Duration::from_millis(500),
+        )
+        .unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut req = format!(
+            "GET /status HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n"
+        );
+        if let Some(value) = with_key {
+            req.push_str(&format!("X-API-Key: {value}\r\n"));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    };
+    assert!(request(None).starts_with("HTTP/1.1 401"));
+    assert!(request(Some(key)).starts_with("HTTP/1.1 503"));
+
+    let snap = control.service_snapshot();
+    assert!(snap.enabled);
+    assert_eq!(snap.key, key);
+
+    let invalid = control.set_service(true, Some(port as i32), Some("short".into()), None);
+    assert!(invalid.enabled);
+    assert!(invalid.error.unwrap_or_default().contains("至少需要 16"));
+
+    // Re-initializing replaces the host and stops the previous listener.
+    let reinitialized = control.init_service(config_path.clone());
+    assert!(!reinitialized.enabled);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while TcpListener::bind(("127.0.0.1", port)).is_err()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
+
+    // shutdown() stops a running service and releases the port.
+    let restarted = control.set_service(true, Some(port as i32), Some(key.into()), None);
+    assert!(restarted.enabled);
+    control.shutdown();
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while TcpListener::bind(("127.0.0.1", port)).is_err()
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -5,8 +5,8 @@
 
 use serde_json::{json, Value};
 
-use pulsemuse_core::device::Device;
-use pulsemuse_core::tools::toy_tool_registry;
+use crate::device::Device;
+use crate::tools::toy_tool_registry;
 
 pub const SERVER_NAME: &str = "tfrock-control";
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -239,7 +239,7 @@ pub fn handle_mcp_request(device: &dyn Device, payload: &Value) -> McpReply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pulsemuse_core::tools::{DeviceCall, RecordingDevice};
+    use crate::tools::{DeviceCall, RecordingDevice};
 
     fn request(method: &str, params: Value) -> Value {
         json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})

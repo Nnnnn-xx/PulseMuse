@@ -6,7 +6,8 @@
 //! traits so the platform layer stays replaceable in tests.
 
 use std::fmt;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
 use serde_json::Value;
@@ -17,6 +18,7 @@ use crate::device::{
     DeviceStatus, DeviceTransport,
 };
 use crate::platform::PlatformCapabilities;
+use crate::service::{ServiceBackend, ServiceHost, ServiceInfo};
 use crate::sound::{level_from_rms, SoundCapture as CoreSoundCapture, SoundSnapshot};
 use crate::wave::{WaveInfo, WaveStep};
 
@@ -306,10 +308,57 @@ pub fn intensity_to_device_level(percent: u8) -> u8 {
     (clamped / 2.0).round() as u8
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ServiceSnapshot {
+    pub enabled: bool,
+    pub port: i32,
+    pub listen: String,
+    pub key: String,
+    pub error: Option<String>,
+    pub urls: Vec<String>,
+}
+
+impl Default for ServiceSnapshot {
+    fn default() -> Self {
+        ServiceSnapshot {
+            enabled: false,
+            port: 8765,
+            listen: "127.0.0.1".into(),
+            key: String::new(),
+            error: None,
+            urls: Vec::new(),
+        }
+    }
+}
+
+impl From<ServiceInfo> for ServiceSnapshot {
+    fn from(info: ServiceInfo) -> Self {
+        ServiceSnapshot {
+            enabled: info.enabled,
+            port: info.port as i32,
+            listen: info.listen,
+            key: info.key,
+            error: info.error,
+            urls: info.urls,
+        }
+    }
+}
+
+struct AndroidServiceBackend {
+    core: ControlCore,
+}
+
+impl ServiceBackend for AndroidServiceBackend {
+    fn device(&self) -> &dyn Device {
+        &self.core
+    }
+}
+
 /// Android control handle backed by the shared Rust [`ControlCore`].
 #[derive(uniffi::Object)]
 pub struct AndroidControl {
     core: ControlCore,
+    service: Mutex<Option<ServiceHost>>,
 }
 
 #[uniffi::export]
@@ -340,7 +389,63 @@ impl AndroidControl {
             Arc::new(AndroidPlatform(foreground)),
             selection,
         );
-        Self { core }
+        Self {
+            core,
+            service: Mutex::new(None),
+        }
+    }
+
+    /// 载入接口服务配置（端口、监听地址、密钥），必须在其他服务方法之前调用。
+    pub fn init_service(&self, config_path: String) -> ServiceSnapshot {
+        let mut guard = self.service.lock().unwrap();
+        if let Some(old) = guard.take() {
+            old.shutdown();
+        }
+        let host = ServiceHost::load(PathBuf::from(config_path));
+        let snapshot = host.info().into();
+        *guard = Some(host);
+        snapshot
+    }
+
+    pub fn service_snapshot(&self) -> ServiceSnapshot {
+        self.service
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|host| host.info().into())
+            .unwrap_or_default()
+    }
+
+    pub fn set_service(
+        &self,
+        enabled: bool,
+        port: Option<i32>,
+        api_key: Option<String>,
+        listen: Option<String>,
+    ) -> ServiceSnapshot {
+        let guard = self.service.lock().unwrap();
+        let Some(host) = guard.as_ref() else {
+            return ServiceSnapshot {
+                error: Some("接口服务尚未初始化".into()),
+                ..ServiceSnapshot::default()
+            };
+        };
+        let backend: Arc<dyn ServiceBackend> = Arc::new(AndroidServiceBackend {
+            core: self.core.clone(),
+        });
+        host.set_service(backend, enabled, port.map(i64::from), api_key, listen)
+            .into()
+    }
+
+    pub fn stop_service(&self) -> ServiceSnapshot {
+        let guard = self.service.lock().unwrap();
+        match guard.as_ref() {
+            Some(host) => {
+                host.stop();
+                host.info().into()
+            }
+            None => ServiceSnapshot::default(),
+        }
     }
 
     pub fn snapshot(&self) -> ControlSnapshot {
@@ -458,6 +563,9 @@ impl AndroidControl {
     }
 
     pub fn shutdown(&self) {
+        if let Some(host) = self.service.lock().unwrap().take() {
+            host.shutdown();
+        }
         self.core.shutdown();
     }
 }

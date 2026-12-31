@@ -13,6 +13,7 @@ import com.pulsemuse.android.ui.SoundPermissionUi
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.BleException
 import com.pulsemuse.core.ControlException
+import com.pulsemuse.core.ServiceSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,6 +50,26 @@ fun waveProgressText(wave: WaveProgress): String {
     return "第 ${wave.index}/${wave.total} 步 · 强度 ${wave.strength.roundToInt()} · " +
         "已过 ${formatWaveSeconds(wave.elapsed)}s / $total"
 }
+
+data class ServiceUiState(
+    val initialized: Boolean = false,
+    val enabled: Boolean = false,
+    val port: Int = 8765,
+    val listen: String = "127.0.0.1",
+    val key: String = "",
+    val error: String? = null,
+    val urls: List<String> = emptyList(),
+)
+
+private fun ServiceSnapshot.toUi(): ServiceUiState = ServiceUiState(
+    initialized = true,
+    enabled = enabled,
+    port = port,
+    listen = listen,
+    key = key,
+    error = error,
+    urls = urls,
+)
 
 data class ControlUiState(
     val phase: String = "disconnected",
@@ -93,6 +114,22 @@ class DeviceController(
     var disconnectNotice by mutableStateOf<String?>(null)
         private set
 
+    var service by mutableStateOf(ServiceUiState())
+        private set
+
+    var serviceBusy by mutableStateOf(false)
+        private set
+
+    var servicePortText by mutableStateOf("8765")
+        private set
+
+    var serviceListenChoice by mutableStateOf("127.0.0.1")
+        private set
+
+    var serviceKeyText by mutableStateOf("")
+        private set
+
+    private var serviceInitialized = false
     private var wasConnected = false
     private var suppressedDropError: String? = null
 
@@ -102,6 +139,59 @@ class DeviceController(
 
     fun clearDisconnectNotice() {
         disconnectNotice = null
+    }
+
+    fun initService() {
+        if (serviceInitialized) return
+        try {
+            val snapshot = bridge.initService(coreBridge.configPath())
+            service = snapshot.toUi()
+            servicePortText = snapshot.port.toString()
+            serviceListenChoice = if (snapshot.listen == "0.0.0.0") "0.0.0.0" else "127.0.0.1"
+            serviceKeyText = snapshot.key
+            serviceInitialized = true
+        } catch (e: Exception) {
+            service = service.copy(error = errorMessage(e, "读取接口服务配置失败"))
+        }
+    }
+
+    fun updateServicePort(value: String) {
+        servicePortText = value
+        clearServiceError()
+    }
+
+    fun updateServiceListen(value: String) {
+        serviceListenChoice = if (value == "0.0.0.0") "0.0.0.0" else "127.0.0.1"
+        clearServiceError()
+    }
+
+    fun updateServiceKey(value: String) {
+        serviceKeyText = value
+        clearServiceError()
+    }
+
+    private fun clearServiceError() {
+        if (service.error != null) service = service.copy(error = null)
+    }
+
+    fun setService(enabled: Boolean, port: Int?, apiKey: String?, listen: String?) {
+        if (serviceBusy) return
+        serviceBusy = true
+        service = service.copy(error = null)
+        scope.launch {
+            val next = try {
+                withContext(ioDispatcher) { bridge.setService(enabled, port, apiKey, listen).toUi() }
+            } catch (e: Exception) {
+                service.copy(error = errorMessage(e, "操作接口服务失败"))
+            }
+            service = next
+            if (next.enabled && next.error == null) {
+                servicePortText = next.port.toString()
+                serviceListenChoice = if (next.listen == "0.0.0.0") "0.0.0.0" else "127.0.0.1"
+                serviceKeyText = next.key
+            }
+            serviceBusy = false
+        }
     }
 
     fun refresh() {
@@ -153,6 +243,9 @@ class DeviceController(
             }
             wasConnected = next.connected
             state = next
+            if (serviceInitialized) {
+                service = bridge.serviceSnapshot().toUi()
+            }
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "读取设备状态失败"))
         }

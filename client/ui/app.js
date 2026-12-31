@@ -699,7 +699,7 @@
       panels[i].hidden = !selected;
     });
     if (focus) tabs[index].focus();
-    if (index === 2) {
+    if (index === 1) {
       requestAnimationFrame(() => scrollAiToBottom());
     }
   }
@@ -1011,8 +1011,8 @@
       "",
       "普通接口（与 MCP 共用同一端口）：",
       "- GET /status",
-      '- POST /vibrate  {"level":0-100,"seconds":可选>=30}',
-      '- POST /mode  {"mode":0-10}',
+      '- POST /vibrate  {"level":25-100,"seconds":可选>=30}',
+      '- POST /mode  {"mode":1-10}',
       '- POST /wave  {"steps":[{"strength":0-100,"seconds":>0}],"loop":false}',
       "- POST /stop",
       '- POST /heat  {"on":true}',
@@ -1021,7 +1021,7 @@
       "- POST /mcp（Streamable HTTP，JSON-RPC 2.0）",
       "- 工具：vibrate(level, seconds?)、wave(steps, loop?)、stop()、get_status()",
       "",
-      "请根据以上信息配置你的 HTTP/MCP 客户端。控制震动时单次持续至少 10 秒，避免用户还没读完回复就结束。",
+      "请根据以上信息配置你的 HTTP/MCP 客户端。控制震动时单次持续至少 30 秒，避免用户还没读完回复就结束。",
     ].join("\n");
   }
 

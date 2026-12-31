@@ -847,8 +847,8 @@ async function runPhase1(ctx) {
   const tabs = await main.evaluate(
     "Array.from(document.querySelectorAll('[role=\"tab\"]')).map((t) => t.textContent.trim())"
   );
-  eq(tabs.join("/"), "控制/接口服务/AI", "three tab labels");
-  for (const id of ["tab-control", "tab-service", "tab-ai"]) {
+  eq(tabs.join("/"), "控制/AI/接口", "three tab labels");
+  for (const id of ["tab-control", "tab-ai", "tab-service"]) {
     await openTab(main, id);
   }
   step("3 tabs present and switchable", tabs.join(" / "));

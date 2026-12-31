@@ -294,6 +294,51 @@ class DeviceControllerTest {
     }
 
     @Test
+    fun serviceStateLoadsAndRefreshesFromBridge() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+
+        controller.initService()
+        assertEquals("/data/user/0/com.pulsemuse.android/files/config.json", bridge.initServiceConfigPath)
+        assertEquals(8765, controller.service.port)
+        assertEquals("ABCDEFGHIJKLMNOPQRSTUVWX", controller.service.key)
+        assertEquals(8765, controller.servicePortText.toInt())
+        assertEquals("127.0.0.1", controller.serviceListenChoice)
+        assertEquals("ABCDEFGHIJKLMNOPQRSTUVWX", controller.serviceKeyText)
+        assertEquals(0, bridge.serviceSnapshotCalls)
+
+        bridge.serviceValue = bridge.serviceValue.copy(
+            enabled = true,
+            port = 9000,
+            listen = "0.0.0.0",
+            urls = listOf("http://192.168.1.5:9000"),
+        )
+        controller.refresh()
+        assertEquals(true, controller.service.enabled)
+        assertEquals(9000, controller.service.port)
+        assertEquals(listOf("http://192.168.1.5:9000"), controller.service.urls)
+        assertEquals(1, bridge.serviceSnapshotCalls)
+    }
+
+    @Test
+    fun serviceInitAndToggleErrorsSurface() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.failWith = IllegalStateException()
+        controller.initService()
+        assertEquals(false, controller.service.initialized)
+        assertEquals(true, controller.service.error?.contains("读取接口服务配置失败"))
+
+        bridge.failWith = null
+        controller.initService()
+        assertEquals(true, controller.service.initialized)
+
+        bridge.failWith = IllegalStateException()
+        controller.setService(true, 8765, "ABCDEFGHIJKLMNOPQRSTUVWX", "127.0.0.1")
+        assertEquals(true, controller.service.error?.contains("操作接口服务失败"))
+    }
+
+    @Test
     fun unexpectedDisconnectRaisesNoticeUntilConsumed() {
         val bridge = FakeDeviceControlBridge()
         val controller = testDeviceController(bridge = bridge)

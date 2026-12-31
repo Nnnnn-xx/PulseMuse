@@ -26,7 +26,7 @@ class AppShellTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun bottomNavigationShowsOnlyControlAiSettings() {
+    fun bottomNavigationShowsControlAiServiceSettings() {
         composeRule.setContent {
             PulseMuseApp(
                 AppState(FakeCoreBridge(), testDeviceController()),
@@ -37,8 +37,10 @@ class AppShellTest {
 
         composeRule.onNodeWithTag("tab-control").assertIsDisplayed()
         composeRule.onNodeWithTag("tab-ai").assertIsDisplayed()
+        composeRule.onNodeWithTag("tab-service").assertIsDisplayed()
         composeRule.onNodeWithTag("tab-settings").assertIsDisplayed()
-        composeRule.onAllNodesWithText("接口服务").assertCountEquals(0)
+        composeRule.onNodeWithTag("tab-service").performClick()
+        composeRule.onAllNodesWithText("接口服务").assertCountEquals(1)
     }
 
     @Test

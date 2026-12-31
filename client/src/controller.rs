@@ -1,44 +1,24 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use serde_json::{json, Value};
 
 use pulsemuse_core::control::ControlCore;
 use pulsemuse_core::device::{
     Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceSelection, DiscoveredDevice,
 };
+use pulsemuse_core::service::{ServiceBackend, ServiceHost};
+pub use pulsemuse_core::service::ServiceInfo;
+use pulsemuse_core::settings::{default_config_path, load_config, update_config};
 use crate::devices::tfrock::TfRockTransport;
 use crate::platform::DesktopPlatform;
-use crate::service::{self, ServiceBackend, ServiceRuntime};
-use pulsemuse_core::secrets;
-use pulsemuse_core::settings::{default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
 use pulsemuse_core::wave::WaveStep;
 
-const DEFAULT_API_PORT: u16 = 8765;
-const DEFAULT_LISTEN: &str = "127.0.0.1";
-const SERVICE_API_KEY_SECRET: &str = "service_api_key";
-const MIN_API_KEY_LEN: usize = 16;
-
-#[derive(Clone, Serialize)]
-pub struct ServiceInfo {
-    pub enabled: bool,
-    pub port: u16,
-    pub listen: String,
-    pub key: String,
-    pub error: Option<String>,
-    pub urls: Vec<String>,
-}
-
 struct Inner {
     core: ControlCore,
-    service: Mutex<ServiceInfo>,
-    service_runtime: Mutex<ServiceRuntime>,
-    service_op: Mutex<()>,
+    service: ServiceHost,
     config_path: PathBuf,
     closing: AtomicBool,
 }
@@ -46,48 +26,6 @@ struct Inner {
 #[derive(Clone)]
 pub struct Controller {
     inner: Arc<Inner>,
-}
-
-fn generate_key() -> String {
-    use rand::distributions::Alphanumeric;
-    use rand::Rng;
-    rand::thread_rng()
-        .sample_iter(&Alphanumeric)
-        .take(24)
-        .map(char::from)
-        .collect()
-}
-
-fn check_port(value: Option<i64>) -> Result<u16, String> {
-    match value {
-        Some(p) if (1..=65535).contains(&p) => Ok(p as u16),
-        _ => Err("端口必须是 1–65535 的整数".into()),
-    }
-}
-
-fn check_api_key(value: Option<String>) -> Result<String, String> {
-    let Some(key) = value else {
-        return Err("鉴权密钥必须是字符串".into());
-    };
-    let len = key.chars().count();
-    if len < MIN_API_KEY_LEN {
-        return Err(format!("鉴权密钥至少需要 {MIN_API_KEY_LEN} 个字符"));
-    }
-    if len > 256 {
-        return Err("鉴权密钥不能超过 256 个字符".into());
-    }
-    if key.chars().any(|c| c.is_whitespace()) {
-        return Err("鉴权密钥不能包含空白字符".into());
-    }
-    Ok(key)
-}
-
-fn check_listen(value: Option<&str>) -> Result<String, String> {
-    match value.map(str::trim) {
-        None | Some("") | Some("127.0.0.1") => Ok(DEFAULT_LISTEN.into()),
-        Some("0.0.0.0") => Ok("0.0.0.0".into()),
-        Some(_) => Err("监听地址只能是 127.0.0.1 或 0.0.0.0".into()),
-    }
 }
 
 fn load_device_selection(config_path: &Path) -> DeviceSelection {
@@ -123,27 +61,6 @@ pub async fn scan_devices(
     }
 }
 
-fn local_urls(port: u16, listen: &str) -> Vec<String> {
-    if listen == DEFAULT_LISTEN {
-        return vec![format!("http://127.0.0.1:{port}")];
-    }
-    let mut ips = Vec::new();
-    if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(addr) = sock.local_addr() {
-                let ip = addr.ip().to_string();
-                if !ip.starts_with("127.") {
-                    ips.push(ip);
-                }
-            }
-        }
-    }
-    if ips.is_empty() {
-        ips.push("127.0.0.1".into());
-    }
-    ips.into_iter().map(|ip| format!("http://{ip}:{port}")).collect()
-}
-
 impl Controller {
     pub fn new(address: Option<String>, name: Option<String>) -> Self {
         Self::new_with_config(default_config_path(), address, name, true)
@@ -155,18 +72,6 @@ impl Controller {
         name: Option<String>,
         spawn_worker: bool,
     ) -> Self {
-        let cfg = load_config(&config_path);
-        let port = cfg
-            .get("port")
-            .and_then(Value::as_i64)
-            .and_then(|p| check_port(Some(p)).ok())
-            .unwrap_or(DEFAULT_API_PORT);
-        let listen = check_listen(cfg.pointer("/service/listen").and_then(Value::as_str))
-            .unwrap_or_else(|_| DEFAULT_LISTEN.into());
-        let key = secrets::get(&config_path, SERVICE_API_KEY_SECRET)
-            .and_then(|k| check_api_key(Some(k)).ok())
-            .unwrap_or_else(generate_key);
-
         let mut selection = load_device_selection(&config_path);
         if let Some(address) = address {
             selection.address = Some(address);
@@ -182,18 +87,10 @@ impl Controller {
         } else {
             ControlCore::new_detached(transport, monitor, platform, selection)
         };
+        let service = ServiceHost::load(config_path.clone());
         let inner = Arc::new(Inner {
             core,
-            service: Mutex::new(ServiceInfo {
-                enabled: false,
-                port,
-                listen,
-                key,
-                error: None,
-                urls: Vec::new(),
-            }),
-            service_runtime: Mutex::new(ServiceRuntime::default()),
-            service_op: Mutex::new(()),
+            service,
             config_path,
             closing: AtomicBool::new(false),
         });
@@ -210,7 +107,7 @@ impl Controller {
 
     pub fn get_state(&self) -> Value {
         let mut state = self.inner.core.get_state();
-        state["service"] = json!(self.inner.service.lock().unwrap().clone());
+        state["service"] = json!(self.inner.service.info());
         state
     }
 
@@ -298,7 +195,7 @@ impl Controller {
     }
 
     pub fn service_key(&self) -> String {
-        self.inner.service.lock().unwrap().key.clone()
+        self.inner.service.info().key
     }
 
     /// 接口服务开关：开启后同一端口同时提供普通接口与 MCP 接口；关闭即停止监听并释放端口。
@@ -310,80 +207,10 @@ impl Controller {
         api_key: Option<String>,
         listen: Option<String>,
     ) -> Value {
-        let _guard = self.inner.service_op.lock().unwrap();
-        if !enabled {
-            self.stop_service();
-            return self.get_state();
-        }
-
-        let port_val = match check_port(port) {
-            Ok(p) => p,
-            Err(e) => {
-                self.set_service_error(&e);
-                return self.get_state();
-            }
-        };
-        let key_val = match check_api_key(api_key) {
-            Ok(k) => k,
-            Err(e) => {
-                self.set_service_error(&e);
-                return self.get_state();
-            }
-        };
-        let listen_val = match check_listen(listen.as_deref()) {
-            Ok(value) => value,
-            Err(e) => {
-                self.set_service_error(&e);
-                return self.get_state();
-            }
-        };
-
-        let current_listen = self.inner.service.lock().unwrap().listen.clone();
-        let running = self
-            .inner
-            .service_runtime
-            .lock()
-            .unwrap()
-            .port
-            .map(|running_port| running_port == port_val && current_listen == listen_val)
-            .unwrap_or(false);
-        if !running {
-            self.stop_service();
-            let server = match tiny_http::Server::http((listen_val.as_str(), port_val)) {
-                Ok(server) => server,
-                Err(e) => {
-                    self.set_service_error(&format!("无法监听端口 {port_val}：{e}"));
-                    return self.get_state();
-                }
-            };
-            if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
-                self.set_service_error(&format!("保存接口服务配置失败：{e}"));
-                return self.get_state();
-            }
-            let stop = Arc::new(AtomicBool::new(false));
-            let backend: Arc<dyn ServiceBackend> = Arc::new(self.clone());
-            let stop_flag = stop.clone();
-            let thread = thread::Builder::new()
-                .name("tfrock-http".into())
-                .spawn(move || service::run(server, backend, stop_flag))
-                .ok();
-            let mut rt = self.inner.service_runtime.lock().unwrap();
-            rt.stop = Some(stop);
-            rt.thread = thread;
-            rt.port = Some(port_val);
-        } else if let Err(e) = self.save_config(port_val, &listen_val, &key_val) {
-            self.set_service_error(&format!("保存接口服务配置失败：{e}"));
-            return self.get_state();
-        }
-        let urls = local_urls(port_val, &listen_val);
-        self.update_service(|st| {
-            st.enabled = true;
-            st.port = port_val;
-            st.listen = listen_val.clone();
-            st.key = key_val.clone();
-            st.error = None;
-            st.urls = urls;
-        });
+        let backend: Arc<dyn ServiceBackend> = Arc::new(ControllerBackend(self.inner.core.clone()));
+        self.inner
+            .service
+            .set_service(backend, enabled, port, api_key, listen);
         self.get_state()
     }
 
@@ -391,72 +218,17 @@ impl Controller {
         if self.inner.closing.swap(true, Ordering::SeqCst) {
             return;
         }
-        {
-            let _guard = self.inner.service_op.lock().unwrap();
-            self.stop_service();
-        }
+        self.inner.service.shutdown();
         self.inner.core.shutdown();
     }
+}
 
-    // ------------------------------------------------------------ 内部
+/// 只持有设备核心，避免接口服务线程通过 `Arc<Controller>` 反向保持宿主存活。
+struct ControllerBackend(ControlCore);
 
-    fn update_service<F: FnOnce(&mut ServiceInfo)>(&self, f: F) {
-        let mut st = self.inner.service.lock().unwrap();
-        f(&mut st);
-    }
-
-    fn set_service_error(&self, msg: &str) {
-        self.update_service(|st| {
-            st.error = Some(msg.to_string());
-            st.urls.clear();
-        });
-    }
-
-    fn stop_service(&self) {
-        let (stop, thread, port) = {
-            let mut rt = self.inner.service_runtime.lock().unwrap();
-            let port = rt.port.take();
-            (rt.stop.take(), rt.thread.take(), port)
-        };
-        if let Some(stop) = stop {
-            stop.store(true, Ordering::SeqCst);
-        }
-        if let Some(thread) = thread {
-            let _ = thread.join();
-        }
-        if let Some(port) = port {
-            // tiny_http 在 0.0.0.0 上监听时，Server drop 内部用 0.0.0.0 自连唤醒 accept 线程在 Windows 上不生效；
-            // 这里主动连 127.0.0.1 唤醒 accept 线程，并等待监听套接字真正释放。
-            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-            let _ = std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(100));
-            let deadline = Instant::now() + Duration::from_millis(1000);
-            while Instant::now() < deadline {
-                match std::net::TcpListener::bind(("0.0.0.0", port)) {
-                    Ok(listener) => {
-                        drop(listener);
-                        break;
-                    }
-                    Err(_) => thread::sleep(Duration::from_millis(5)),
-                }
-            }
-        }
-        self.update_service(|st| {
-            st.enabled = false;
-            st.error = None;
-            st.urls.clear();
-        });
-    }
-
-    fn save_config(&self, port: u16, listen: &str, key: &str) -> Result<(), String> {
-        secrets::set(
-            &self.inner.config_path,
-            SERVICE_API_KEY_SECRET,
-            Some(key),
-        )?;
-        update_config(
-            &self.inner.config_path,
-            &json!({"port": port, "api_key": "", "service": {"listen": listen}}),
-        )
+impl ServiceBackend for ControllerBackend {
+    fn device(&self) -> &dyn Device {
+        &self.0
     }
 }
 
@@ -496,6 +268,7 @@ mod service_tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::{SocketAddr, TcpListener, TcpStream};
     use std::path::PathBuf;
+    use std::time::Duration;
 
     struct TempDir(PathBuf);
 
@@ -622,6 +395,49 @@ mod service_tests {
         assert_eq!(state["service"]["listen"], "127.0.0.1");
         assert_eq!(state["service"]["key"], key);
         assert!(!can_connect(port));
+    }
+
+    #[test]
+    fn changing_key_while_running_restarts_listener_with_new_key() {
+        let temp = TempDir::new("key-change");
+        let config_path = temp.config_path();
+        let ctrl = Controller::new_for_test(config_path.clone());
+        let port = free_port();
+        let first_key = "key-one-1234567890";
+        let second_key = "key-two-1234567890";
+
+        ctrl.set_service(true, Some(port as i64), Some(first_key.into()), None);
+        assert_eq!(http_status(port, "GET", "/status", Some(first_key), ""), 503);
+
+        let state = ctrl.set_service(true, Some(port as i64), Some(second_key.into()), None);
+        assert_eq!(state["service"]["enabled"], true);
+        assert_eq!(state["service"]["key"], second_key);
+        assert_eq!(http_status(port, "GET", "/status", Some(first_key), ""), 401);
+        assert_eq!(http_status(port, "GET", "/status", Some(second_key), ""), 503);
+        assert_eq!(http_status(port, "GET", "/status", None, ""), 401);
+
+        ctrl.set_service(false, None, None, None);
+        assert!(!can_connect(port));
+    }
+
+    #[test]
+    fn dropping_controller_stops_running_service() {
+        let temp = TempDir::new("drop");
+        let config_path = temp.config_path();
+        let port = free_port();
+        let key = "drop-key-1234567890";
+        {
+            let ctrl = Controller::new_for_test(config_path);
+            ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+            assert!(can_connect(port));
+        }
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while can_connect(port) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!can_connect(port), "dropping the controller must stop the listener");
+        let rebound = TcpListener::bind(("127.0.0.1", port));
+        assert!(rebound.is_ok(), "port {port} should be released: {:?}", rebound.err());
     }
 
     #[test]

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
@@ -47,12 +48,14 @@ import kotlinx.coroutines.isActive
 enum class AppTab(val label: String, val testTag: String) {
     CONTROL("控制", "tab-control"),
     AI("AI", "tab-ai"),
+    SERVICE("接口", "tab-service"),
     SETTINGS("设置", "tab-settings"),
 }
 
 private fun AppTab.icon(): ImageVector = when (this) {
     AppTab.CONTROL -> Icons.Outlined.Tune
     AppTab.AI -> Icons.AutoMirrored.Outlined.Chat
+    AppTab.SERVICE -> Icons.Outlined.Lan
     AppTab.SETTINGS -> Icons.Outlined.Settings
 }
 
@@ -158,6 +161,7 @@ fun PulseMuseApp(
                         onStop = { state.stopDevice() },
                     )
                     AppTab.AI -> AiScreen(state)
+                    AppTab.SERVICE -> ServiceScreen(state)
                     AppTab.SETTINGS -> SettingsScreen(state)
                 }
             }

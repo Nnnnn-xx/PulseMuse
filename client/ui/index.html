@@ -24,8 +24,8 @@
       </div>
       <nav class="tabs" role="tablist" aria-label="主功能">
         <button type="button" class="tab" id="tab-control" role="tab" aria-selected="true" aria-controls="panel-control" tabindex="0">控制</button>
-        <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口服务</button>
         <button type="button" class="tab" id="tab-ai" role="tab" aria-selected="false" aria-controls="panel-ai" tabindex="-1">AI</button>
+        <button type="button" class="tab" id="tab-service" role="tab" aria-selected="false" aria-controls="panel-service" tabindex="-1">接口</button>
       </nav>
       <div class="topbar-actions">
         <button type="button" class="status-pill status-pill-btn" id="statusPill" data-tone="connecting" aria-label="查看设备连接" title="查看设备连接">
@@ -273,82 +273,6 @@
       </div>
     </section>
 
-    <section class="panel" id="panel-service" role="tabpanel" aria-labelledby="tab-service" hidden>
-      <div class="service-layout">
-      <section class="card" aria-labelledby="serviceTitle">
-        <div class="card-head">
-          <h2 id="serviceTitle">服务配置</h2>
-          <div class="service-switches">
-            <label class="switch" for="serviceToggle">
-              <input type="checkbox" id="serviceToggle" aria-label="开启接口服务">
-              <span class="switch-track" aria-hidden="true"></span>
-              <span class="switch-label">接口服务</span>
-            </label>
-          </div>
-        </div>
-        <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。</p>
-        <div class="service-form">
-          <div class="service-row">
-            <div class="service-field service-field-port">
-              <label class="field-label" for="servicePort">端口</label>
-              <span class="input-wrap input-wrap-port">
-                <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
-              </span>
-            </div>
-            <div class="service-field service-field-listen">
-              <label class="field-label" for="serviceListen">监听地址</label>
-              <span class="input-wrap">
-                <select id="serviceListen">
-                  <option value="127.0.0.1">仅本机（127.0.0.1）</option>
-                  <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
-                </select>
-              </span>
-            </div>
-          </div>
-          <div class="service-field">
-            <label class="field-label" for="serviceKey">鉴权密钥</label>
-            <div class="key-row">
-              <span class="input-wrap input-wrap-key">
-                <input type="text" id="serviceKey" spellcheck="false" autocomplete="off" autocapitalize="off">
-              </span>
-              <button type="button" class="btn btn-ghost" id="genKeyBtn">随机生成</button>
-            </div>
-          </div>
-        </div>
-        <div class="service-live" id="serviceLive" hidden>
-          <span class="service-live-dot" aria-hidden="true"></span>
-          <span>服务运行中</span>
-          <code id="serviceUrl">http://127.0.0.1:8765</code>
-          <code id="serviceMcpUrl">http://127.0.0.1:8765/mcp</code>
-        </div>
-        <div class="alert alert-inline" id="serviceAlert" role="alert" hidden>
-          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"/>
-            <path d="M12 8v5M12 16.5v.01"/>
-          </svg>
-          <span class="alert-text" id="serviceError"></span>
-        </div>
-      </section>
-      <section class="card service-docs" aria-labelledby="serviceDocsTitle">
-        <div class="card-head">
-          <h2 id="serviceDocsTitle">接口说明</h2>
-        </div>
-        <p class="service-hint" id="serviceHint">同一端口同时提供普通接口：<code>/status</code>、<code>/vibrate</code>、<code>/mode</code>、<code>/wave</code>、<code>/stop</code>、<code>/heat</code>；以及 MCP 接口：<code>/mcp</code>（Streamable HTTP）。调用时在请求头携带 <code>X-API-Key</code>（兼容 <code>Authorization: Bearer</code>）。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
-      </section>
-      <section class="card service-prompt-card" aria-labelledby="servicePromptTitle">
-        <div class="card-head">
-          <h2 id="servicePromptTitle">AI 接入提示词</h2>
-        </div>
-        <p class="card-desc">复制后发给 AI，让它知道如何配置和调用本机接口。</p>
-        <textarea id="servicePromptText" class="textarea service-prompt-text" rows="12" readonly></textarea>
-        <div class="modal-actions">
-          <span class="form-hint" id="servicePromptCopied" hidden>已复制</span>
-          <button type="button" class="btn btn-primary" id="servicePromptCopyBtn">复制提示词</button>
-        </div>
-      </section>
-      </div>
-    </section>
-
     <section class="panel panel-ai" id="panel-ai" role="tabpanel" aria-labelledby="tab-ai" hidden>
       <section class="card ai-card" aria-labelledby="aiTitle">
         <h2 id="aiTitle" class="sr-only">角色扮演</h2>
@@ -484,6 +408,82 @@
           </div>
         </div>
       </section>
+    </section>
+
+    <section class="panel" id="panel-service" role="tabpanel" aria-labelledby="tab-service" hidden>
+      <div class="service-layout">
+      <section class="card" aria-labelledby="serviceTitle">
+        <div class="card-head">
+          <h2 id="serviceTitle">服务配置</h2>
+          <div class="service-switches">
+            <label class="switch" for="serviceToggle">
+              <input type="checkbox" id="serviceToggle" aria-label="开启接口服务">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">接口服务</span>
+            </label>
+          </div>
+        </div>
+        <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。</p>
+        <div class="service-form">
+          <div class="service-row">
+            <div class="service-field service-field-port">
+              <label class="field-label" for="servicePort">端口</label>
+              <span class="input-wrap input-wrap-port">
+                <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
+              </span>
+            </div>
+            <div class="service-field service-field-listen">
+              <label class="field-label" for="serviceListen">监听地址</label>
+              <span class="input-wrap">
+                <select id="serviceListen">
+                  <option value="127.0.0.1">仅本机（127.0.0.1）</option>
+                  <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
+                </select>
+              </span>
+            </div>
+          </div>
+          <div class="service-field">
+            <label class="field-label" for="serviceKey">鉴权密钥</label>
+            <div class="key-row">
+              <span class="input-wrap input-wrap-key">
+                <input type="text" id="serviceKey" spellcheck="false" autocomplete="off" autocapitalize="off">
+              </span>
+              <button type="button" class="btn btn-ghost" id="genKeyBtn">随机生成</button>
+            </div>
+          </div>
+        </div>
+        <div class="service-live" id="serviceLive" hidden>
+          <span class="service-live-dot" aria-hidden="true"></span>
+          <span>服务运行中</span>
+          <code id="serviceUrl">http://127.0.0.1:8765</code>
+          <code id="serviceMcpUrl">http://127.0.0.1:8765/mcp</code>
+        </div>
+        <div class="alert alert-inline" id="serviceAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="serviceError"></span>
+        </div>
+      </section>
+      <section class="card service-docs" aria-labelledby="serviceDocsTitle">
+        <div class="card-head">
+          <h2 id="serviceDocsTitle">接口说明</h2>
+        </div>
+        <p class="service-hint" id="serviceHint">同一端口同时提供普通接口：<code>/status</code>、<code>/vibrate</code>、<code>/mode</code>、<code>/wave</code>、<code>/stop</code>、<code>/heat</code>；以及 MCP 接口：<code>/mcp</code>（Streamable HTTP）。调用时在请求头携带 <code>X-API-Key</code>（兼容 <code>Authorization: Bearer</code>）。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
+      </section>
+      <section class="card service-prompt-card" aria-labelledby="servicePromptTitle">
+        <div class="card-head">
+          <h2 id="servicePromptTitle">AI 接入提示词</h2>
+        </div>
+        <p class="card-desc">复制后发给 AI，让它知道如何配置和调用本机接口。</p>
+        <textarea id="servicePromptText" class="textarea service-prompt-text" rows="12" readonly></textarea>
+        <div class="modal-actions">
+          <span class="form-hint" id="servicePromptCopied" hidden>已复制</span>
+          <button type="button" class="btn btn-primary" id="servicePromptCopyBtn">复制提示词</button>
+        </div>
+      </section>
+      </div>
     </section>
 
   </main>

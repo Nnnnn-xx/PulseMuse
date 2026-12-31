@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
             coreBridge = coreBridge,
             soundCapture = soundCapture,
         )
+        deviceController.initService()
         DeviceControlRuntime.stopAction = { deviceController.stop() }
         DeviceControlRuntime.statusProvider = { deviceController.statusSummary() }
         state = AppState(coreBridge, deviceController, secureStorage)
@@ -62,11 +63,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (isFinishing) {
-            DeviceControlRuntime.stopAction = null
-            DeviceControlRuntime.statusProvider = null
-            deviceController.shutdown()
-        }
+        DeviceControlRuntime.stopAction = null
+        DeviceControlRuntime.statusProvider = null
+        deviceController.shutdown()
         super.onDestroy()
     }
 }

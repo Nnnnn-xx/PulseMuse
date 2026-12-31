@@ -12,6 +12,7 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 <p><img src="docs/screenshots/desktop-dark-wave.png" width="100%" alt="桌面端控制页序列面板（深色）"></p>
 <p><img src="docs/screenshots/desktop-dark-sound.png" width="100%" alt="桌面端控制页声音共鸣面板（深色）"></p>
 <p><img src="docs/screenshots/desktop-dark-ai.png" width="100%" alt="桌面端 AI 页（深色）"></p>
+<p><img src="docs/screenshots/desktop-dark-api.png" width="100%" alt="桌面端接口页（深色）"></p>
 </details>
 
 <details>
@@ -20,21 +21,24 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 <p><img src="docs/screenshots/desktop-light-wave.png" width="100%" alt="桌面端控制页序列面板（浅色）"></p>
 <p><img src="docs/screenshots/desktop-light-sound.png" width="100%" alt="桌面端控制页声音共鸣面板（浅色）"></p>
 <p><img src="docs/screenshots/desktop-light-ai.png" width="100%" alt="桌面端 AI 页（浅色）"></p>
+<p><img src="docs/screenshots/desktop-light-api.png" width="100%" alt="桌面端接口页（浅色）"></p>
 </details>
 
 <details>
 <summary>安卓端 · 深色</summary>
 <p>
-  <img src="docs/screenshots/android-dark-control.png" width="49%" alt="安卓端控制页（深色）">
-  <img src="docs/screenshots/android-dark-ai.png" width="49%" alt="安卓端 AI 页（深色）">
+  <img src="docs/screenshots/android-dark-control.png" width="32%" alt="安卓端控制页（深色）">
+  <img src="docs/screenshots/android-dark-ai.png" width="32%" alt="安卓端 AI 页（深色）">
+  <img src="docs/screenshots/android-dark-api.png" width="32%" alt="安卓端接口页（深色）">
 </p>
 </details>
 
 <details>
 <summary>安卓端 · 浅色</summary>
 <p>
-  <img src="docs/screenshots/android-light-control.png" width="49%" alt="安卓端控制页（浅色）">
-  <img src="docs/screenshots/android-light-ai.png" width="49%" alt="安卓端 AI 页（浅色）">
+  <img src="docs/screenshots/android-light-control.png" width="32%" alt="安卓端控制页（浅色）">
+  <img src="docs/screenshots/android-light-ai.png" width="32%" alt="安卓端 AI 页（浅色）">
+  <img src="docs/screenshots/android-light-api.png" width="32%" alt="安卓端接口页（浅色）">
 </p>
 </details>
 
@@ -49,7 +53,7 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 - **设备控制**：扫描并连接设备。连接后顶部设备区变为仪表盘，显示震动曲线、强度、进度、模式和循环状态，可停止或断开连接。下方控制台用「强度 / 序列 / 声音共鸣」切换：强度页包含手动强度、预设模式 1–10 与加热；序列页支持多步波形（可循环）；声音共鸣跟随系统音量输出。
 - **AI 角色扮演**：支持流式对话、多会话、人设与开场白、主角卡、世界书、AI 辅助写卡；可编辑系统提示词、共享控制规则和设备控制规则；内置记忆表自动整理、上下文用量管理，以及显示当前震动状态的侧边面板。
 - **模型配置**：支持添加多个 OpenAI 兼容供应商，并分别为对话、记忆整理、辅助写卡选择模型和思考强度。
-- **接口服务**（桌面端）：同一端口提供普通 HTTP 接口和 MCP 接口，方便接入外部 AI 工具。
+- **接口服务**：同一端口提供普通 HTTP 接口和 MCP 接口，方便接入外部 AI 工具；桌面端与安卓端均可开启，支持本机或局域网监听与鉴权密钥。
 - **外观**：支持浅色、深色、跟随系统；主题色可选粉色或浅蓝；桌面端支持调整窗口大小与 AI 页栏宽。
 
 ## 支持的设备
@@ -63,14 +67,15 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 ## 架构简介
 
 - **桌面端**：Rust + Tauri 2 + WebView2，打包为单个 EXE。
-- **安卓端**：Kotlin + Jetpack Compose 界面，共用同一套 Rust 核心，负责设备控制、AI 对话与数据存储。
-- **数据**：保存在本地的 `config.json` 与 `ai.db`；桌面端位于程序目录，安卓端使用应用私有目录。安卓端不包含接口服务与 MCP。
+- **安卓端**：Kotlin + Jetpack Compose 界面，共用同一套 Rust 核心，负责设备控制、接口服务、AI 对话与数据存储。
+- **数据**：保存在本地的 `config.json` 与 `ai.db`；桌面端位于程序目录，安卓端使用应用私有目录。
 
 ## 已知行为
 
 - 蓝牙断开不会让设备自动停止震动，需要发送停止或关机；退出桌面端时会主动发送停止。设备意外断开时，桌面端与安卓端会弹出提示。
 - 声音共鸣采集系统默认播放设备，切换输出设备后可重新开关声音共鸣。
 - 扫描不到设备时，先确认系统蓝牙已打开；刚断开后设备可能需要几秒才会重新广播。
+- 安卓端接口服务依赖应用进程存活，切到后台可能被系统暂停或回收；需要持续对外服务时请保持应用在前台。
 - 详细文档：[协议记录](docs/PROTOCOL.md)、[分析过程](docs/ANALYSIS.md)、[术语表](GLOSSARY.md)。
 
 ## 致谢

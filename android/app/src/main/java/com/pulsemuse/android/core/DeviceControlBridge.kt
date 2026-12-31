@@ -3,6 +3,7 @@ package com.pulsemuse.android.core
 import com.pulsemuse.android.WaveStepSpec
 import com.pulsemuse.core.AndroidControl
 import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.ServiceSnapshot
 import com.pulsemuse.core.WaveStepInput
 
 /** Kotlin seam over the Rust AndroidControl object; tests substitute a fake. */
@@ -19,6 +20,15 @@ interface DeviceControlBridge {
     fun stopWave()
     fun setSound(on: Boolean)
     fun setSensitivity(value: Double): Double
+    fun initService(configPath: String): ServiceSnapshot
+    fun serviceSnapshot(): ServiceSnapshot
+    fun setService(
+        enabled: Boolean,
+        port: Int?,
+        apiKey: String?,
+        listen: String?,
+    ): ServiceSnapshot
+    fun stopService(): ServiceSnapshot
     fun shutdown()
 }
 
@@ -68,6 +78,19 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
     }
 
     override fun setSensitivity(value: Double): Double = control.setSensitivity(value)
+
+    override fun initService(configPath: String): ServiceSnapshot = control.initService(configPath)
+
+    override fun serviceSnapshot(): ServiceSnapshot = control.serviceSnapshot()
+
+    override fun setService(
+        enabled: Boolean,
+        port: Int?,
+        apiKey: String?,
+        listen: String?,
+    ): ServiceSnapshot = control.setService(enabled, port, apiKey, listen)
+
+    override fun stopService(): ServiceSnapshot = control.stopService()
 
     override fun shutdown() {
         control.shutdown()

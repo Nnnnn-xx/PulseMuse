@@ -989,7 +989,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_disconnect(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_init_service(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_service_snapshot(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat(
     ): Int
@@ -998,6 +1002,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sensitivity(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_service(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sound(
     ): Int
@@ -1008,6 +1014,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_start_wave(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_service(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_wave(
     ): Int
@@ -1176,8 +1184,12 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_disconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_init_service(`ptr`: Long,`configPath`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_reconnect(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_service_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_heat(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(`ptr`: Long,`percent`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1186,6 +1198,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_sensitivity(`ptr`: Long,`value`: Double,uniffi_out_err: UniffiRustCallStatus, 
     ): Double
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_service(`ptr`: Long,`enabled`: Byte,`port`: RustBuffer.ByValue,`apiKey`: RustBuffer.ByValue,`listen`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_sound(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_shutdown(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1196,6 +1210,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop_service(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop_wave(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_clone_bletransport(`handle`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1624,7 +1640,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_disconnect() and 0xFFFF) != 23438) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_init_service() and 0xFFFF) != 24528) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_reconnect() and 0xFFFF) != 57007) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_service_snapshot() and 0xFFFF) != 44012) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat() and 0xFFFF) != 30218) {
@@ -1637,6 +1659,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sensitivity() and 0xFFFF) != 5722) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_service() and 0xFFFF) != 64079) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_sound() and 0xFFFF) != 25237) {
@@ -1652,6 +1677,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop() and 0xFFFF) != 60332) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_service() and 0xFFFF) != 13333) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_wave() and 0xFFFF) != 53731) {
@@ -3509,7 +3537,14 @@ public interface AndroidControlInterface {
     
     fun `disconnect`()
     
+    /**
+     * 载入接口服务配置（端口、监听地址、密钥），必须在其他服务方法之前调用。
+     */
+    fun `initService`(`configPath`: kotlin.String): ServiceSnapshot
+    
     fun `reconnect`()
+    
+    fun `serviceSnapshot`(): ServiceSnapshot
     
     fun `setHeat`(`on`: kotlin.Boolean)
     
@@ -3526,6 +3561,8 @@ public interface AndroidControlInterface {
      */
     fun `setSensitivity`(`value`: kotlin.Double): kotlin.Double
     
+    fun `setService`(`enabled`: kotlin.Boolean, `port`: kotlin.Int?, `apiKey`: kotlin.String?, `listen`: kotlin.String?): ServiceSnapshot
+    
     /**
      * Turn sound resonance on/off. The platform adapter must already hold
      * MediaProjection consent before turning it on.
@@ -3539,6 +3576,8 @@ public interface AndroidControlInterface {
     fun `startWave`(`steps`: List<WaveStepInput>, `loopFlag`: kotlin.Boolean)
     
     fun `stop`()
+    
+    fun `stopService`(): ServiceSnapshot
     
     fun `stopWave`()
     
@@ -3691,6 +3730,23 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     
     
 
+    
+    /**
+     * 载入接口服务配置（端口、监听地址、密钥），必须在其他服务方法之前调用。
+     */override fun `initService`(`configPath`: kotlin.String): ServiceSnapshot {
+            return FfiConverterTypeServiceSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_init_service(
+        it,
+        
+        FfiConverterString.lower(`configPath`),_status)
+}
+    }
+    )
+    }
+    
+
     override fun `reconnect`()
         = 
     callWithHandle {
@@ -3701,6 +3757,19 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
 }
     }
     
+    
+
+    override fun `serviceSnapshot`(): ServiceSnapshot {
+            return FfiConverterTypeServiceSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_service_snapshot(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
@@ -3761,6 +3830,23 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
         it,
         
         FfiConverterDouble.lower(`value`),_status)
+}
+    }
+    )
+    }
+    
+
+    override fun `setService`(`enabled`: kotlin.Boolean, `port`: kotlin.Int?, `apiKey`: kotlin.String?, `listen`: kotlin.String?): ServiceSnapshot {
+            return FfiConverterTypeServiceSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_service(
+        it,
+        
+        FfiConverterBoolean.lower(`enabled`),
+        FfiConverterOptionalInt.lower(`port`),
+        FfiConverterOptionalString.lower(`apiKey`),
+        FfiConverterOptionalString.lower(`listen`),_status)
 }
     }
     )
@@ -3835,6 +3921,19 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
 }
     }
     
+    
+
+    override fun `stopService`(): ServiceSnapshot {
+            return FfiConverterTypeServiceSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_stop_service(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
@@ -5833,6 +5932,64 @@ public object FfiConverterTypeSavedDevice: FfiConverterRustBuffer<SavedDevice> {
 
 
 
+data class ServiceSnapshot (
+    var `enabled`: kotlin.Boolean
+    , 
+    var `port`: kotlin.Int
+    , 
+    var `listen`: kotlin.String
+    , 
+    var `key`: kotlin.String
+    , 
+    var `error`: kotlin.String?
+    , 
+    var `urls`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeServiceSnapshot: FfiConverterRustBuffer<ServiceSnapshot> {
+    override fun read(buf: ByteBuffer): ServiceSnapshot {
+        return ServiceSnapshot(
+            FfiConverterBoolean.read(buf),
+            FfiConverterInt.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ServiceSnapshot) = (
+            FfiConverterBoolean.allocationSize(value.`enabled`) +
+            FfiConverterInt.allocationSize(value.`port`) +
+            FfiConverterString.allocationSize(value.`listen`) +
+            FfiConverterString.allocationSize(value.`key`) +
+            FfiConverterOptionalString.allocationSize(value.`error`) +
+            FfiConverterSequenceString.allocationSize(value.`urls`)
+    )
+
+    override fun write(value: ServiceSnapshot, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`enabled`, buf)
+            FfiConverterInt.write(value.`port`, buf)
+            FfiConverterString.write(value.`listen`, buf)
+            FfiConverterString.write(value.`key`, buf)
+            FfiConverterOptionalString.write(value.`error`, buf)
+            FfiConverterSequenceString.write(value.`urls`, buf)
+    }
+}
+
+
+
 data class SoundSnapshot (
     var `level`: kotlin.Int
     , 
@@ -6691,6 +6848,38 @@ public object FfiConverterOptionalShort: FfiConverterRustBuffer<kotlin.Short?> {
         } else {
             buf.put(1)
             FfiConverterShort.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalInt: FfiConverterRustBuffer<kotlin.Int?> {
+    override fun read(buf: ByteBuffer): kotlin.Int? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.Int?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.Int?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterInt.write(value, buf)
         }
     }
 }

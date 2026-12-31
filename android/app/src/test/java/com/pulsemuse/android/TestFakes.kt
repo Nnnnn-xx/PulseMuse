@@ -11,6 +11,7 @@ import com.pulsemuse.android.ui.SoundPermissionUi
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.ControlException
 import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.ServiceSnapshot
 import com.pulsemuse.core.WaveSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,6 +58,28 @@ class FakeDeviceControlBridge(
     val sensitivities = mutableListOf<Double>()
     var shutdownCalls = 0
     var failWith: Exception? = null
+    var initServiceConfigPath: String? = null
+    var serviceSnapshotCalls = 0
+    var serviceValue = ServiceSnapshot(
+        enabled = false,
+        port = 8765,
+        listen = "127.0.0.1",
+        key = "ABCDEFGHIJKLMNOPQRSTUVWX",
+        error = null,
+        urls = emptyList(),
+    )
+    val serviceCalls = mutableListOf<ServiceCall>()
+    var serviceSetHandler: (ServiceCall) -> ServiceSnapshot = { call ->
+        val port = call.port ?: serviceValue.port
+        serviceValue.copy(
+            enabled = call.enabled,
+            port = port,
+            key = call.apiKey ?: serviceValue.key,
+            listen = call.listen ?: serviceValue.listen,
+            error = null,
+            urls = if (call.enabled) listOf("http://127.0.0.1:$port") else emptyList(),
+        )
+    }
 
     override fun snapshot(): ControlSnapshot = snapshotValue
 
@@ -120,10 +143,48 @@ class FakeDeviceControlBridge(
         return clamped
     }
 
+    override fun initService(configPath: String): ServiceSnapshot {
+        failWith?.let { throw it }
+        initServiceConfigPath = configPath
+        return serviceValue
+    }
+
+    override fun serviceSnapshot(): ServiceSnapshot {
+        serviceSnapshotCalls++
+        return serviceValue
+    }
+
+    override fun setService(
+        enabled: Boolean,
+        port: Int?,
+        apiKey: String?,
+        listen: String?,
+    ): ServiceSnapshot {
+        failWith?.let { throw it }
+        val call = ServiceCall(enabled, port, apiKey, listen)
+        serviceCalls += call
+        val next = serviceSetHandler(call)
+        serviceValue = next
+        return next
+    }
+
+    override fun stopService(): ServiceSnapshot {
+        failWith?.let { throw it }
+        serviceValue = serviceValue.copy(enabled = false, error = null, urls = emptyList())
+        return serviceValue
+    }
+
     override fun shutdown() {
         shutdownCalls++
     }
 }
+
+data class ServiceCall(
+    val enabled: Boolean,
+    val port: Int?,
+    val apiKey: String?,
+    val listen: String?,
+)
 
 class FakeSoundCapturePlatform(
     var prepareResult: Boolean = true,

@@ -3,10 +3,8 @@
 mod controller;
 mod devices;
 mod events;
-mod mcp;
 mod platform;
 mod secret;
-mod service;
 mod sound;
 
 use std::sync::{Arc, Mutex};
