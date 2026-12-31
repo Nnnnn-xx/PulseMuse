@@ -6,8 +6,6 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 
 ## 截图
 
-截图全部收起，按平台和外观分组，点击展开查看。
-
 <details>
 <summary>桌面端 · 深色</summary>
 <p><img src="docs/screenshots/desktop-dark-control.png" width="100%" alt="桌面端控制页（深色）：仪表盘与强度面板"></p>
