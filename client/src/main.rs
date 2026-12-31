@@ -9,6 +9,7 @@ mod secret;
 mod service;
 mod share;
 mod sound;
+mod tunnel;
 
 use std::sync::{Arc, Mutex};
 
@@ -123,6 +124,16 @@ fn set_service(
 #[tauri::command]
 fn set_share(controller: State<'_, Controller>, enabled: bool) -> Value {
     controller.set_share(enabled)
+}
+
+#[tauri::command]
+fn retry_share(controller: State<'_, Controller>) -> Value {
+    controller.retry_share()
+}
+
+#[tauri::command]
+fn open_share_login(controller: State<'_, Controller>) -> Result<(), String> {
+    controller.open_share_login()
 }
 
 #[tauri::command]
@@ -803,6 +814,8 @@ fn main() {
             stop_wave,
             set_service,
             set_share,
+            retry_share,
+            open_share_login,
             disconnect_guest,
             ai_get_state,
             ai_provider_save,

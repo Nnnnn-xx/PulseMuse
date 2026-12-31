@@ -1,9 +1,13 @@
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
 
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 
 use crate::service::constant_time_eq;
+use crate::tunnel::Tunnel;
 
 pub const SHARE_COOKIE: &str = "tfrock_share_session";
 
@@ -19,6 +23,34 @@ pub enum ExchangeOutcome {
     Session(String),
     Busy,
     Invalid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SharePhase {
+    Off,
+    WaitingLogin,
+    Starting,
+    Running,
+    Error,
+}
+
+impl SharePhase {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SharePhase::Off => "off",
+            SharePhase::WaitingLogin => "waiting_login",
+            SharePhase::Starting => "starting",
+            SharePhase::Running => "running",
+            SharePhase::Error => "error",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareStatus {
+    pub phase: SharePhase,
+    pub login_url: Option<String>,
+    pub error: Option<String>,
 }
 
 #[derive(Default)]
@@ -109,6 +141,166 @@ impl ShareState {
             .as_deref()
             .map(|session| constant_time_eq(session.as_bytes(), token.as_bytes()))
             .unwrap_or(false)
+    }
+}
+
+struct Lifecycle {
+    phase: SharePhase,
+    login_url: Option<String>,
+    error: Option<String>,
+}
+
+struct ControlInner {
+    tickets: Arc<ShareState>,
+    tunnel: Arc<dyn Tunnel>,
+    poll_interval: Duration,
+    op: Mutex<()>,
+    lifecycle: Mutex<Lifecycle>,
+    cancel: Mutex<Option<Arc<AtomicBool>>>,
+}
+
+/// 分享控制生命周期：关闭 → 等待登录 → 启动隧道 → 运行中；失败进入错误态并可重试。
+#[derive(Clone)]
+pub struct ShareControl {
+    inner: Arc<ControlInner>,
+}
+
+impl ShareControl {
+    pub fn new(tickets: Arc<ShareState>, tunnel: Arc<dyn Tunnel>, poll_interval: Duration) -> Self {
+        Self {
+            inner: Arc::new(ControlInner {
+                tickets,
+                tunnel,
+                poll_interval,
+                op: Mutex::new(()),
+                lifecycle: Mutex::new(Lifecycle {
+                    phase: SharePhase::Off,
+                    login_url: None,
+                    error: None,
+                }),
+                cancel: Mutex::new(None),
+            }),
+        }
+    }
+
+    pub fn status(&self) -> ShareStatus {
+        let lifecycle = self.inner.lifecycle.lock().unwrap();
+        ShareStatus {
+            phase: lifecycle.phase,
+            login_url: lifecycle.login_url.clone(),
+            error: lifecycle.error.clone(),
+        }
+    }
+
+    fn set_phase(&self, phase: SharePhase, login_url: Option<String>, error: Option<String>) {
+        let mut lifecycle = self.inner.lifecycle.lock().unwrap();
+        lifecycle.phase = phase;
+        lifecycle.login_url = login_url;
+        lifecycle.error = error;
+    }
+
+    fn cancel_poll_locked(&self) {
+        if let Some(flag) = self.inner.cancel.lock().unwrap().take() {
+            flag.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// 开启分享；若内置隧道尚未登录则先进入等待登录并自动轮询。
+    pub fn enable(&self, local_port: u16) {
+        let _guard = self.inner.op.lock().unwrap();
+        self.cancel_poll_locked();
+        let status = self.status();
+        if status.phase == SharePhase::Running && self.inner.tickets.active() {
+            return;
+        }
+        self.inner.tickets.stop();
+        if self.inner.tunnel.is_logged_in() {
+            self.start_tunnel_locked(local_port);
+            return;
+        }
+        match self.inner.tunnel.start_login() {
+            Ok(Some(url)) => {
+                self.set_phase(SharePhase::WaitingLogin, Some(url), None);
+                let cancel = Arc::new(AtomicBool::new(false));
+                *self.inner.cancel.lock().unwrap() = Some(cancel.clone());
+                let control = self.clone();
+                let _ = thread::Builder::new()
+                    .name("pulsemuse-share-login".into())
+                    .spawn(move || control.poll_login_until_done(local_port, cancel));
+            }
+            Ok(None) => self.start_tunnel_locked(local_port),
+            Err(e) => self.set_phase(SharePhase::Error, None, Some(e)),
+        }
+    }
+
+    /// 从错误态或等待登录态重试当前分享。
+    pub fn retry(&self, local_port: u16) {
+        self.enable(local_port);
+    }
+
+    /// 关闭分享：取消登录轮询、终止隧道实例并作废票据与访客会话。
+    pub fn disable(&self) {
+        let _guard = self.inner.op.lock().unwrap();
+        self.cancel_poll_locked();
+        let _ = self.inner.tunnel.stop();
+        self.inner.tickets.stop();
+        self.set_phase(SharePhase::Off, None, None);
+    }
+
+    fn start_tunnel_locked(&self, local_port: u16) {
+        self.set_phase(SharePhase::Starting, None, None);
+        match self.inner.tunnel.start(local_port) {
+            Ok(()) => {
+                self.inner.tickets.start();
+                self.set_phase(SharePhase::Running, None, None);
+            }
+            Err(e) => {
+                self.inner.tickets.stop();
+                self.set_phase(SharePhase::Error, None, Some(e));
+            }
+        }
+    }
+
+    fn poll_login_until_done(&self, local_port: u16, cancel: Arc<AtomicBool>) {
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return;
+            }
+            match self.inner.tunnel.poll_login() {
+                Ok(true) => {
+                    let _guard = self.inner.op.lock().unwrap();
+                    if cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if self.status().phase != SharePhase::WaitingLogin {
+                        return;
+                    }
+                    {
+                        let mut slot = self.inner.cancel.lock().unwrap();
+                        if slot
+                            .as_ref()
+                            .map(|current| Arc::ptr_eq(current, &cancel))
+                            .unwrap_or(false)
+                        {
+                            *slot = None;
+                        }
+                    }
+                    self.start_tunnel_locked(local_port);
+                    return;
+                }
+                Ok(false) => thread::sleep(self.inner.poll_interval),
+                Err(e) => {
+                    let _guard = self.inner.op.lock().unwrap();
+                    if cancel.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if self.status().phase == SharePhase::WaitingLogin {
+                        self.set_phase(SharePhase::Error, None, Some(e));
+                    }
+                    return;
+                }
+            }
+        }
     }
 }
 

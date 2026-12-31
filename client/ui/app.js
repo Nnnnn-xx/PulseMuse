@@ -83,6 +83,12 @@
   const shareEndBtn = $("shareEndBtn");
   const shareAlert = $("shareAlert");
   const shareError = $("shareError");
+  const shareLogin = $("shareLogin");
+  const shareLoginUrl = $("shareLoginUrl");
+  const shareOpenLoginBtn = $("shareOpenLoginBtn");
+  const shareCopyLoginBtn = $("shareCopyLoginBtn");
+  const shareLoginStatus = $("shareLoginStatus");
+  const shareRetryBtn = $("shareRetryBtn");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((tab) =>
     document.getElementById(tab.getAttribute("aria-controls"))
@@ -324,6 +330,9 @@
     active: false,
     link: null,
     guest_online: false,
+    state: "off",
+    login_url: null,
+    error: null,
   };
 
   let api = null;
@@ -964,6 +973,7 @@
     shareDisconnectBtn.disabled = true;
     shareStopBtn.disabled = true;
     shareEndBtn.disabled = true;
+    shareRetryBtn.disabled = true;
     try {
       const next = await action();
       if (next) applyState(next);
@@ -990,6 +1000,30 @@
     window.setTimeout(() => {
       shareCopied.hidden = true;
     }, 1800);
+  });
+  shareRetryBtn.addEventListener("click", () =>
+    runShareAction(() => api.retry_share())
+  );
+  shareOpenLoginBtn.addEventListener("click", async () => {
+    if (!api || shareBusy) return;
+    shareLocalError = "";
+    try {
+      await api.open_share_login();
+    } catch (err) {
+      shareLocalError = errText(err);
+    }
+    applyState(state);
+  });
+  shareCopyLoginBtn.addEventListener("click", async () => {
+    const url = shareLoginUrl.textContent || "";
+    if (!url) return;
+    shareLocalError = "";
+    try {
+      await copyText(url, shareCopyLoginBtn, "复制链接");
+    } catch (err) {
+      shareLocalError = errText(err);
+    }
+    applyState(state);
   });
 
   function renderDeviceList() {
@@ -5154,9 +5188,10 @@
     // 远程分享
     const share = s.share || EMPTY_SHARE;
     const shareActive = Boolean(share.active);
+    const shareState = share.state || (shareActive ? "running" : "off");
     shareDisabledHint.hidden = serviceEnabled;
     if (!shareBusy) {
-      shareToggle.checked = shareActive;
+      shareToggle.checked = shareState !== "off";
       shareToggle.disabled = !serviceEnabled;
     }
     shareToggle.title = serviceEnabled ? "" : "请先开启接口服务";
@@ -5172,8 +5207,21 @@
         shareEndBtn.disabled = false;
       }
     }
-    shareAlert.hidden = !shareLocalError;
-    shareError.textContent = shareLocalError;
+    const waitingLogin = shareState === "waiting_login";
+    shareLogin.hidden = !waitingLogin;
+    if (waitingLogin) {
+      shareLoginUrl.textContent = share.login_url || "";
+      shareLoginStatus.textContent = share.login_url
+        ? "等待登录完成，登录后会自动继续开启分享…"
+        : "正在获取登录链接…";
+    }
+    const shareMessage = shareLocalError || share.error || "";
+    shareAlert.hidden = !shareMessage;
+    shareError.textContent = shareMessage;
+    shareRetryBtn.hidden = !(shareState === "error" && !shareLocalError);
+    if (!shareBusy) {
+      shareRetryBtn.disabled = false;
+    }
 
     // 波形区域
     const rows = waveStepsEl.querySelectorAll(".step-row");
@@ -5241,6 +5289,8 @@
       set_service: (enabled, port, apiKey, listen) =>
         invoke("set_service", { enabled, port, apiKey, listen }),
       set_share: (enabled) => invoke("set_share", { enabled }),
+      retry_share: () => invoke("retry_share"),
+      open_share_login: () => invoke("open_share_login"),
       disconnect_guest: () => invoke("disconnect_guest"),
       scan_devices: (kind, timeoutSecs) =>
         invoke("scan_devices", { kind, timeoutSecs }),

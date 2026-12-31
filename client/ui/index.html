@@ -342,6 +342,17 @@
         </div>
         <p class="card-desc">开启后生成临时分享链接，访客用浏览器打开即可查看设备状态，调整即时或定时强度、停止设备并选择预设模式 1–10。同一时间只允许一名访客在线；关闭分享或关闭接口服务立即失效，不跨重启保存。</p>
         <p class="share-disabled-hint" id="shareDisabledHint">接口服务未开启，无法开启远程分享。</p>
+        <div class="share-login" id="shareLogin" hidden>
+          <p class="share-login-title">需要登录 Tailscale</p>
+          <p class="card-desc">首次开启远程分享需要在浏览器中登录你的 Tailscale 账号。登录完成后会自动继续开启分享，无需重启应用。</p>
+          <div class="share-link-row">
+            <span class="field-label">登录链接</span>
+            <code id="shareLoginUrl"></code>
+            <button type="button" class="btn btn-primary" id="shareOpenLoginBtn">打开浏览器登录</button>
+            <button type="button" class="btn btn-ghost" id="shareCopyLoginBtn">复制链接</button>
+          </div>
+          <p class="share-login-status" id="shareLoginStatus">等待登录完成…</p>
+        </div>
         <div class="share-live" id="shareLive" hidden>
           <div class="share-link-row">
             <span class="field-label">分享链接</span>
@@ -365,6 +376,7 @@
             <path d="M12 8v5M12 16.5v.01"/>
           </svg>
           <span class="alert-text" id="shareError"></span>
+          <button type="button" class="btn btn-ghost share-retry-btn" id="shareRetryBtn" hidden>重试</button>
         </div>
       </section>
       <section class="card service-docs" aria-labelledby="serviceDocsTitle">
