@@ -8,41 +8,80 @@
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f4f2ee;
+    --bg: #ffffff;
     --surface: #ffffff;
-    --surface-2: #f7f6f3;
-    --fg: #201f1c;
-    --muted: #6f6a60;
-    --border: #dcd8cf;
-    --accent: #c85a3a;
-    --accent-ink: #ffffff;
-    --ok: #2f8f5b;
-    --warn: #b7791f;
-    --danger: #b33a3a;
-    --radius: 14px;
+    --surface-2: #f6f4f7;
+    --surface-3: #ece8ef;
+    --border: #ebe6ee;
+    --border-soft: #f2eef4;
+    --border-strong: #d2cad8;
+    --fg: #151217;
+    --muted: #6f6878;
+    --accent: #b51f55;
+    --accent-hover: #991844;
+    --accent-soft: rgba(181, 31, 85, 0.08);
+    --accent-border: rgba(181, 31, 85, 0.28);
+    --accent-ring: rgba(181, 31, 85, 0.2);
+    --on-accent: #ffffff;
+    --ok: #2e7d5b;
+    --ok-soft: rgba(46, 125, 91, 0.1);
+    --ok-border: rgba(46, 125, 91, 0.3);
+    --ok-ink: #256349;
+    --warn: #a66a12;
+    --err: #c0392b;
+    --err-soft: rgba(192, 57, 43, 0.08);
+    --err-border: rgba(192, 57, 43, 0.3);
+    --err-ink: #9c2f24;
+    --track: #efe9f1;
+    --glow: rgba(181, 31, 85, 0.26);
+    --shadow: 0 1px 2px rgba(21, 18, 23, 0.04), 0 8px 24px rgba(21, 18, 23, 0.04);
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+      "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    --font-display: Georgia, "Noto Serif SC", "Source Han Serif SC", "Times New Roman", serif;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #171613;
-      --surface: #211f1b;
-      --surface-2: #2a2722;
-      --fg: #f1eee8;
-      --muted: #a29c91;
-      --border: #3a362f;
-      --accent: #e07856;
-      --accent-ink: #1a1512;
-      --ok: #57b47c;
-      --warn: #d9a441;
-      --danger: #e06a6a;
+      --bg: #0b0a0d;
+      --surface: #141217;
+      --surface-2: #1c1920;
+      --surface-3: #26222c;
+      --border: #2b2632;
+      --border-soft: #1f1b24;
+      --border-strong: #443d4e;
+      --fg: #f6f2f8;
+      --muted: #a79fb0;
+      --accent: #d59cb5;
+      --accent-hover: #e0adc3;
+      --accent-soft: rgba(213, 156, 181, 0.16);
+      --accent-border: rgba(213, 156, 181, 0.4);
+      --accent-ring: rgba(213, 156, 181, 0.28);
+      --on-accent: #1a0610;
+      --ok: #7fd1a8;
+      --ok-soft: rgba(127, 209, 168, 0.14);
+      --ok-border: rgba(127, 209, 168, 0.35);
+      --ok-ink: #a4e0c3;
+      --warn: #f0c36a;
+      --err: #ff6b6b;
+      --err-soft: rgba(255, 107, 107, 0.14);
+      --err-border: rgba(255, 107, 107, 0.4);
+      --err-ink: #ffa3a3;
+      --track: #2c2632;
+      --glow: rgba(213, 156, 181, 0.36);
+      --shadow: none;
     }
   }
   * { box-sizing: border-box; }
+  :focus-visible {
+    outline: 3px solid var(--accent-ring);
+    outline-offset: 2px;
+  }
   body {
     margin: 0;
     min-height: 100vh;
     background: var(--bg);
     color: var(--fg);
-    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: var(--font-ui);
+    font-size: 14px;
     display: flex;
     justify-content: center;
     padding: 20px 16px 36px;
@@ -52,7 +91,7 @@
   .eyebrow { margin: 0 0 4px; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; }
   h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
   .badge {
-    padding: 5px 10px;
+    padding: 5px 12px;
     border-radius: 999px;
     border: 1px solid var(--border);
     background: var(--surface);
@@ -60,33 +99,41 @@
     color: var(--muted);
     white-space: nowrap;
   }
-  .badge[data-tone="ok"] { color: var(--ok); border-color: currentColor; }
-  .badge[data-tone="warn"] { color: var(--warn); border-color: currentColor; }
-  .badge[data-tone="error"] { color: var(--danger); border-color: currentColor; }
+  .badge[data-tone="ok"] { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+  .badge[data-tone="warn"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .badge[data-tone="error"] { color: var(--err); border-color: var(--err-border); background: var(--err-soft); }
   .notice {
-    padding: 12px 14px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: 20px;
     background: var(--surface);
     font-size: 13px;
     line-height: 1.6;
+    box-shadow: var(--shadow);
   }
   .notice[data-tone="warn"] { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
-  .notice[data-tone="error"] { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
-  .notice[hidden], .card[hidden] { display: none; }
+  .notice[data-tone="error"] { border-color: var(--err-border); color: var(--err-ink); }
+  .notice[hidden], .card[hidden], .btn[hidden] { display: none; }
+  .notice-retry { flex: none; padding: 8px 16px; font-size: 12px; }
   .card {
-    padding: 16px;
+    padding: 18px;
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: 20px;
     background: var(--surface);
+    box-shadow: var(--shadow);
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
   }
-  .status-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
   .status-item {
-    padding: 10px;
-    border-radius: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
     background: var(--surface-2);
     display: flex;
     flex-direction: column;
@@ -94,51 +141,122 @@
     min-width: 0;
   }
   .status-item span { color: var(--muted); font-size: 11px; }
-  .status-item strong { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+  .status-item strong {
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
   .field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
   .field-head label { font-size: 13px; font-weight: 600; }
-  output { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--accent); }
-  input[type="range"] { width: 100%; accent-color: var(--accent); height: 28px; }
+  output {
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 28px;
+    margin: 4px 0 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent) 45%, transparent) 0%,
+      var(--accent) var(--fill, 30%),
+      var(--track) var(--fill, 30%)
+    );
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -8px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px var(--glow);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+  input[type="range"]::-moz-range-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent), var(--accent));
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px var(--glow);
+  }
+  input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
   .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .row > .btn-primary { flex: 1 1 120px; }
   .timer { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
   .timer input {
-    width: 72px;
+    width: 74px;
     padding: 8px 10px;
     border: 1px solid var(--border);
-    border-radius: 8px;
+    border-radius: 12px;
     background: var(--surface-2);
     color: var(--fg);
     font: inherit;
     font-variant-numeric: tabular-nums;
   }
   .btn {
-    padding: 10px 14px;
+    padding: 10px 16px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 999px;
     background: var(--surface-2);
     color: var(--fg);
     font: inherit;
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    transition: border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
   }
-  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-3); }
   .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 6px 18px var(--glow);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
   .preset-group { display: flex; flex-direction: column; gap: 8px; }
   .preset-group > span { color: var(--muted); font-size: 12px; }
   .presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
   .presets .btn { padding: 9px 4px; }
+  .presets .btn:hover:not(:disabled) {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    box-shadow: 0 0 12px var(--glow);
+  }
   .stop-btn {
     width: 100%;
     padding: 13px 16px;
-    border-color: var(--danger);
-    color: var(--danger);
+    border-color: var(--err-border);
+    background: var(--err-soft);
+    color: var(--err);
     font-size: 15px;
   }
-  .stop-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 12%, transparent); border-color: var(--danger); }
+  .stop-btn:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
   footer { margin: 2px 4px 0; color: var(--muted); font-size: 11px; line-height: 1.6; text-align: center; }
 </style>
 </head>
@@ -146,13 +264,16 @@
 <main>
   <header>
     <div>
-      <p class="eyebrow">PULSEMUSE · 远程分享</p>
+      <p class="eyebrow">PulseMuse · 远程分享</p>
       <h1>访客控制</h1>
     </div>
     <span class="badge" id="connBadge" data-tone="pending">连接中…</span>
   </header>
 
-  <section class="notice" id="notice" role="status" hidden></section>
+  <section class="notice" id="notice" role="status" hidden>
+    <span id="noticeText"></span>
+    <button type="button" class="btn btn-primary notice-retry" id="retryBtn" hidden>重试</button>
+  </section>
 
   <section class="card" id="statusCard" hidden>
     <div class="status-grid">
@@ -160,8 +281,6 @@
       <div class="status-item"><span>状态</span><strong id="statusRunning">—</strong></div>
       <div class="status-item"><span>强度</span><strong id="statusLevel">—</strong></div>
       <div class="status-item"><span>模式</span><strong id="statusMode">—</strong></div>
-      <div class="status-item"><span>电量</span><strong id="statusBattery">—</strong></div>
-      <div class="status-item"><span>加热</span><strong id="statusHeating">—</strong></div>
     </div>
   </section>
 
@@ -195,6 +314,8 @@
   const $ = (id) => document.getElementById(id);
   const badge = $("connBadge");
   const notice = $("notice");
+  const noticeText = $("noticeText");
+  const retryBtn = $("retryBtn");
   const statusCard = $("statusCard");
   const controlCard = $("controlCard");
   const levelRange = $("levelRange");
@@ -205,26 +326,46 @@
   const stopBtn = $("stopBtn");
   const presetRow = $("presetRow");
 
+  const MSG_UNREACHABLE = "无法连接接口服务（接口服务可能已关闭或分享已结束）。";
+  const MSG_ENDED = "分享已结束或访客会话已失效，请向分享者索取新的分享链接。";
+  const MSG_ENDED_ACTION = "分享已结束或访客会话已失效，无法继续控制。";
+  const MSG_BUSY = "已有其他访客在线，请稍后再试。";
+  const MSG_RATE_LIMITED = "尝试次数过多，请稍后再试。";
+  const MSG_INVALID_LINK = "分享已结束或分享票据无效，请向分享者索取新的分享链接。";
+  const MSG_NO_TICKET = "未找到分享票据，请使用分享者提供的完整分享链接打开。";
+
   let connected = false;
   let ended = false;
   let busy = false;
+  let connecting = false;
   let pollTimer = 0;
   let pollFailures = 0;
+  let pendingTicket = null;
 
   function setBadge(text, tone) {
     badge.textContent = text;
     badge.dataset.tone = tone;
   }
 
-  function showNotice(text, tone) {
+  function showNotice(text, tone, options) {
     if (!text) {
       notice.hidden = true;
-      notice.textContent = "";
+      noticeText.textContent = "";
+      retryBtn.hidden = true;
       return;
     }
     notice.hidden = false;
-    notice.textContent = text;
     notice.dataset.tone = tone || "info";
+    noticeText.textContent = text;
+    retryBtn.hidden = !(options && options.retry);
+  }
+
+  function paintRange() {
+    const min = Number(levelRange.min) || 0;
+    const max = Number(levelRange.max) || 100;
+    const value = Number(levelRange.value);
+    const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    levelRange.style.setProperty("--fill", `${fill}%`);
   }
 
   function setControlsEnabled(enabled) {
@@ -243,6 +384,7 @@
     ended = true;
     connected = false;
     clearInterval(pollTimer);
+    pollTimer = 0;
     setBadge("已失效", "error");
     showNotice(message, "error");
     setControlsEnabled(false);
@@ -253,15 +395,16 @@
     statusCard.hidden = false;
     controlCard.hidden = false;
     $("statusConnected").textContent = connected ? "已连接" : "未连接";
-    $("statusRunning").textContent = data && data.running ? "运行中" : "已停止";
+    $("statusRunning").textContent = data ? (data.running ? "运行中" : "已停止") : "—";
     const wave = data && data.wave;
     $("statusLevel").textContent =
       wave && wave.active && wave.strength != null ? `${Math.round(Number(wave.strength))} / 100` : "—";
     $("statusMode").textContent = data && data.mode != null ? `模式 ${data.mode}` : "—";
-    $("statusBattery").textContent =
-      data && data.battery != null ? `${data.battery}%` : "—";
-    $("statusHeating").textContent = data && data.heating ? "开启" : "关闭";
-    setBadge("已连接", "ok");
+    if (connected) {
+      setBadge("已连接", "ok");
+    } else {
+      setBadge("设备未连接", "warn");
+    }
     setControlsEnabled(true);
   }
 
@@ -273,23 +416,13 @@
         cache: "no-store",
       });
       if (res.status === 401 || res.status === 410) {
-        markEnded("分享已结束或访客会话已失效，请向分享者索取新的分享链接。");
+        markEnded(MSG_ENDED);
         return;
       }
       if (res.status === 503) {
         const data = await res.json().catch(() => ({}));
-        connected = false;
-        statusCard.hidden = false;
-        controlCard.hidden = false;
-        $("statusConnected").textContent = "未连接";
-        $("statusRunning").textContent = "—";
-        $("statusLevel").textContent = "—";
-        $("statusMode").textContent = "—";
-        $("statusBattery").textContent = "—";
-        $("statusHeating").textContent = "—";
-        setBadge("设备未连接", "warn");
+        renderStatus(null);
         showNotice((data && data.error ? data.error : "设备未连接") + "，请等待桌面端重新连接设备或联系分享者。", "warn");
-        setControlsEnabled(false);
         return;
       }
       if (!res.ok) {
@@ -306,10 +439,10 @@
       connected = false;
       pollFailures += 1;
       setBadge("连接中断", "error");
-      showNotice("无法连接接口服务（接口服务可能已关闭或分享已结束）。", "error");
+      showNotice(MSG_UNREACHABLE, "error");
       setControlsEnabled(false);
       if (pollFailures >= 3) {
-        markEnded("无法连接接口服务（接口服务可能已关闭或分享已结束）。");
+        markEnded(MSG_UNREACHABLE);
       }
     }
   }
@@ -327,7 +460,7 @@
         body: JSON.stringify(body || {}),
       });
       if (res.status === 401 || res.status === 410) {
-        markEnded("分享已结束或访客会话已失效，无法继续控制。");
+        markEnded(MSG_ENDED_ACTION);
         return;
       }
       if (res.status === 503) {
@@ -345,7 +478,7 @@
         if (data && data.connected) renderStatus(data);
       }
     } catch (err) {
-      showNotice("无法连接接口服务（接口服务可能已关闭或分享已结束）。", "error");
+      showNotice(MSG_UNREACHABLE, "error");
     } finally {
       busy = false;
       if (!ended) {
@@ -365,37 +498,62 @@
         body: JSON.stringify({ ticket }),
       });
       if (res.status === 409) {
-        showNotice("已有其他访客在线，请稍后再试。", "warn");
+        showNotice(MSG_BUSY, "warn", { retry: true });
         setBadge("已有访客", "warn");
         return false;
       }
       if (res.status === 429) {
-        showNotice("尝试次数过多，请稍后再试。", "error");
+        showNotice(MSG_RATE_LIMITED, "error", { retry: true });
         setBadge("请稍后再试", "error");
         return false;
       }
       if (!res.ok) {
-        showNotice("分享已结束或分享票据无效，请向分享者索取新的分享链接。", "error");
+        showNotice(MSG_INVALID_LINK, "error");
         setBadge("链接无效", "error");
         return false;
       }
+      clearTicketFromHash();
+      pendingTicket = null;
+      showNotice("", "");
       return true;
     } catch (err) {
-      showNotice("无法连接接口服务（接口服务可能已关闭或分享已结束）。", "error");
+      showNotice(MSG_UNREACHABLE, "error", { retry: true });
       setBadge("连接失败", "error");
       return false;
     }
   }
 
-  function takeTicketFromHash() {
+  function readTicketFromHash() {
     const raw = location.hash || "";
     if (!raw) return null;
     const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
-    const ticket = params.get("t");
-    if (raw) {
-      history.replaceState(null, "", location.pathname + location.search);
+    return params.get("t");
+  }
+
+  function clearTicketFromHash() {
+    if (!location.hash) return;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  async function connect() {
+    if (ended || connecting) return;
+    connecting = true;
+    try {
+      const ticket = pendingTicket || readTicketFromHash();
+      if (ticket) {
+        pendingTicket = ticket;
+        const ok = await exchange(ticket);
+        if (!ok) return;
+      }
+      await refresh();
+      if (!ended && (statusCard.hidden === false || ticket)) {
+        if (!pollTimer) pollTimer = setInterval(refresh, 1000);
+      } else if (!ended && !ticket) {
+        markEnded(MSG_NO_TICKET);
+      }
+    } finally {
+      connecting = false;
     }
-    return ticket;
   }
 
   for (let mode = 1; mode <= 10; mode += 1) {
@@ -411,6 +569,7 @@
 
   levelRange.addEventListener("input", () => {
     levelOut.textContent = levelRange.value;
+    paintRange();
   });
   vibrateBtn.addEventListener("click", () =>
     sendAction("/share/api/vibrate", { level: Number(levelRange.value) })
@@ -421,20 +580,14 @@
     sendAction("/share/api/vibrate", { level: Number(levelRange.value), seconds });
   });
   stopBtn.addEventListener("click", () => sendAction("/share/api/stop", {}));
+  retryBtn.addEventListener("click", () => {
+    if (connecting) return;
+    showNotice("", "");
+    connect();
+  });
 
-  (async () => {
-    const ticket = takeTicketFromHash();
-    if (ticket) {
-      const ok = await exchange(ticket);
-      if (!ok) return;
-    }
-    await refresh();
-    if (!ended && (statusCard.hidden === false || ticket)) {
-      pollTimer = setInterval(refresh, 1000);
-    } else if (!ended && !ticket) {
-      markEnded("未找到分享票据，请使用分享者提供的完整分享链接打开。");
-    }
-  })();
+  paintRange();
+  connect();
 })();
 </script>
 </body>

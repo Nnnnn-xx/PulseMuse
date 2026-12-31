@@ -14,7 +14,7 @@ use pulsemuse_core::device::{
 use crate::devices::tfrock::TfRockTransport;
 use crate::platform::DesktopPlatform;
 use crate::service::{self, ServiceBackend, ServiceRuntime};
-use crate::share::{ShareControl, SharePhase, ShareState};
+use crate::share::{ShareControl, ShareState};
 use crate::tunnel::{open_url, RealTunnel, Tunnel};
 use pulsemuse_core::secrets;
 use pulsemuse_core::settings::{data_dir, default_config_path, load_config, update_config};
@@ -441,47 +441,51 @@ impl Controller {
     pub fn set_share(&self, enabled: bool) -> Value {
         let _guard = self.inner.service_op.lock().unwrap();
         if enabled {
-            let (service_enabled, port) = {
-                let service = self.inner.service.lock().unwrap();
-                (service.enabled, service.port)
-            };
-            if service_enabled {
-                self.inner.share_control.enable(port);
-            }
+            self.enable_share_locked();
         } else {
             self.inner.share_control.disable();
         }
         self.get_state()
     }
 
-    /// 从错误态重试远程分享（重新启动隧道或重新发起登录）。
+    /// 从错误态或等待登录态重试远程分享（重新启动隧道或重新发起登录）。
     pub fn retry_share(&self) -> Value {
         let _guard = self.inner.service_op.lock().unwrap();
-        let (service_enabled, port) = {
-            let service = self.inner.service.lock().unwrap();
-            (service.enabled, service.port)
-        };
-        if service_enabled {
-            self.inner.share_control.retry(port);
-        }
+        self.enable_share_locked();
         self.get_state()
+    }
+
+    /// 接口服务已开启时才启动/重试分享，调用方需持有 service_op 锁。
+    fn enable_share_locked(&self) {
+        let service = self.inner.service.lock().unwrap();
+        if service.enabled {
+            self.inner.share_control.enable(service.port);
+        }
     }
 
     /// 用系统默认浏览器打开当前等待登录的 Tailscale 登录链接。
     pub fn open_share_login(&self) -> Result<(), String> {
-        let status = self.inner.share_control.status();
-        let url = status
-            .login_url
-            .ok_or_else(|| "当前没有待完成的 Tailscale 登录".to_string())?;
-        open_url(&url)
+        self.open_share_status_url(
+            |status| status.login_url.clone(),
+            "当前没有待完成的 Tailscale 登录",
+        )
     }
 
     /// 用系统默认浏览器打开远程分享错误提示中的 Tailscale 管理后台链接。
     pub fn open_share_help(&self) -> Result<(), String> {
+        self.open_share_status_url(
+            |status| status.help_url.clone(),
+            "当前没有需要打开的 Tailscale 管理后台链接",
+        )
+    }
+
+    fn open_share_status_url(
+        &self,
+        pick: impl FnOnce(&crate::share::ShareStatus) -> Option<String>,
+        missing: &str,
+    ) -> Result<(), String> {
         let status = self.inner.share_control.status();
-        let url = status
-            .help_url
-            .ok_or_else(|| "当前没有需要打开的 Tailscale 管理后台链接".to_string())?;
+        let url = pick(&status).ok_or_else(|| missing.to_string())?;
         open_url(&url)
     }
 
@@ -494,28 +498,7 @@ impl Controller {
     // ------------------------------------------------------------ 内部
 
     fn share_info(&self) -> Value {
-        let snapshot = self.inner.share.snapshot();
-        let status = self.inner.share_control.status();
-        let link = if status.phase == SharePhase::Running && snapshot.active {
-            snapshot.ticket.as_ref().and_then(|ticket| {
-                status
-                    .origin
-                    .as_ref()
-                    .map(|origin| format!("{}/share#t={ticket}", origin.trim_end_matches('/')))
-            })
-        } else {
-            None
-        };
-        let active = link.is_some();
-        json!({
-            "active": active,
-            "link": link,
-            "guest_online": snapshot.guest_online,
-            "state": status.phase.as_str(),
-            "login_url": status.login_url,
-            "error": status.error,
-            "help_url": status.help_url,
-        })
+        self.inner.share_control.info().to_json()
     }
 
     fn update_service<F: FnOnce(&mut ServiceInfo)>(&self, f: F) {
@@ -823,6 +806,28 @@ mod service_tests {
     }
 
     #[test]
+    fn share_info_projects_running_link_and_turns_off_again() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        let (_temp, ctrl) = test_controller_with_fake("share-info", &fake);
+        let port = free_port();
+        let key = "share-info-test-key";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        let off = ctrl.get_state()["share"].clone();
+        assert_eq!(off["active"], false);
+        assert_eq!(off["state"], "off");
+        assert!(off["link"].is_null());
+
+        let on = ctrl.set_share(true)["share"].clone();
+        assert_eq!(on["active"], true);
+        assert_eq!(on["state"], "running");
+        let link = on["link"].as_str().unwrap();
+        assert!(link.starts_with("https://node.tailnet.ts.net/share#t="));
+        assert_eq!(on["guest_online"], false);
+        ctrl.set_share(false);
+    }
+
+    #[test]
     fn share_requires_service_is_volatile_and_ends_with_service_or_shutdown() {
         let temp = TempDir::new("share");
         let config_path = temp.config_path();
@@ -846,6 +851,7 @@ mod service_tests {
         assert_eq!(fake.started_ports(), vec![port]);
         assert!(fake.funnel_enabled());
         assert_eq!(fake.funnel_ports(), vec![port]);
+        assert_eq!(fake.funnel_paths(), vec!["/share"]);
         let link = state["share"]["link"].as_str().unwrap().to_string();
         let prefix = "https://node.tailnet.ts.net/share#t=";
         assert!(link.starts_with(prefix), "unexpected link {link}");
