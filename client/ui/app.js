@@ -75,7 +75,6 @@
   const shareLive = $("shareLive");
   const shareLink = $("shareLink");
   const shareCopyBtn = $("shareCopyBtn");
-  const shareCopied = $("shareCopied");
   const shareGuestDot = $("shareGuestDot");
   const shareGuestStatus = $("shareGuestStatus");
   const shareDisconnectBtn = $("shareDisconnectBtn");
@@ -996,49 +995,34 @@
   shareEndBtn.addEventListener("click", () =>
     runShareAction(() => api.set_share(false))
   );
-  shareCopyBtn.addEventListener("click", async () => {
+  async function runShareLocalAction(action) {
+    if (!api || shareBusy) return;
+    shareLocalError = "";
+    try {
+      await action();
+    } catch (err) {
+      shareLocalError = errText(err);
+    }
+    applyState(state);
+  }
+  shareCopyBtn.addEventListener("click", () => {
     const link = shareLink.textContent || "";
     if (!link) return;
-    await copyText(link, shareCopyBtn, "复制链接");
-    shareCopied.textContent = "已复制";
-    shareCopied.hidden = false;
-    window.setTimeout(() => {
-      shareCopied.hidden = true;
-    }, 1800);
+    runShareLocalAction(() => copyText(link, shareCopyBtn, "复制链接"));
   });
   shareRetryBtn.addEventListener("click", () =>
     runShareAction(() => api.retry_share())
   );
-  shareHelpBtn.addEventListener("click", async () => {
-    if (!api || shareBusy) return;
-    shareLocalError = "";
-    try {
-      await api.open_share_help();
-    } catch (err) {
-      shareLocalError = errText(err);
-    }
-    applyState(state);
-  });
-  shareOpenLoginBtn.addEventListener("click", async () => {
-    if (!api || shareBusy) return;
-    shareLocalError = "";
-    try {
-      await api.open_share_login();
-    } catch (err) {
-      shareLocalError = errText(err);
-    }
-    applyState(state);
-  });
-  shareCopyLoginBtn.addEventListener("click", async () => {
+  shareHelpBtn.addEventListener("click", () =>
+    runShareLocalAction(() => api.open_share_help())
+  );
+  shareOpenLoginBtn.addEventListener("click", () =>
+    runShareLocalAction(() => api.open_share_login())
+  );
+  shareCopyLoginBtn.addEventListener("click", () => {
     const url = shareLoginUrl.textContent || "";
     if (!url) return;
-    shareLocalError = "";
-    try {
-      await copyText(url, shareCopyLoginBtn, "复制链接");
-    } catch (err) {
-      shareLocalError = errText(err);
-    }
-    applyState(state);
+    runShareLocalAction(() => copyText(url, shareCopyLoginBtn, "复制链接"));
   });
 
   function renderDeviceList() {

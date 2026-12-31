@@ -5,11 +5,19 @@ use std::time::Duration;
 
 use rand::distributions::Alphanumeric;
 use rand::Rng;
+use serde_json::{json, Value};
 
 use crate::service::constant_time_eq;
-use crate::tunnel::Tunnel;
+use crate::tunnel::{FunnelError, Tunnel};
 
 pub const SHARE_COOKIE: &str = "tfrock_share_session";
+/// 访客页面与 Funnel 公网挂载共用的路径前缀。
+pub const SHARE_PATH: &str = "/share";
+
+/// 由 Funnel 公网源站与分享票据拼出固定格式的分享链接。
+pub fn share_link(origin: &str, ticket: &str) -> String {
+    format!("{}{SHARE_PATH}#t={ticket}", origin.trim_end_matches('/'))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShareSnapshot {
@@ -46,13 +54,45 @@ impl SharePhase {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ShareStatus {
     pub phase: SharePhase,
     pub login_url: Option<String>,
     pub error: Option<String>,
     pub help_url: Option<String>,
     pub origin: Option<String>,
+}
+
+impl Default for SharePhase {
+    fn default() -> Self {
+        SharePhase::Off
+    }
+}
+
+/// 控制器展示用的分享状态投影与分享链接。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareInfo {
+    pub active: bool,
+    pub link: Option<String>,
+    pub guest_online: bool,
+    pub state: &'static str,
+    pub login_url: Option<String>,
+    pub error: Option<String>,
+    pub help_url: Option<String>,
+}
+
+impl ShareInfo {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "active": self.active,
+            "link": self.link,
+            "guest_online": self.guest_online,
+            "state": self.state,
+            "login_url": self.login_url,
+            "error": self.error,
+            "help_url": self.help_url,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -146,12 +186,55 @@ impl ShareState {
     }
 }
 
+#[derive(Default)]
 struct Lifecycle {
     phase: SharePhase,
     login_url: Option<String>,
     error: Option<String>,
     help_url: Option<String>,
     origin: Option<String>,
+}
+
+impl Lifecycle {
+    fn off() -> Self {
+        Self::default()
+    }
+
+    fn waiting_login(url: String) -> Self {
+        Self {
+            phase: SharePhase::WaitingLogin,
+            login_url: Some(url),
+            ..Self::default()
+        }
+    }
+
+    fn starting() -> Self {
+        Self {
+            phase: SharePhase::Starting,
+            ..Self::default()
+        }
+    }
+
+    fn running(origin: String) -> Self {
+        Self {
+            phase: SharePhase::Running,
+            origin: Some(origin),
+            ..Self::default()
+        }
+    }
+
+    fn error(message: String, help_url: Option<String>) -> Self {
+        Self {
+            phase: SharePhase::Error,
+            error: Some(message),
+            help_url,
+            ..Self::default()
+        }
+    }
+
+    fn funnel_error(error: FunnelError) -> Self {
+        Self::error(error.message, error.help_url)
+    }
 }
 
 struct ControlInner {
@@ -177,13 +260,7 @@ impl ShareControl {
                 tunnel,
                 poll_interval,
                 op: Mutex::new(()),
-                lifecycle: Mutex::new(Lifecycle {
-                    phase: SharePhase::Off,
-                    login_url: None,
-                    error: None,
-                    help_url: None,
-                    origin: None,
-                }),
+                lifecycle: Mutex::new(Lifecycle::off()),
                 cancel: Mutex::new(None),
             }),
         }
@@ -200,20 +277,32 @@ impl ShareControl {
         }
     }
 
-    fn set_phase(
-        &self,
-        phase: SharePhase,
-        login_url: Option<String>,
-        error: Option<String>,
-        help_url: Option<String>,
-        origin: Option<String>,
-    ) {
-        let mut lifecycle = self.inner.lifecycle.lock().unwrap();
-        lifecycle.phase = phase;
-        lifecycle.login_url = login_url;
-        lifecycle.error = error;
-        lifecycle.help_url = help_url;
-        lifecycle.origin = origin;
+    fn replace_lifecycle(&self, next: Lifecycle) {
+        *self.inner.lifecycle.lock().unwrap() = next;
+    }
+
+    /// 当前分享的展示信息：把生命周期状态、公网源站与票据投影成控制器返回的 `share` 对象。
+    pub fn info(&self) -> ShareInfo {
+        let snapshot = self.inner.tickets.snapshot();
+        let status = self.status();
+        let link = if status.phase == SharePhase::Running && snapshot.active {
+            snapshot
+                .ticket
+                .as_deref()
+                .zip(status.origin.as_deref())
+                .map(|(ticket, origin)| share_link(origin, ticket))
+        } else {
+            None
+        };
+        ShareInfo {
+            active: link.is_some(),
+            link,
+            guest_online: snapshot.guest_online,
+            state: status.phase.as_str(),
+            login_url: status.login_url,
+            error: status.error,
+            help_url: status.help_url,
+        }
     }
 
     fn cancel_poll_locked(&self) {
@@ -237,7 +326,7 @@ impl ShareControl {
         }
         match self.inner.tunnel.start_login() {
             Ok(Some(url)) => {
-                self.set_phase(SharePhase::WaitingLogin, Some(url), None, None, None);
+                self.replace_lifecycle(Lifecycle::waiting_login(url));
                 let cancel = Arc::new(AtomicBool::new(false));
                 *self.inner.cancel.lock().unwrap() = Some(cancel.clone());
                 let control = self.clone();
@@ -246,13 +335,8 @@ impl ShareControl {
                     .spawn(move || control.poll_login_until_done(local_port, cancel));
             }
             Ok(None) => self.start_tunnel_locked(local_port),
-            Err(e) => self.set_phase(SharePhase::Error, None, Some(e), None, None),
+            Err(e) => self.replace_lifecycle(Lifecycle::error(e, None)),
         }
-    }
-
-    /// 从错误态或等待登录态重试当前分享。
-    pub fn retry(&self, local_port: u16) {
-        self.enable(local_port);
     }
 
     /// 关闭分享：取消登录轮询、终止隧道实例并作废票据与访客会话。
@@ -262,25 +346,19 @@ impl ShareControl {
         let _ = self.inner.tunnel.disable_funnel();
         let _ = self.inner.tunnel.stop();
         self.inner.tickets.stop();
-        self.set_phase(SharePhase::Off, None, None, None, None);
+        self.replace_lifecycle(Lifecycle::off());
     }
 
     fn set_funnel_error(&self, error: crate::tunnel::FunnelError) {
         self.inner.tickets.stop();
-        self.set_phase(
-            SharePhase::Error,
-            None,
-            Some(error.message),
-            error.help_url,
-            None,
-        );
+        self.replace_lifecycle(Lifecycle::funnel_error(error));
     }
 
     fn start_tunnel_locked(&self, local_port: u16) {
-        self.set_phase(SharePhase::Starting, None, None, None, None);
+        self.replace_lifecycle(Lifecycle::starting());
         if let Err(e) = self.inner.tunnel.start(local_port) {
             self.inner.tickets.stop();
-            self.set_phase(SharePhase::Error, None, Some(e), None, None);
+            self.replace_lifecycle(Lifecycle::error(e, None));
             return;
         }
         if let Err(e) = self.inner.tunnel.enable_funnel(local_port) {
@@ -299,7 +377,7 @@ impl ShareControl {
                     return;
                 }
                 self.inner.tickets.start();
-                self.set_phase(SharePhase::Running, None, None, None, Some(origin));
+                self.replace_lifecycle(Lifecycle::running(origin));
             }
             Err(e) => {
                 let _ = self.inner.tunnel.disable_funnel();
@@ -342,7 +420,7 @@ impl ShareControl {
                         return;
                     }
                     if self.status().phase == SharePhase::WaitingLogin {
-                        self.set_phase(SharePhase::Error, None, Some(e), None, None);
+                        self.replace_lifecycle(Lifecycle::error(e, None));
                     }
                     return;
                 }
@@ -382,6 +460,50 @@ mod tests {
         assert_eq!(state.exchange(&ticket, None), ExchangeOutcome::Busy);
         // 错误票据被拒绝。
         assert_eq!(state.exchange("wrong", None), ExchangeOutcome::Invalid);
+    }
+
+    #[test]
+    fn share_link_uses_guest_path_and_ticket_fragment() {
+        assert_eq!(
+            share_link("https://node.tailnet.ts.net/", "abc123"),
+            "https://node.tailnet.ts.net/share#t=abc123"
+        );
+        assert_eq!(
+            share_link("https://node.tailnet.ts.net", "abc123"),
+            "https://node.tailnet.ts.net/share#t=abc123"
+        );
+    }
+
+    #[test]
+    fn share_info_projects_status_and_running_link() {
+        let tickets = Arc::new(ShareState::new());
+        let tunnel = Arc::new(crate::tunnel::FakeTunnel::default());
+        let control = ShareControl::new(tickets, tunnel, Duration::from_millis(5));
+
+        let info = control.info();
+        assert!(!info.active);
+        assert_eq!(info.state, "off");
+        assert!(info.link.is_none());
+        assert_eq!(info.to_json()["active"], false);
+
+        control.enable(1234);
+        let info = control.info();
+        assert!(info.active);
+        assert_eq!(info.state, "running");
+        assert!(info
+            .link
+            .as_deref()
+            .unwrap()
+            .starts_with("https://node.tailnet.ts.net/share#t="));
+        let json = info.to_json();
+        assert_eq!(json["active"], true);
+        assert!(json["link"].as_str().unwrap().contains("/share#t="));
+
+        control.disable();
+        let info = control.info();
+        assert!(!info.active);
+        assert_eq!(info.state, "off");
+        assert!(info.link.is_none());
     }
 
     #[test]

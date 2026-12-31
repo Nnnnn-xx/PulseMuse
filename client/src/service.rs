@@ -156,14 +156,35 @@ fn api_key_from_headers(headers: &[Header]) -> String {
     String::new()
 }
 
-fn respond(request: Request, code: u16, value: Value) {
-    let body = serde_json::to_string(&value).unwrap_or_else(|_| "{\"ok\":false}".to_string());
-    let header =
-        Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]).unwrap();
-    let response = Response::from_string(body)
+const JSON_CONTENT_TYPE: &str = "application/json; charset=utf-8";
+const HTML_CONTENT_TYPE: &str = "text/html; charset=utf-8";
+
+fn respond_raw(
+    request: Request,
+    code: u16,
+    content_type: &str,
+    body: String,
+    extra_headers: &[(&[u8], &[u8])],
+) {
+    let mut response = Response::from_string(body)
         .with_status_code(code)
-        .with_header(header);
+        .with_header(
+            Header::from_bytes(&b"Content-Type"[..], content_type.as_bytes()).unwrap(),
+        )
+        .with_header(Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap());
+    for (name, value) in extra_headers {
+        response = response.with_header(Header::from_bytes(*name, *value).unwrap());
+    }
     let _ = request.respond(response);
+}
+
+fn respond_json(request: Request, code: u16, value: &Value, extra_headers: &[(&[u8], &[u8])]) {
+    let body = serde_json::to_string(value).unwrap_or_else(|_| "{\"ok\":false}".to_string());
+    respond_raw(request, code, JSON_CONTENT_TYPE, body, extra_headers);
+}
+
+fn respond(request: Request, code: u16, value: Value) {
+    respond_json(request, code, &value, &[]);
 }
 
 fn respond_empty(request: Request, code: u16) {
@@ -172,28 +193,16 @@ fn respond_empty(request: Request, code: u16) {
 }
 
 fn respond_html(request: Request, code: u16, html: &str) {
-    let content_type =
-        Header::from_bytes(&b"Content-Type"[..], &b"text/html; charset=utf-8"[..]).unwrap();
-    let cache = Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap();
-    let response = Response::from_string(html)
-        .with_status_code(code)
-        .with_header(content_type)
-        .with_header(cache);
-    let _ = request.respond(response);
+    respond_raw(request, code, HTML_CONTENT_TYPE, html.to_string(), &[]);
 }
 
 fn respond_with_cookie(request: Request, code: u16, value: Value, cookie: String) {
-    let body = serde_json::to_string(&value).unwrap_or_else(|_| "{\"ok\":false}".into());
-    let content_type =
-        Header::from_bytes(&b"Content-Type"[..], &b"application/json; charset=utf-8"[..]).unwrap();
-    let set_cookie = Header::from_bytes(&b"Set-Cookie"[..], cookie.as_bytes()).unwrap();
-    let cache = Header::from_bytes(&b"Cache-Control"[..], &b"no-store"[..]).unwrap();
-    let response = Response::from_string(body)
-        .with_status_code(code)
-        .with_header(content_type)
-        .with_header(set_cookie)
-        .with_header(cache);
-    let _ = request.respond(response);
+    respond_json(
+        request,
+        code,
+        &value,
+        &[(b"Set-Cookie", cookie.as_bytes())],
+    );
 }
 
 fn share_cookie_from_headers(headers: &[Header]) -> Option<String> {
@@ -248,6 +257,27 @@ enum Route {
     Mcp,
 }
 
+/// 访客只能拿到控制页需要的最小状态：连接、运行状态、模式与当前强度/波形活动。
+fn guest_status_payload(status: Value) -> Value {
+    let mut out = serde_json::Map::new();
+    for key in ["connected", "running", "mode"] {
+        if let Some(value) = status.get(key) {
+            out.insert(key.into(), value.clone());
+        }
+    }
+    let wave = status.get("wave").and_then(Value::as_object).map(|wave| {
+        let mut projected = serde_json::Map::new();
+        for key in ["active", "strength"] {
+            if let Some(value) = wave.get(key) {
+                projected.insert(key.into(), value.clone());
+            }
+        }
+        Value::Object(projected)
+    });
+    out.insert("wave".into(), wave.unwrap_or(Value::Null));
+    Value::Object(out)
+}
+
 fn execute_device_action(request: Request, backend: &dyn ServiceBackend, action: DeviceAction) {
     let device = backend.device();
     if !device.is_connected() {
@@ -259,7 +289,11 @@ fn execute_device_action(request: Request, backend: &dyn ServiceBackend, action:
         return;
     }
     match device.status() {
-        Ok(status) => respond(request, 200, ok_status(status)),
+        Ok(status) => respond(
+            request,
+            200,
+            ok_status(guest_status_payload(status)),
+        ),
         Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
     }
 }
@@ -353,7 +387,7 @@ fn handle_share_api(
 
     match path {
         "/share/api/status" => match backend.device().status() {
-            Ok(status) => respond(request, 200, ok_status(status)),
+            Ok(status) => respond(request, 200, ok_status(guest_status_payload(status))),
             Err(e) => respond(request, 503, json!({"ok": false, "error": e})),
         },
         "/share/api/vibrate" => {
@@ -1379,6 +1413,14 @@ mod tests {
         assert!(body.contains("location.hash"));
         assert!(body.contains("history.replaceState"));
         assert!(body.contains("/share/session"));
+        assert!(body.contains("clearTicketFromHash"));
+        assert!(body.contains("id=\"retryBtn\""));
+        assert!(body.contains("#0b0a0d"), "page should use Noir Rose dark tokens");
+        assert!(body.contains("#b51f55"), "page should use Noir Rose light accent");
+        assert!(!body.contains("电量"));
+        assert!(!body.contains("加热"));
+        assert!(!body.contains("statusBattery"));
+        assert!(!body.contains("statusHeating"));
         assert!(!body.contains(&ticket), "page must not embed the ticket");
 
         let (status, _, body) = exchange(server.port, "wrong-ticket", None);
@@ -1410,11 +1452,26 @@ mod tests {
 
         let (status, _, body) = guest("GET", "/share/api/status", None);
         assert_eq!(status, 200);
-        assert_eq!(parse_json(&body)["connected"], true);
+        let json = parse_json(&body);
+        assert_eq!(json["connected"], true);
+        for forbidden in ["battery", "heating", "sound_on", "capabilities"] {
+            assert!(
+                json.get(forbidden).is_none(),
+                "guest status must not expose {forbidden}: {json}"
+            );
+        }
+        assert!(json.get("wave").is_some());
 
         let (status, _, body) = guest("POST", "/share/api/vibrate", Some(r#"{"level":30}"#));
         assert_eq!(status, 200);
-        assert_eq!(parse_json(&body)["ok"], true);
+        let json = parse_json(&body);
+        assert_eq!(json["ok"], true);
+        for forbidden in ["battery", "heating", "sound_on", "capabilities"] {
+            assert!(
+                json.get(forbidden).is_none(),
+                "guest action response must not expose {forbidden}: {json}"
+            );
+        }
         assert!(server
             .backend
             .calls()

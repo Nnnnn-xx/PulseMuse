@@ -8,8 +8,131 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::share::SHARE_PATH;
+
 const TAILSCALE_DNS_ADMIN_URL: &str = "https://login.tailscale.com/admin/dns";
 const TAILSCALE_ACL_ADMIN_URL: &str = "https://login.tailscale.com/admin/acls";
+
+/// 由状态目录派生独立控制管道名：Windows 用路径哈希命名管道，Unix 用状态目录下的 socket。
+fn control_socket(state_dir: &Path) -> String {
+    #[cfg(windows)]
+    {
+        format!(
+            r"\\.\pipe\pulsemuse-tailscale-{:016x}",
+            stable_path_hash(state_dir)
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        state_dir
+            .join("tailscaled.sock")
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+fn stable_path_hash(state_dir: &Path) -> u64 {
+    let canonical = fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf());
+    let text = canonical.to_string_lossy();
+    #[cfg(windows)]
+    let text = text.to_ascii_lowercase();
+    // FNV-1a 64-bit：固定算法，保证同一状态目录在不同进程/重启间得到相同管道名。
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// Funnel 只挂载访客页面路径，避免把本地 API/MCP 接口暴露到公网。
+fn funnel_enable_args(local_port: u16) -> Vec<String> {
+    vec![
+        "funnel".into(),
+        "--bg".into(),
+        format!("--set-path={SHARE_PATH}"),
+        local_port.to_string(),
+    ]
+}
+
+/// 查询指定 PID 的可执行文件路径；查询失败或无权限时返回 `None`（调用方应拒绝终止该进程）。
+#[cfg(windows)]
+fn probe_process_exe(pid: u32) -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        result.ok()?;
+        if len == 0 {
+            return None;
+        }
+        Some(PathBuf::from(std::ffi::OsString::from_wide(
+            &buf[..len as usize],
+        )))
+    }
+}
+
+#[cfg(unix)]
+fn probe_process_exe(pid: u32) -> Option<PathBuf> {
+    if pid == 0 {
+        return None;
+    }
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(not(any(windows, unix)))]
+fn probe_process_exe(_pid: u32) -> Option<PathBuf> {
+    None
+}
+
+fn executable_matches(actual: &Path, expected: &Path) -> bool {
+    if let (Ok(actual), Ok(expected)) = (fs::canonicalize(actual), fs::canonicalize(expected)) {
+        return actual == expected;
+    }
+    #[cfg(windows)]
+    {
+        actual
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&expected.to_string_lossy())
+    }
+    #[cfg(not(windows))]
+    {
+        actual == expected
+    }
+}
+
+/// 仅当 PID 对应的可执行文件正是随包内置的 tailscaled 时才允许终止，避免重启后 PID 复用误杀。
+fn pid_matches_daemon(
+    pid: u32,
+    expected_daemon: &Path,
+    probe: &dyn Fn(u32) -> Option<PathBuf>,
+) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return false;
+    }
+    match probe(pid) {
+        Some(actual) => executable_matches(&actual, expected_daemon),
+        None => false,
+    }
+}
 
 /// Funnel 操作失败：面向用户的明确原因，必要时附带 Tailscale 管理后台链接。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +232,20 @@ fn classify_funnel_error(detail: &str) -> FunnelError {
             format!("Tailscale 未开启节点 Funnel 属性：{message}"),
             TAILSCALE_ACL_ADMIN_URL,
         );
+    }
+    let path_mount_failed = lower.contains("set-path")
+        || lower.contains("path mount")
+        || (lower.contains("path")
+            && (lower.contains("unsupported")
+                || lower.contains("not supported")
+                || lower.contains("invalid")
+                || lower.contains("reserved")
+                || lower.contains("already in use")
+                || lower.contains("conflict")));
+    if path_mount_failed {
+        return FunnelError::new(format!(
+            "内置 Tailscale 不支持或拒绝了 Funnel 路径挂载 {SHARE_PATH}：{message}"
+        ));
     }
     FunnelError::new(format!("开启 Tailscale Funnel 失败：{message}"))
 }
@@ -250,13 +387,7 @@ pub struct RealTunnel {
 
 impl RealTunnel {
     pub fn new(state_dir: PathBuf) -> Self {
-        #[cfg(windows)]
-        let socket = r"\\.\pipe\pulsemuse-tailscale".to_string();
-        #[cfg(not(windows))]
-        let socket = state_dir
-            .join("tailscaled.sock")
-            .to_string_lossy()
-            .into_owned();
+        let socket = control_socket(&state_dir);
         Self {
             state_dir,
             socket,
@@ -272,6 +403,21 @@ impl RealTunnel {
 
     fn pid_path(&self) -> PathBuf {
         self.state_dir.join("tailscaled.pid")
+    }
+
+    /// 读取残留 pid 文件；只有确认进程仍是随包内置 tailscaled 时才终止，最后总是删除 pid 文件。
+    fn kill_recorded_pid(&self) {
+        let pid_path = self.pid_path();
+        if let Ok(text) = fs::read_to_string(&pid_path) {
+            if let Ok(pid) = text.trim().parse::<u32>() {
+                if let Ok((_, daemon)) = resolve_binaries() {
+                    if pid_matches_daemon(pid, &daemon, &probe_process_exe) {
+                        kill_pid(pid);
+                    }
+                }
+            }
+        }
+        let _ = fs::remove_file(pid_path);
     }
 
     fn mark_logged_in(&self) {
@@ -510,9 +656,10 @@ impl Tunnel for RealTunnel {
             self.mark_logged_in();
         }
         *self.funnel_origin.lock().unwrap() = None;
-        let port = local_port.to_string();
+        let args = funnel_enable_args(local_port);
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
         let out = self
-            .run_cli(&["funnel", "--bg", port.as_str()])
+            .run_cli(&arg_refs)
             .map_err(|e| classify_funnel_error(&e))?;
         let origin = match extract_funnel_origin(&out) {
             Some(origin) => origin,
@@ -546,15 +693,11 @@ impl Tunnel for RealTunnel {
         } else {
             false
         };
-        let pid_path = self.pid_path();
-        if let Ok(text) = fs::read_to_string(&pid_path) {
-            if let Ok(pid) = text.trim().parse::<u32>() {
-                if !handled {
-                    kill_pid(pid);
-                }
-            }
+        if handled {
+            let _ = fs::remove_file(self.pid_path());
+        } else {
+            self.kill_recorded_pid();
         }
-        let _ = fs::remove_file(pid_path);
         Ok(())
     }
 
@@ -564,13 +707,7 @@ impl Tunnel for RealTunnel {
         if self.status_json().is_ok() {
             let _ = self.run_cli(&["funnel", "reset"]);
         }
-        let pid_path = self.pid_path();
-        if let Ok(text) = fs::read_to_string(&pid_path) {
-            if let Ok(pid) = text.trim().parse::<u32>() {
-                kill_pid(pid);
-            }
-        }
-        let _ = fs::remove_file(pid_path);
+        self.kill_recorded_pid();
         Ok(())
     }
 }
@@ -629,6 +766,11 @@ mod tests {
             extract_funnel_origin(status_output).as_deref(),
             Some("https://my-device.tailnet.ts.net")
         );
+        let path_output = "Available on the internet:\n\nhttps://my-device.tailnet-name.ts.net/share\n|-- proxy http://127.0.0.1:3000\n";
+        assert_eq!(
+            extract_funnel_origin(path_output).as_deref(),
+            Some("https://my-device.tailnet-name.ts.net")
+        );
         assert_eq!(
             normalize_funnel_origin("https://my-device.tailnet.ts.net:443/path").as_deref(),
             None,
@@ -668,6 +810,78 @@ mod tests {
         assert!(generic.message.contains("connect to tailscaled failed"));
         assert_eq!(generic.help_url, None);
     }
+
+    #[test]
+    fn control_socket_is_isolated_per_state_dir() {
+        let a = temp_dir("socket-a");
+        let b = temp_dir("socket-b");
+        let socket_a = control_socket(&a);
+        assert_eq!(socket_a, control_socket(&a));
+        assert_ne!(socket_a, control_socket(&b));
+        #[cfg(windows)]
+        {
+            assert!(socket_a.starts_with(r"\\.\pipe\pulsemuse-tailscale-"));
+            assert_ne!(socket_a, r"\\.\pipe\pulsemuse-tailscale");
+            assert!(socket_a.len() > r"\\.\pipe\pulsemuse-tailscale-".len());
+        }
+        let _ = fs::remove_dir_all(&a);
+        let _ = fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn funnel_only_mounts_guest_share_path() {
+        assert_eq!(SHARE_PATH, "/share");
+        assert_eq!(
+            funnel_enable_args(8765),
+            vec![
+                "funnel".to_string(),
+                "--bg".to_string(),
+                format!("--set-path={SHARE_PATH}"),
+                "8765".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn classifies_funnel_path_mount_failures() {
+        for detail in [
+            "flag provided but not defined: -set-path",
+            "funnel path /share mount is not supported by this version",
+            "invalid path: conflict with existing handler",
+        ] {
+            let err = classify_funnel_error(detail);
+            assert!(err.message.contains("/share"), "{}", err.message);
+            assert_eq!(err.help_url, None);
+        }
+    }
+
+    #[test]
+    fn pid_verification_only_accepts_expected_bundled_daemon() {
+        let expected = PathBuf::from(r"C:\Program Files\PulseMuse\tailscaled.exe");
+        let other = PathBuf::from(r"C:\Windows\System32\notepad.exe");
+        let probe_expected = |_pid: u32| Some(expected.clone());
+        let probe_other = |_pid: u32| Some(other.clone());
+        let probe_none = |_pid: u32| None;
+        assert!(pid_matches_daemon(4242, &expected, &probe_expected));
+        assert!(!pid_matches_daemon(4242, &expected, &probe_other));
+        assert!(!pid_matches_daemon(4242, &expected, &probe_none));
+        assert!(!pid_matches_daemon(0, &expected, &probe_expected));
+        assert!(!pid_matches_daemon(
+            std::process::id(),
+            &expected,
+            &probe_expected
+        ));
+    }
+
+    #[test]
+    fn cleanup_removes_stale_pid_file_when_process_is_not_verified() {
+        let dir = temp_dir("stale-pid");
+        let tunnel = RealTunnel::new(dir.clone());
+        fs::write(tunnel.pid_path(), "4000000000").unwrap();
+        tunnel.cleanup_orphan().unwrap();
+        assert!(!tunnel.pid_path().exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 /// 测试用可替换隧道实现：记录生命周期调用并按需模拟登录/启动/失败/残留。
@@ -694,6 +908,7 @@ struct FakeState {
     funnel_enable_calls: u32,
     funnel_disable_calls: u32,
     funnel_ports: Vec<u16>,
+    funnel_paths: Vec<String>,
     stop_calls: u32,
     cleanup_calls: u32,
     orphan_running: bool,
@@ -720,6 +935,7 @@ impl Default for FakeTunnel {
                 funnel_enable_calls: 0,
                 funnel_disable_calls: 0,
                 funnel_ports: Vec::new(),
+                funnel_paths: Vec::new(),
                 stop_calls: 0,
                 cleanup_calls: 0,
                 orphan_running: false,
@@ -786,6 +1002,10 @@ impl FakeTunnel {
 
     pub fn funnel_ports(&self) -> Vec<u16> {
         self.inner.lock().unwrap().funnel_ports.clone()
+    }
+
+    pub fn funnel_paths(&self) -> Vec<String> {
+        self.inner.lock().unwrap().funnel_paths.clone()
     }
 
     pub fn funnel_enable_calls(&self) -> u32 {
@@ -883,6 +1103,7 @@ impl Tunnel for FakeTunnel {
             return Err(err);
         }
         state.funnel_ports.push(local_port);
+        state.funnel_paths.push(SHARE_PATH.to_string());
         state.funnel_enabled = true;
         Ok(())
     }
