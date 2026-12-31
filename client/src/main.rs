@@ -3,9 +3,14 @@
 mod controller;
 mod devices;
 mod events;
+mod mcp;
 mod platform;
 mod secret;
+mod service;
+mod share;
+mod share_gate;
 mod sound;
+mod tunnel;
 
 use std::sync::{Arc, Mutex};
 
@@ -107,14 +112,50 @@ fn stop_wave(controller: State<'_, Controller>) -> Value {
 }
 
 #[tauri::command]
-fn set_service(
+async fn set_service(
     controller: State<'_, Controller>,
     enabled: bool,
     port: Option<i64>,
     api_key: Option<String>,
     listen: Option<String>,
-) -> Value {
-    controller.set_service(enabled, port, api_key, listen)
+) -> Result<Value, String> {
+    let controller = controller.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        controller.set_service(enabled, port, api_key, listen)
+    })
+    .await
+    .map_err(|e| format!("接口服务操作失败：{e}"))
+}
+
+#[tauri::command]
+async fn set_share(controller: State<'_, Controller>, enabled: bool) -> Result<Value, String> {
+    let controller = controller.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || controller.set_share(enabled))
+        .await
+        .map_err(|e| format!("分享操作失败：{e}"))
+}
+
+#[tauri::command]
+async fn retry_share(controller: State<'_, Controller>) -> Result<Value, String> {
+    let controller = controller.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || controller.retry_share())
+        .await
+        .map_err(|e| format!("分享操作失败：{e}"))
+}
+
+#[tauri::command]
+fn open_share_login(controller: State<'_, Controller>) -> Result<(), String> {
+    controller.open_share_login()
+}
+
+#[tauri::command]
+fn open_share_help(controller: State<'_, Controller>) -> Result<(), String> {
+    controller.open_share_help()
+}
+
+#[tauri::command]
+fn disconnect_guest(controller: State<'_, Controller>) -> Value {
+    controller.disconnect_guest()
 }
 
 #[tauri::command]
@@ -789,6 +830,11 @@ fn main() {
             start_wave,
             stop_wave,
             set_service,
+            set_share,
+            retry_share,
+            open_share_login,
+            open_share_help,
+            disconnect_guest,
             ai_get_state,
             ai_provider_save,
             ai_provider_delete,
@@ -855,10 +901,17 @@ fn main() {
             sync_download
         ])
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if should_shutdown_on_window_close(window.label()) {
                     if let Some(ctrl) = window.try_state::<Controller>() {
-                        ctrl.shutdown();
+                        api.prevent_close();
+                        let _ = window.hide();
+                        let ctrl = ctrl.inner().clone();
+                        let window = window.clone();
+                        std::thread::spawn(move || {
+                            ctrl.shutdown();
+                            let _ = window.destroy();
+                        });
                     }
                 }
             }

@@ -573,3 +573,15 @@ fn core_public_api_exposes_pure_helpers() {
     assert!(prompt.contains("你是测试角色。"));
     assert_eq!(pulsemuse_core::memory::tables().len(), 9);
 }
+
+#[test]
+fn vibration_durations_are_bounded_to_prevent_worker_panic() {
+    let huge = serde_json::json!({"strength": 30, "seconds": 1e30});
+    assert!(pulsemuse_core::wave::parse_steps(&huge).is_err());
+    let ok = serde_json::json!({"strength": 30, "seconds": 3600});
+    assert!(pulsemuse_core::wave::parse_steps(&ok).is_ok());
+    let huge_vibrate = serde_json::json!({"level": 30, "seconds": 1e30});
+    assert!(pulsemuse_core::tools::parse_vibrate_args(&huge_vibrate).is_err());
+    let ok_vibrate = serde_json::json!({"level": 30, "seconds": 3600});
+    assert!(pulsemuse_core::tools::parse_vibrate_args(&ok_vibrate).is_ok());
+}

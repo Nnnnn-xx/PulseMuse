@@ -200,7 +200,7 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
     let connected = control.snapshot();
     assert_eq!(connected.phase, "connected");
     assert_eq!(connected.battery, Some(80));
-    assert_eq!(connected.running, Some(true));
+    assert_eq!(connected.running, Some(false));
     assert_eq!(connected.selected_address.as_deref(), Some("AA:BB:CC:DD:EE:FF"));
 
     control.set_intensity(50).unwrap();
@@ -216,7 +216,7 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
     assert_eq!(control.snapshot().running, Some(false));
 
     control.stop().unwrap();
-    wait_until(|| transport.stop_calls.load(Ordering::SeqCst) == 1);
+    wait_until(|| transport.stop_calls.load(Ordering::SeqCst) >= 2);
     wait_until(|| control.snapshot().running == Some(false));
 
     control.shutdown();

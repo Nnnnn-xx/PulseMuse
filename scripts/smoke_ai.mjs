@@ -866,8 +866,7 @@ async function runPhase1(ctx) {
     return {
       min: slider.min, max: slider.max, value: slider.value, disabled: slider.disabled,
       levelText: document.getElementById('levelValue').textContent,
-      applyDisabled: document.getElementById('applyBtn').disabled,
-      stopDisabled: document.getElementById('stopBtn').disabled,
+      dashStopDisabled: document.getElementById('dashStopBtn').disabled,
       heatDisabled: document.getElementById('heatToggle').disabled,
       modeCount: modeBtns.length,
       modeLabels: modeBtns.map((b) => b.textContent.trim()),
@@ -879,7 +878,7 @@ async function runPhase1(ctx) {
   eq(basicInfo.max, "100", "level slider max");
   eq(basicInfo.value, "40", "level slider default value");
   eq(basicInfo.levelText, "40 / 100", "level output text");
-  assert(basicInfo.disabled && basicInfo.applyDisabled && basicInfo.stopDisabled && basicInfo.heatDisabled, "basic controls disabled while disconnected");
+  assert(basicInfo.disabled && basicInfo.dashStopDisabled && basicInfo.heatDisabled, "basic controls disabled while disconnected");
   eq(basicInfo.modeCount, 10, "10 preset mode buttons");
   eq(basicInfo.modeLabels.join(","), "1,2,3,4,5,6,7,8,9,10", "mode button labels");
   assert(basicInfo.modesDisabled, "preset mode buttons disabled while disconnected");

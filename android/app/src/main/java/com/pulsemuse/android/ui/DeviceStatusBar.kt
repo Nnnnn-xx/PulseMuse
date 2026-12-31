@@ -89,7 +89,21 @@ data class DeviceHudView(
     val durationText: String,
 )
 
-fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
+fun presetModeLabel(mode: Int?): String =
+    if (mode != null && mode in 1..10) "模式 $mode" else "待机"
+
+fun currentControlModeLabel(state: ControlUiState, dragRunning: Boolean = false): String {
+    if (state.soundOn) return "共鸣"
+    if (state.wave.active) return "序列"
+    if (dragRunning) return "指滑"
+    if (state.running == true) {
+        val mode = state.mode
+        return if (mode != null && mode in 1..10) presetModeLabel(mode) else "手动"
+    }
+    return "待机"
+}
+
+fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): DeviceHudView {
     if (state.soundOn) {
         val level = (state.soundLevel * 2).coerceIn(0, 100)
         val active = state.soundRunning || state.soundLevel > 0
@@ -97,7 +111,7 @@ fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
             active = active,
             strength = level,
             countdown = if (active) "∞" else "--",
-            mode = "声音共鸣",
+            mode = "共鸣",
             loop = "关",
             durationText = if (active) "持续" else "--",
         )
@@ -113,18 +127,17 @@ fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
             active = true,
             strength = strength,
             countdown = duration,
-            mode = "波形",
+            mode = "序列",
             loop = if (state.wave.looping) "开" else "关",
             durationText = duration,
         )
     }
-    val presetMode = state.mode?.let { "预设 $it" }
     if (state.running == true) {
         return DeviceHudView(
             active = true,
             strength = state.intensity.coerceIn(0, 100),
             countdown = "∞",
-            mode = presetMode ?: "手动",
+            mode = currentControlModeLabel(state, dragRunning),
             loop = "关",
             durationText = "持续",
         )
@@ -133,7 +146,7 @@ fun deriveDeviceHudView(state: ControlUiState): DeviceHudView {
         active = false,
         strength = state.intensity.coerceIn(0, 100),
         countdown = "--",
-        mode = presetMode ?: "待机",
+        mode = if (dragRunning) "指滑" else "待机",
         loop = "关",
         durationText = "--",
     )

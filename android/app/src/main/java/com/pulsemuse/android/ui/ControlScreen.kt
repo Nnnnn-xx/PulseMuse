@@ -1,6 +1,7 @@
 package com.pulsemuse.android.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,15 +42,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -65,6 +72,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -107,6 +116,7 @@ private enum class ControlTab(val label: String, val tag: String) {
     Intensity("强度", "control-tab-intensity"),
     Wave("序列", "control-tab-wave"),
     Sound("声音共鸣", "control-tab-sound"),
+    Drag("指滑遥控", "control-tab-drag"),
 }
 
 @Composable
@@ -195,11 +205,14 @@ private fun ControlDashboardStat(
 private fun ControlDashboardCard(
     controller: DeviceController,
     history: WaveHistory,
+    outputActive: Boolean,
+    dragRunning: Boolean,
+    onStart: () -> Unit,
     onDisconnect: () -> Unit,
     onStop: () -> Unit,
 ) {
     val device = controller.state
-    val view = deriveDeviceHudView(device)
+    val view = deriveDeviceHudView(device, dragRunning)
     val colors = pulseColors
     PulseCard(modifier = Modifier.fillMaxWidth().testTag("control-dashboard")) {
         Column(
@@ -246,12 +259,31 @@ private fun ControlDashboardCard(
                     )
                 }
             }
-            Text(
-                "状态：${phaseLabel(device.phase)}",
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.muted,
-                modifier = Modifier.testTag("connection-status"),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    "状态：${phaseLabel(device.phase)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted,
+                    modifier = Modifier.weight(1f).testTag("connection-status"),
+                )
+                Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                Switch(
+                    checked = device.heating == true,
+                    onCheckedChange = { controller.setHeat(it) },
+                    enabled = device.connected,
+                    modifier = Modifier.testTag("heat-switch"),
+                )
+                Text(
+                    if (device.heating == true) "开" else "关",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.muted,
+                    modifier = Modifier.testTag("heat-value"),
+                )
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -306,10 +338,10 @@ private fun ControlDashboardCard(
             ) {
                 PulseOutlinedButton(
                     modifier = Modifier.weight(1f).testTag("dashboard-stop"),
-                    enabled = view.active,
-                    onClick = onStop,
+                    enabled = device.connected,
+                    onClick = { if (outputActive) onStop() else onStart() },
                 ) {
-                    Text("停止")
+                    Text(if (outputActive) "停止" else "启动")
                 }
                 PulseButton(
                     modifier = Modifier.weight(1f).testTag("dashboard-disconnect"),
@@ -433,6 +465,32 @@ fun ControlScreen(
     ) {
         Text("控制", style = MaterialTheme.typography.headlineMedium)
 
+        val scope = rememberCoroutineScope()
+        var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
+        var liveSync by remember { mutableStateOf(false) }
+        var sliderJob by remember { mutableStateOf<Job?>(null) }
+        var dragRunning by remember { mutableStateOf(false) }
+        var strengthText by remember { mutableStateOf("30") }
+        var secondsText by remember { mutableStateOf("5") }
+        val active = state.running == true || state.wave.active || state.soundOn || dragRunning
+        fun cancelSliderSync() {
+            sliderJob?.cancel()
+            sliderJob = null
+        }
+        fun stopOutput() {
+            cancelSliderSync()
+            liveSync = false
+            dragRunning = false
+            onStop()
+        }
+        LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
+        LaunchedEffect(active, state.connected) {
+            if (!active || !state.connected) {
+                cancelSliderSync()
+                liveSync = false
+            }
+        }
+
         if (!permissions.granted) {
             PulseCard(modifier = Modifier.fillMaxWidth().testTag("permission-explanation")) {
                 Column(
@@ -474,8 +532,15 @@ fun ControlScreen(
             ControlDashboardCard(
                 controller = controller,
                 history = waveHistory,
+                outputActive = active,
+                dragRunning = dragRunning,
+                onStart = {
+                    cancelSliderSync()
+                    liveSync = true
+                    controller.setIntensity(pendingIntensity.roundToInt())
+                },
                 onDisconnect = { controller.disconnect() },
-                onStop = onStop,
+                onStop = { stopOutput() },
             )
         } else PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -589,10 +654,11 @@ fun ControlScreen(
             selected = activeTab,
             running = setOfNotNull(
                 ControlTab.Intensity.takeIf {
-                    state.running == true && !state.wave.active && !state.soundOn
+                    state.running == true && !state.wave.active && !state.soundOn && !dragRunning
                 },
                 ControlTab.Wave.takeIf { state.wave.active },
                 ControlTab.Sound.takeIf { state.soundOn },
+                ControlTab.Drag.takeIf { dragRunning },
             ),
             onSelect = { activeTab = it },
         )
@@ -606,67 +672,23 @@ fun ControlScreen(
             )
         }
 
-        val active = state.running == true || state.wave.active
-        val scope = rememberCoroutineScope()
-        var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
-        var liveSync by remember { mutableStateOf(false) }
-        var sliderJob by remember { mutableStateOf<Job?>(null) }
-        var strengthText by remember { mutableStateOf("30") }
-        var secondsText by remember { mutableStateOf("5") }
-        fun cancelSliderSync() {
-            sliderJob?.cancel()
-            sliderJob = null
-        }
-        LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
-        LaunchedEffect(active, state.connected) {
-            if (!active || !state.connected) {
-                cancelSliderSync()
-                liveSync = false
-            }
-        }
         if (activeTab == ControlTab.Intensity) {
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "当前强度",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            "强度 ${pendingIntensity.roundToInt()} / 100",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            modifier = Modifier.testTag("intensity-value"),
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                        Switch(
-                            checked = state.heating == true,
-                            onCheckedChange = {
-                                cancelSliderSync()
-                                controller.setHeat(it)
-                            },
-                            enabled = state.connected,
-                            modifier = Modifier.testTag("heat-switch"),
-                        )
-                        Text(
-                            if (state.heating == true) "开" else "关",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            modifier = Modifier.testTag("heat-value"),
-                        )
-                    }
+                Column {
+                    Text(
+                        "当前强度",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        "强度 ${pendingIntensity.roundToInt()} / 100",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("intensity-value"),
+                    )
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -698,34 +720,6 @@ fun ControlScreen(
                         modifier = Modifier.weight(1f).testTag("intensity-slider"),
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PulseButton(
-                        modifier = Modifier.weight(1f).testTag("apply-intensity"),
-                        enabled = state.connected && !active,
-                        onClick = {
-                            cancelSliderSync()
-                            liveSync = true
-                            controller.setIntensity(pendingIntensity.roundToInt())
-                        },
-                    ) {
-                        Text("启动")
-                    }
-                    PulseOutlinedButton(
-                        modifier = Modifier.weight(1f).testTag("stop-button"),
-                        enabled = state.connected && active,
-                        onClick = {
-                            cancelSliderSync()
-                            liveSync = false
-                            onStop()
-                        },
-                    ) {
-                        Text("停止")
-                    }
-                }
             }
         }
 
@@ -736,7 +730,7 @@ fun ControlScreen(
             ) {
                 Text("预设模式", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "当前模式：${state.mode ?: "-"}",
+                    "当前模式：${currentControlModeLabel(state, dragRunning)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted,
                     modifier = Modifier.testTag("mode-value"),
@@ -752,6 +746,7 @@ fun ControlScreen(
                                 highlighted = state.mode == mode,
                                 onClick = {
                                     cancelSliderSync()
+                                    liveSync = false
                                     controller.setMode(mode)
                                 },
                             ) {
@@ -956,6 +951,189 @@ fun ControlScreen(
                 }
             }
         }
+        }
+
+        if (activeTab == ControlTab.Drag) {
+            DragControlCard(
+                controller = controller,
+                enabled = state.connected && !state.soundOn && !state.wave.active,
+                onRunningChange = { running ->
+                    dragRunning = running
+                    if (running) {
+                        cancelSliderSync()
+                        liveSync = false
+                    }
+                },
+                onStop = { stopOutput() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DragControlCard(
+    controller: DeviceController,
+    enabled: Boolean,
+    onRunningChange: (Boolean) -> Unit,
+    onStop: () -> Unit,
+) {
+    val colors = pulseColors
+    var dragging by remember { mutableStateOf(false) }
+    var value by remember { mutableFloatStateOf(0f) }
+    var lastSend by remember { mutableLongStateOf(0L) }
+    var lastSample by remember { mutableLongStateOf(0L) }
+    var frameMs by remember { mutableLongStateOf(0L) }
+    val samples = remember { mutableStateListOf<Pair<Long, Float>>() }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            withFrameNanos { frameMs = it / 1_000_000L }
+            val now = frameMs
+            if (dragging && now - lastSample >= 50) {
+                samples.add(now to value)
+                lastSample = now
+            }
+            while (samples.isNotEmpty() && samples.first().first < now - 7000L) {
+                samples.removeAt(0)
+            }
+            delay(16)
+        }
+    }
+
+    fun finishDrag() {
+        if (!dragging) return
+        dragging = false
+        samples.add(frameMs to 0f)
+        onRunningChange(false)
+        onStop()
+    }
+
+    PulseCard(modifier = Modifier.fillMaxWidth().testTag("drag-card")) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "指滑遥控",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    "${value.roundToInt()} / 100",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontFamily = FontFamily.Serif,
+                    color = colors.accent,
+                    modifier = Modifier.testTag("drag-value"),
+                )
+            }
+            Text(
+                "在画布上上下滑动控制强度，越靠上强度越高，左右滑动不影响；松手停止。",
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.muted,
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(280.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.surface2)
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .testTag("drag-pad")
+                    .pointerInput(enabled) {
+                        if (!enabled) return@pointerInput
+                        var y = 0f
+                        fun levelAt(py: Float): Float =
+                            (1f - py / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f) * 100f
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                y = offset.y
+                                dragging = true
+                                value = levelAt(y)
+                                lastSend = frameMs
+                                samples.add(frameMs to value)
+                                controller.setIntensity(value.roundToInt())
+                                onRunningChange(true)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                if (!dragging) return@detectDragGestures
+                                y += dragAmount.y
+                                value = levelAt(y)
+                                val now = frameMs
+                                if (now - lastSample >= 40) {
+                                    samples.add(now to value)
+                                    lastSample = now
+                                }
+                                if (now - lastSend >= 70) {
+                                    lastSend = now
+                                    controller.setIntensity(value.roundToInt())
+                                }
+                            },
+                            onDragEnd = { finishDrag() },
+                            onDragCancel = { finishDrag() },
+                        )
+                    },
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val accent = colors.accent
+                    val border = colors.border
+                    val padL = 12.dp.toPx()
+                    val padR = 12.dp.toPx()
+                    val padT = 14.dp.toPx()
+                    val padB = 22.dp.toPx()
+                    val plotW = max(1f, size.width - padL - padR)
+                    val plotH = max(1f, size.height - padT - padB)
+                    for (i in 1..3) {
+                        val gy = padT + plotH * i / 4f
+                        drawLine(border, Offset(padL, gy), Offset(padL + plotW, gy), strokeWidth = 1f)
+                    }
+                    val now = frameMs
+                    val cutoff = now - 6000L
+                    val points = samples
+                        .filter { it.first >= cutoff }
+                        .map { (t, level) ->
+                            Offset(
+                                padL + ((t - cutoff) / 6000f) * plotW,
+                                padT + plotH - (level / 100f) * plotH,
+                            )
+                        }
+                    val currentX = padL + plotW
+                    val currentY = padT + plotH - (value / 100f) * plotH
+                    val all = if (dragging && (points.isEmpty() || points.last().x < currentX - 1f)) {
+                        points + Offset(currentX, currentY)
+                    } else points
+                    if (all.isNotEmpty()) {
+                        val line = Path().apply {
+                            moveTo(all.first().x, all.first().y)
+                            for (i in 1 until all.size) lineTo(all[i].x, all[i].y)
+                        }
+                        val fill = Path().apply {
+                            addPath(line)
+                            lineTo(all.last().x, padT + plotH)
+                            lineTo(all.first().x, padT + plotH)
+                            close()
+                        }
+                        drawPath(fill, accent.copy(alpha = if (dragging) 0.2f else 0.08f))
+                        drawPath(line, accent, style = Stroke(width = if (dragging) 2.dp.toPx() else 1.4.dp.toPx()))
+                    }
+                    if (dragging) {
+                        drawCircle(accent, radius = 3.5.dp.toPx(), center = Offset(currentX, currentY))
+                    }
+                }
+                if (samples.isEmpty() && !dragging) {
+                    Text(
+                        if (enabled) "按住并上下滑动" else "连接设备后可用",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.muted,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+            }
         }
     }
 }

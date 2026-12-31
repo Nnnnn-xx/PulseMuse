@@ -227,6 +227,12 @@ pub fn parse_vibrate_args_with_limits(
                         limits.min_seconds
                     )
                 })?;
+            if value > crate::wave::MAX_STEP_SECONDS {
+                return Err(format!(
+                    "vibrate 的 seconds 不能超过 {}",
+                    crate::wave::MAX_STEP_SECONDS
+                ));
+            }
             Some(value)
         }
         Some(_) => {

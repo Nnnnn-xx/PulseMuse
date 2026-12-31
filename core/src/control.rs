@@ -21,6 +21,74 @@ use crate::wave::{self, WaveInfo, WaveSequencer, WaveStep};
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const SCAN_TIMEOUT_SECS: u64 = 20;
 
+pub fn preset_mode_name(mode: u8) -> String {
+    match mode {
+        1..=10 => format!("模式 {}", mode),
+        _ => "待机".to_string(),
+    }
+}
+
+/// 按当前实际控制功能推导展示用模式名；待机时返回“待机”，不暴露设备的模式 0。
+fn control_mode_label(
+    sound_on: bool,
+    wave: &WaveInfo,
+    running: Option<bool>,
+    mode: Option<u8>,
+) -> String {
+    if sound_on {
+        "共鸣".into()
+    } else if wave.active {
+        "序列".into()
+    } else if running == Some(true) {
+        match mode {
+            Some(mode @ 1..=10) => preset_mode_name(mode),
+            _ => "手动".into(),
+        }
+    } else {
+        "待机".into()
+    }
+}
+
+#[cfg(test)]
+mod mode_label_tests {
+    use super::*;
+
+    #[test]
+    fn labels_follow_active_control_function_and_never_show_mode_zero() {
+        let idle_wave = WaveInfo::default();
+        assert_eq!(preset_mode_name(1), "模式 1");
+        assert_eq!(preset_mode_name(10), "模式 10");
+        assert_eq!(
+            control_mode_label(false, &idle_wave, Some(false), Some(0)),
+            "待机"
+        );
+        assert_eq!(
+            control_mode_label(false, &idle_wave, Some(true), Some(0)),
+            "手动"
+        );
+        assert_eq!(
+            control_mode_label(false, &idle_wave, Some(true), Some(3)),
+            "模式 3"
+        );
+        assert_eq!(
+            control_mode_label(false, &idle_wave, Some(true), None),
+            "手动"
+        );
+        assert_eq!(
+            control_mode_label(true, &idle_wave, Some(false), None),
+            "共鸣"
+        );
+        let wave = WaveInfo {
+            active: true,
+            ..WaveInfo::default()
+        };
+        assert_eq!(
+            control_mode_label(false, &wave, Some(true), Some(2)),
+            "序列"
+        );
+    }
+}
+
 struct ControlState {
     phase: String,
     error: Option<String>,
@@ -220,6 +288,12 @@ impl ControlCore {
     pub fn get_state(&self) -> Value {
         let snap = self.snapshot();
         let sound = self.inner.sound.snapshot();
+        let mode_label = control_mode_label(
+            snap.sound_on,
+            &snap.wave,
+            snap.running,
+            snap.mode,
+        );
         json!({
             "phase": snap.phase,
             "error": snap.error,
@@ -227,6 +301,7 @@ impl ControlCore {
             "running": snap.running,
             "intensity": snap.intensity,
             "mode": snap.mode,
+            "mode_label": mode_label,
             "heating": snap.heating,
             "wave": snap.wave,
             "selected_device": self.selected_device(),
@@ -306,6 +381,7 @@ impl ControlCore {
 
     pub fn set_heat(&self, on: bool) -> Result<Value, String> {
         if self.is_connected() {
+            self.inner.shared.state.lock().unwrap().heating = Some(on);
             self.send(ControlCommand::SetHeat(on));
         }
         Ok(self.get_state())
@@ -424,11 +500,13 @@ impl ControlCore {
             return Err("设备未连接".into());
         }
         let sound_on = self.inner.shared.sound_on.load(Ordering::SeqCst);
+        let mode_label = control_mode_label(sound_on, &st.wave, st.running, st.mode);
         Ok(json!({
             "connected": true,
             "battery": st.battery,
             "running": st.running,
             "mode": st.mode,
+            "mode_label": mode_label,
             "heating": st.heating,
             "wave": st.wave.clone(),
             "sound_on": sound_on,
@@ -586,8 +664,11 @@ impl ControlMachine {
             if status.state.is_some() {
                 st.running = Some(status.state == Some(1));
             }
-            if status.mode.is_some() && !st.suppress_preset_mode {
-                st.mode = status.mode;
+            if let Some(mode) = status.mode {
+                if !st.suppress_preset_mode {
+                    // 设备的 0 表示无预设/待机，不应当作为“模式 0”暴露。
+                    st.mode = if (1..=10).contains(&mode) { Some(mode) } else { None };
+                }
             }
             st.heating = status.heating;
         });
@@ -620,12 +701,20 @@ impl ControlMachine {
                 self.last_sent = None;
                 self.disconnect_strikes = 0;
                 self.last_connection_check = Instant::now();
+                // 连接后先停一次并在状态里归零，避免设备残留的运行状态被当成“已启动”。
+                if let Some(link) = self.link.as_mut() {
+                    let _ = link.stop().await;
+                }
                 if let Some(status) = status {
                     self.apply_status(&status);
                 }
                 self.update_state(|st| {
                     st.phase = "connected".into();
                     st.error = None;
+                    st.running = Some(false);
+                    st.intensity = Some(0);
+                    st.mode = None;
+                    st.suppress_preset_mode = false;
                 });
                 self.sync_foreground_service();
                 true

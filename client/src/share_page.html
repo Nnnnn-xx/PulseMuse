@@ -1,0 +1,1171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>访客控制 · PulseMuse</title>
+<style nonce="__CSP_NONCE__">
+  :root {
+    color-scheme: light dark;
+    --bg: #ffffff;
+    --surface: #ffffff;
+    --surface-2: #f6f4f7;
+    --surface-3: #ece8ef;
+    --border: #ebe6ee;
+    --border-soft: #f2eef4;
+    --border-strong: #d2cad8;
+    --fg: #151217;
+    --muted: #6f6878;
+    --accent: #b51f55;
+    --accent-hover: #991844;
+    --accent-soft: rgba(181, 31, 85, 0.08);
+    --accent-border: rgba(181, 31, 85, 0.28);
+    --accent-ring: rgba(181, 31, 85, 0.2);
+    --on-accent: #ffffff;
+    --ok: #2e7d5b;
+    --ok-soft: rgba(46, 125, 91, 0.1);
+    --ok-border: rgba(46, 125, 91, 0.3);
+    --ok-ink: #256349;
+    --warn: #a66a12;
+    --err: #c0392b;
+    --err-soft: rgba(192, 57, 43, 0.08);
+    --err-border: rgba(192, 57, 43, 0.3);
+    --err-ink: #9c2f24;
+    --track: #efe9f1;
+    --glow: rgba(181, 31, 85, 0.26);
+    --shadow: 0 1px 2px rgba(21, 18, 23, 0.04), 0 8px 24px rgba(21, 18, 23, 0.04);
+    --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI",
+      "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
+    --font-display: Georgia, "Noto Serif SC", "Source Han Serif SC", "Times New Roman", serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0a0d;
+      --surface: #141217;
+      --surface-2: #1c1920;
+      --surface-3: #26222c;
+      --border: #2b2632;
+      --border-soft: #1f1b24;
+      --border-strong: #443d4e;
+      --fg: #f6f2f8;
+      --muted: #a79fb0;
+      --accent: #d59cb5;
+      --accent-hover: #e0adc3;
+      --accent-soft: rgba(213, 156, 181, 0.16);
+      --accent-border: rgba(213, 156, 181, 0.4);
+      --accent-ring: rgba(213, 156, 181, 0.28);
+      --on-accent: #1a0610;
+      --ok: #7fd1a8;
+      --ok-soft: rgba(127, 209, 168, 0.14);
+      --ok-border: rgba(127, 209, 168, 0.35);
+      --ok-ink: #a4e0c3;
+      --warn: #f0c36a;
+      --err: #ff6b6b;
+      --err-soft: rgba(255, 107, 107, 0.14);
+      --err-border: rgba(255, 107, 107, 0.4);
+      --err-ink: #ffa3a3;
+      --track: #2c2632;
+      --glow: rgba(213, 156, 181, 0.36);
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  :focus-visible {
+    outline: 3px solid var(--accent-ring);
+    outline-offset: 2px;
+  }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    display: flex;
+    justify-content: center;
+    padding: 20px 16px 36px;
+  }
+  main { width: min(520px, 100%); display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; padding: 4px 2px; }
+  .eyebrow { margin: 0 0 4px; color: var(--muted); font-size: 12px; letter-spacing: 0.08em; }
+  h1 { margin: 0; font-size: 24px; letter-spacing: -0.01em; }
+  .badge {
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 12px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .badge[data-tone="ok"] { color: var(--ok); border-color: var(--ok-border); background: var(--ok-soft); }
+  .badge[data-tone="warn"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+  .badge[data-tone="error"] { color: var(--err); border-color: var(--err-border); background: var(--err-soft); }
+  .notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--surface);
+    font-size: 13px;
+    line-height: 1.6;
+    box-shadow: var(--shadow);
+  }
+  .notice[data-tone="warn"] { border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+  .notice[data-tone="error"] { border-color: var(--err-border); color: var(--err-ink); }
+  .notice[hidden], .card[hidden], .btn[hidden] { display: none; }
+  .notice-retry { flex: none; padding: 8px 16px; font-size: 12px; }
+  .card {
+    padding: 18px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(108px, 1fr)); gap: 10px; }
+  .status-item {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .status-item span { color: var(--muted); font-size: 11px; }
+  .status-item strong {
+    font-size: 14px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .field-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+  .field-head label { font-size: 13px; font-weight: 600; }
+  output {
+    font-family: var(--font-display);
+    font-size: 26px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+  }
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 28px;
+    margin: 4px 0 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--accent) 45%, transparent) 0%,
+      var(--accent) var(--fill, 30%),
+      var(--track) var(--fill, 30%)
+    );
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 22px;
+    height: 22px;
+    margin-top: -8px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px var(--glow);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--track);
+  }
+  input[type="range"]::-moz-range-progress {
+    height: 6px;
+    border-radius: 999px;
+    background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 45%, transparent), var(--accent));
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 4px var(--accent-soft), 0 0 14px var(--glow);
+  }
+  input[type="range"]:disabled { opacity: 0.45; cursor: not-allowed; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .row > .btn-primary { flex: 1 1 120px; }
+  .timer { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+  .timer input {
+    width: 74px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-2);
+    color: var(--fg);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .btn {
+    padding: 10px 16px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+  }
+  .btn:hover:not(:disabled) { border-color: var(--accent); background: var(--surface-3); }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+    box-shadow: 0 6px 18px var(--glow);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .preset-group { display: flex; flex-direction: column; gap: 8px; }
+  .preset-group > span { color: var(--muted); font-size: 12px; }
+  .presets { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+  .presets .btn { padding: 9px 4px; }
+  .presets .btn:hover:not(:disabled) {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+    box-shadow: 0 0 12px var(--glow);
+  }
+  .stop-btn {
+    width: 100%;
+    padding: 13px 16px;
+    border-color: var(--err-border);
+    background: var(--err-soft);
+    color: var(--err);
+    font-size: 15px;
+  }
+  .stop-btn:hover:not(:disabled) { background: var(--err-soft); border-color: var(--err); }
+  footer { margin: 2px 4px 0; color: var(--muted); font-size: 11px; line-height: 1.6; text-align: center; }
+  .mode-tabs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+  }
+  .mode-btn {
+    height: 34px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .mode-btn.is-active {
+    background: var(--surface);
+    border-color: var(--accent-border);
+    color: var(--fg);
+    box-shadow: var(--shadow);
+  }
+  .mode-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .mode-panel { display: flex; flex-direction: column; gap: 14px; }
+  .mode-panel[hidden] { display: none; }
+  .hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  .check-row { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .check-row input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .wave-steps { display: flex; flex-direction: column; gap: 8px; }
+  .wave-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 6px;
+  }
+  .wave-row input {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-2);
+    color: var(--fg);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .wave-row span { color: var(--muted); font-size: 12px; }
+  .wave-row .btn { padding: 8px 10px; }
+  .drag-pad {
+    display: block;
+    width: 100%;
+    height: 280px;
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    background: var(--surface-2);
+    touch-action: none;
+    cursor: ns-resize;
+    user-select: none;
+  }
+  .drag-pad.is-disabled { opacity: 0.5; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <p class="eyebrow">PulseMuse · 远程分享</p>
+      <h1>访客控制</h1>
+    </div>
+    <span class="badge" id="connBadge" data-tone="pending">连接中…</span>
+  </header>
+
+  <section class="notice" id="notice" role="status" hidden>
+    <span id="noticeText"></span>
+    <button type="button" class="btn btn-primary notice-retry" id="retryBtn" hidden>重试</button>
+  </section>
+
+  <section class="card" id="statusCard" hidden>
+    <div class="status-grid">
+      <div class="status-item"><span>设备</span><strong id="statusConnected">—</strong></div>
+      <div class="status-item"><span>状态</span><strong id="statusRunning">—</strong></div>
+      <div class="status-item"><span>强度</span><strong id="statusLevel">—</strong></div>
+      <div class="status-item"><span>模式</span><strong id="statusMode">—</strong></div>
+    </div>
+  </section>
+
+  <section class="card" id="controlCard" hidden>
+    <div class="mode-tabs" id="modeTabs" role="tablist" aria-label="控制模式">
+      <button type="button" class="mode-btn is-active" id="tabManual" data-mode="manual" role="tab" aria-selected="true" aria-controls="panelManual">手动强度</button>
+      <button type="button" class="mode-btn" id="tabWave" data-mode="wave" role="tab" aria-selected="false" aria-controls="panelWave" tabindex="-1">序列</button>
+      <button type="button" class="mode-btn" id="tabSound" data-mode="sound" role="tab" aria-selected="false" aria-controls="panelSound" tabindex="-1">声音共鸣</button>
+      <button type="button" class="mode-btn" id="tabDrag" data-mode="drag" role="tab" aria-selected="false" aria-controls="panelDrag" tabindex="-1">指滑遥控</button>
+    </div>
+    <div class="mode-panel" id="panelManual" data-mode-panel="manual" role="tabpanel" aria-labelledby="tabManual">
+      <div>
+        <div class="field-head">
+          <label for="levelRange">震动强度</label>
+          <output id="levelOut" for="levelRange">30</output>
+        </div>
+        <input id="levelRange" type="range" min="0" max="100" step="1" value="30">
+      </div>
+      <div class="row">
+        <button type="button" class="btn btn-primary" id="vibrateBtn">立即震动</button>
+        <label class="timer">
+          <input id="secondsInput" type="number" min="30" max="3600" step="1" value="60" inputmode="numeric">
+          <span>秒</span>
+        </label>
+        <button type="button" class="btn" id="timedBtn">定时震动</button>
+      </div>
+      <div class="preset-group">
+        <span>预设模式</span>
+        <div class="presets" id="presetRow"></div>
+      </div>
+    </div>
+    <div class="mode-panel" id="panelWave" data-mode-panel="wave" role="tabpanel" aria-labelledby="tabWave" hidden>
+      <div class="field-head">
+        <span>波形步骤</span>
+        <button type="button" class="btn" id="waveAddBtn">添加步骤</button>
+      </div>
+      <div class="wave-steps" id="waveSteps"></div>
+      <label class="check-row"><input type="checkbox" id="waveLoop"> 循环播放</label>
+      <div class="row">
+        <button type="button" class="btn btn-primary" id="waveRunBtn">播放序列</button>
+        <span class="hint" id="waveStatusText">未播放</span>
+      </div>
+    </div>
+    <div class="mode-panel" id="panelSound" data-mode-panel="sound" role="tabpanel" aria-labelledby="tabSound" hidden>
+      <label class="check-row"><input type="checkbox" id="soundToggle"> 开启声音共鸣</label>
+      <p class="hint">开启后按分享者电脑的系统音量实时调整震动强度，静音时停止输出。</p>
+      <div class="field-head">
+        <label for="sensRange">敏感度</label>
+        <output id="sensOut" for="sensRange">50</output>
+      </div>
+      <input id="sensRange" type="range" min="0" max="100" step="1" value="50">
+    </div>
+    <div class="mode-panel" id="panelDrag" data-mode-panel="drag" role="tabpanel" aria-labelledby="tabDrag" hidden>
+      <div class="field-head">
+        <span id="dragPadTitle">指滑遥控</span>
+        <output id="dragOut" aria-live="polite">0 / 100</output>
+      </div>
+      <canvas id="dragPad" class="drag-pad" tabindex="0" role="application" aria-labelledby="dragPadTitle" aria-label="指滑遥控画布，上下滑动调节强度"></canvas>
+      <p class="hint">在画布上上下滑动，越靠上强度越高，左右滑动不影响；松手停止。</p>
+    </div>
+    <button type="button" class="btn stop-btn" id="stopBtn">停止</button>
+  </section>
+
+  <footer>仅在本次分享开启期间有效；关闭分享或离开后会自动失效。</footer>
+</main>
+<script nonce="__CSP_NONCE__">
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const badge = $("connBadge");
+  const notice = $("notice");
+  const noticeText = $("noticeText");
+  const retryBtn = $("retryBtn");
+  const statusCard = $("statusCard");
+  const controlCard = $("controlCard");
+  const levelRange = $("levelRange");
+  const levelOut = $("levelOut");
+  const secondsInput = $("secondsInput");
+  const vibrateBtn = $("vibrateBtn");
+  const timedBtn = $("timedBtn");
+  const stopBtn = $("stopBtn");
+  const presetRow = $("presetRow");
+  const modeTabs = Array.from(document.querySelectorAll(".mode-btn"));
+  const modePanels = Array.from(document.querySelectorAll(".mode-panel"));
+  const waveStepsEl = $("waveSteps");
+  const waveAddBtn = $("waveAddBtn");
+  const waveLoop = $("waveLoop");
+  const waveRunBtn = $("waveRunBtn");
+  const waveStatusText = $("waveStatusText");
+  const soundToggle = $("soundToggle");
+  const sensRange = $("sensRange");
+  const sensOut = $("sensOut");
+  const dragPad = $("dragPad");
+  const dragOut = $("dragOut");
+
+  const MSG_UNREACHABLE = "无法连接接口服务（接口服务可能已关闭或分享已结束）。";
+  const MSG_ENDED = "分享已结束或访客会话已失效，请向分享者索取新的分享链接。";
+  const MSG_ENDED_ACTION = "分享已结束或访客会话已失效，无法继续控制。";
+  const MSG_BUSY = "已有其他访客在线，请稍后再试。";
+  const MSG_RATE_LIMITED = "尝试次数过多，请稍后再试。";
+  const MSG_INVALID_LINK = "分享已结束或分享票据无效，请向分享者索取新的分享链接。";
+  const MSG_NO_TICKET = "未找到分享票据，请使用分享者提供的完整分享链接打开。";
+
+  let connected = false;
+  let ended = false;
+  let busy = false;
+  let connecting = false;
+  let pollTimer = 0;
+  let pollFailures = 0;
+  let pendingTicket = null;
+  let lastStatusData = null;
+  let activeMode = "manual";
+  let waveSteps = [
+    { strength: 40, seconds: 5 },
+    { strength: 80, seconds: 5 },
+  ];
+  let gDragging = false;
+  let gPointerId = null;
+  let gValue = 0;
+  let gSamples = [];
+  let gLastSample = 0;
+  let gSendTimer = 0;
+  let gInFlight = false;
+  let gQueuedLevel = null;
+  let gStopQueued = false;
+  let gLoop = 0;
+  const G_WINDOW_MS = 6000;
+
+  function setBadge(text, tone) {
+    badge.textContent = text;
+    badge.dataset.tone = tone;
+  }
+
+  let noticeSource = "";
+  function showNotice(text, tone, options) {
+    if (!text) {
+      notice.hidden = true;
+      noticeText.textContent = "";
+      retryBtn.hidden = true;
+      noticeSource = "";
+      return;
+    }
+    notice.hidden = false;
+    notice.dataset.tone = tone || "info";
+    noticeText.textContent = text;
+    retryBtn.hidden = !(options && options.retry);
+    noticeSource = (options && options.source) || "action";
+  }
+
+  function paintRange() {
+    const min = Number(levelRange.min) || 0;
+    const max = Number(levelRange.max) || 100;
+    const value = Number(levelRange.value);
+    const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    levelRange.style.setProperty("--fill", `${fill}%`);
+  }
+
+  let controlsUsable = false;
+  let sessionEstablished = false;
+  function guestUsable() {
+    return connected && !ended && !busy;
+  }
+
+  function setControlsEnabled(enabled) {
+    const usable = Boolean(enabled) && guestUsable();
+    controlsUsable = usable;
+    levelRange.disabled = !usable;
+    secondsInput.disabled = !usable;
+    vibrateBtn.disabled = !usable;
+    timedBtn.disabled = !usable;
+    stopBtn.disabled = !usable;
+    for (const btn of presetRow.querySelectorAll("button")) {
+      btn.disabled = !usable;
+    }
+    waveAddBtn.disabled = !usable;
+    waveLoop.disabled = !usable;
+    waveRunBtn.disabled = !usable;
+    for (const input of waveStepsEl.querySelectorAll("input, button")) {
+      input.disabled = !usable;
+    }
+    soundToggle.disabled = !usable;
+    sensRange.disabled = !usable;
+    dragPad.classList.toggle("is-disabled", !usable);
+    dragPad.setAttribute("aria-disabled", usable ? "false" : "true");
+    if (!usable) finishDrag(true);
+  }
+
+  function guestPresetLabel(mode) {
+    const n = Number(mode);
+    return Number.isInteger(n) && n >= 1 && n <= 10 ? `模式 ${n}` : "待机";
+  }
+
+  function updateGuestModeLabel() {
+    const data = lastStatusData;
+    let label = "待机";
+    if (!data) {
+      label = "—";
+    } else if (gDragging) {
+      label = "指滑";
+    } else if (data.sound_on) {
+      label = "共鸣";
+    } else if (data.wave && data.wave.active) {
+      label = "序列";
+    } else if (data.running) {
+      label = Number.isInteger(data.mode) && data.mode >= 1 && data.mode <= 10 ? guestPresetLabel(data.mode) : "手动";
+    } else if (data.mode_label) {
+      label = data.mode_label;
+    }
+    $("statusMode").textContent = label;
+  }
+
+  function markEnded(message) {
+    ended = true;
+    connected = false;
+    clearInterval(pollTimer);
+    pollTimer = 0;
+    setBadge("已失效", "error");
+    showNotice(message, "error");
+    setControlsEnabled(false);
+  }
+
+  function renderStatus(data) {
+    if (ended) return;
+    connected = Boolean(data && data.connected);
+    statusCard.hidden = false;
+    controlCard.hidden = false;
+    $("statusConnected").textContent = connected ? "已连接" : "未连接";
+    $("statusRunning").textContent = data ? (data.running ? "运行中" : "已停止") : "—";
+    const wave = data && data.wave;
+    $("statusLevel").textContent =
+      wave && wave.active && wave.strength != null ? `${Math.round(Number(wave.strength))} / 100` : "—";
+    lastStatusData = data;
+    updateGuestModeLabel();
+    const waveActive = Boolean(wave && wave.active);
+    waveRunBtn.textContent = waveActive ? "停止播放" : "播放序列";
+    if (waveActive) {
+      const remaining = Math.max(0, Number(wave.remaining) || 0);
+      waveStatusText.textContent = `第 ${wave.index ?? 1} / ${wave.total ?? "?"} 步 · 剩余 ${remaining.toFixed(1)} 秒`;
+    } else {
+      waveStatusText.textContent = "未播放";
+    }
+    if (document.activeElement !== soundToggle) {
+      soundToggle.checked = Boolean(data && data.sound_on);
+    }
+    if (connected) {
+      setBadge("已连接", "ok");
+    } else {
+      setBadge("设备未连接", "warn");
+    }
+    setControlsEnabled(true);
+  }
+
+  async function refresh() {
+    if (ended) return "ended";
+    try {
+      const res = await fetch("/share/api/status", {
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (ended) return "ended";
+      if (res.status === 401 || res.status === 410) {
+        markEnded(sessionEstablished ? MSG_ENDED : MSG_NO_TICKET);
+        return "ended";
+      }
+      if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        if (ended) return "ended";
+        renderStatus(null);
+        showNotice((data && data.error ? data.error : "设备未连接") + "，请等待桌面端重新连接设备或联系分享者。", "warn", { source: "status" });
+        return "busy";
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (ended) return "ended";
+        showNotice((data && data.error) || "读取设备状态失败，请稍后重试。", "warn", { source: "status" });
+        setControlsEnabled(false);
+        return "error";
+      }
+      const data = await res.json();
+      if (ended) return "ended";
+      pollFailures = 0;
+      if (noticeSource === "status") showNotice("", "");
+      sessionEstablished = true;
+      renderStatus(data);
+      return "ok";
+    } catch (err) {
+      if (ended) return "ended";
+      connected = false;
+      pollFailures += 1;
+      setBadge("连接中断", "error");
+      showNotice(MSG_UNREACHABLE, "error", { source: "status" });
+      setControlsEnabled(false);
+      return "error";
+    }
+  }
+
+  async function sendAction(path, body) {
+    if (ended || busy) return;
+    busy = true;
+    setControlsEnabled(false);
+    try {
+      const res = await fetch(path, {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {}),
+      });
+      if (ended) return;
+      if (res.status === 401 || res.status === 410) {
+        markEnded(MSG_ENDED_ACTION);
+        return;
+      }
+      if (res.status === 503) {
+        const data = await res.json().catch(() => ({}));
+        if (ended) return;
+        showNotice(
+          (data && data.error ? data.error : "设备未连接") + "，请等待桌面端重新连接设备。",
+          "warn",
+          { source: "status" }
+        );
+        busy = false;
+        await refresh();
+        return;
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (ended) return;
+        showNotice((data && data.error) || "指令发送失败，请稍后重试。", "warn");
+      } else {
+        showNotice("", "");
+        const data = await res.json().catch(() => null);
+        if (ended) return;
+        if (data && data.connected) renderStatus(data);
+      }
+    } catch (err) {
+      if (ended) return;
+      showNotice(MSG_UNREACHABLE, "error", { source: "status" });
+    } finally {
+      busy = false;
+      if (!ended) {
+        setControlsEnabled(true);
+        refresh();
+      }
+    }
+  }
+
+  async function exchange(ticket) {
+    try {
+      const res = await fetch("/share/session", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticket }),
+      });
+      if (res.status === 409) {
+        showNotice(MSG_BUSY, "warn", { retry: true });
+        setBadge("已有访客", "warn");
+        return false;
+      }
+      if (res.status === 429) {
+        showNotice(MSG_RATE_LIMITED, "error", { retry: true });
+        setBadge("请稍后再试", "error");
+        return false;
+      }
+      if (res.status >= 500 || res.status === 408) {
+        showNotice(MSG_UNREACHABLE, "error", { retry: true });
+        setBadge("连接失败", "error");
+        return false;
+      }
+      if (!res.ok) {
+        showNotice(MSG_INVALID_LINK, "error");
+        setBadge("链接无效", "error");
+        return false;
+      }
+      clearTicketFromHash();
+      pendingTicket = null;
+      sessionEstablished = true;
+      showNotice("", "");
+      return true;
+    } catch (err) {
+      showNotice(MSG_UNREACHABLE, "error", { retry: true });
+      setBadge("连接失败", "error");
+      return false;
+    }
+  }
+
+  function readTicketFromHash() {
+    const raw = location.hash || "";
+    if (!raw) return null;
+    const params = new URLSearchParams(raw.startsWith("#") ? raw.slice(1) : raw);
+    return params.get("t");
+  }
+
+  function clearTicketFromHash() {
+    if (!location.hash) return;
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  async function connect() {
+    if (ended || connecting) return;
+    connecting = true;
+    try {
+      const ticket = pendingTicket || readTicketFromHash();
+      if (ticket) {
+        pendingTicket = ticket;
+        const ok = await exchange(ticket);
+        if (!ok) return;
+      }
+      const outcome = await refresh();
+      if (!ended) {
+        if (ticket || sessionEstablished || outcome === "busy" || outcome === "error") {
+          if (!pollTimer) pollTimer = setInterval(refresh, 1000);
+        }
+      }
+    } finally {
+      connecting = false;
+    }
+  }
+
+  for (let mode = 1; mode <= 10; mode += 1) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn";
+    btn.textContent = String(mode);
+    btn.dataset.mode = String(mode);
+    btn.disabled = true;
+    btn.addEventListener("click", () => sendAction("/share/api/mode", { mode }));
+    presetRow.appendChild(btn);
+  }
+
+  levelRange.addEventListener("input", () => {
+    levelOut.textContent = levelRange.value;
+    paintRange();
+  });
+  vibrateBtn.addEventListener("click", () =>
+    sendAction("/share/api/vibrate", { level: Number(levelRange.value) })
+  );
+  timedBtn.addEventListener("click", () => {
+    const seconds = Math.max(30, Math.min(3600, Number(secondsInput.value) || 60));
+    secondsInput.value = String(seconds);
+    sendAction("/share/api/vibrate", { level: Number(levelRange.value), seconds });
+  });
+  stopBtn.addEventListener("click", () => sendAction("/share/api/stop", {}));
+  retryBtn.addEventListener("click", () => {
+    if (connecting) return;
+    showNotice("", "");
+    connect();
+  });
+
+  function guestPaintFill(input) {
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    const value = Number(input.value);
+    const fill = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    input.style.setProperty("--fill", `${fill}%`);
+  }
+
+  function switchMode(mode) {
+    activeMode = mode;
+    for (const tab of modeTabs) {
+      const on = tab.dataset.mode === mode;
+      tab.classList.toggle("is-active", on);
+      tab.setAttribute("aria-selected", on ? "true" : "false");
+      tab.tabIndex = on ? 0 : -1;
+    }
+    for (const panel of modePanels) {
+      panel.hidden = panel.dataset.modePanel !== mode;
+    }
+    if (mode !== "drag") finishDrag(true);
+    if (mode === "drag") ensureDragLoop();
+  }
+  for (const tab of modeTabs) {
+    tab.addEventListener("click", () => switchMode(tab.dataset.mode));
+    tab.addEventListener("keydown", (event) => {
+      const index = modeTabs.indexOf(tab);
+      let next = -1;
+      if (event.key === "ArrowRight") next = (index + 1) % modeTabs.length;
+      else if (event.key === "ArrowLeft") next = (index - 1 + modeTabs.length) % modeTabs.length;
+      else if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = modeTabs.length - 1;
+      if (next >= 0) {
+        event.preventDefault();
+        switchMode(modeTabs[next].dataset.mode);
+        modeTabs[next].focus();
+      }
+    });
+  }
+
+  function renderWaveSteps() {
+    waveStepsEl.innerHTML = "";
+    waveSteps.forEach((step, index) => {
+      const row = document.createElement("div");
+      row.className = "wave-row";
+      const strength = document.createElement("input");
+      strength.type = "number";
+      strength.min = "0";
+      strength.max = "100";
+      strength.step = "1";
+      strength.value = String(step.strength);
+      strength.setAttribute("aria-label", `第 ${index + 1} 步强度`);
+      strength.addEventListener("input", () => {
+        waveSteps[index].strength = Math.max(0, Math.min(100, Number(strength.value) || 0));
+      });
+      const pct = document.createElement("span");
+      pct.textContent = "%";
+      const seconds = document.createElement("input");
+      seconds.type = "number";
+      seconds.min = "0.5";
+      seconds.max = "3600";
+      seconds.step = "0.5";
+      seconds.value = String(step.seconds);
+      seconds.setAttribute("aria-label", `第 ${index + 1} 步时长`);
+      seconds.addEventListener("input", () => {
+        waveSteps[index].seconds = Math.max(0.5, Number(seconds.value) || 0.5);
+      });
+      const sec = document.createElement("span");
+      sec.textContent = "秒";
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "btn";
+      remove.textContent = "删";
+      remove.setAttribute("aria-label", `删除第 ${index + 1} 步`);
+      remove.addEventListener("click", () => {
+        if (waveSteps.length <= 1) return;
+        waveSteps.splice(index, 1);
+        renderWaveSteps();
+        setControlsEnabled(true);
+      });
+      row.append(strength, pct, seconds, sec, remove);
+      waveStepsEl.appendChild(row);
+    });
+    setControlsEnabled(true);
+  }
+  waveAddBtn.addEventListener("click", () => {
+    if (waveSteps.length >= 12) return;
+    waveSteps.push({ strength: 50, seconds: 5 });
+    renderWaveSteps();
+  });
+  waveRunBtn.addEventListener("click", () => {
+    const waveActive = Boolean(lastStatusData && lastStatusData.wave && lastStatusData.wave.active);
+    if (waveActive) {
+      sendAction("/share/api/stop", {});
+      return;
+    }
+    const steps = waveSteps
+      .map((step) => ({
+        strength: Math.max(0, Math.min(100, Number(step.strength) || 0)),
+        seconds: Math.max(0.5, Number(step.seconds) || 0.5),
+      }))
+      .filter((step) => Number.isFinite(step.strength) && Number.isFinite(step.seconds));
+    if (!steps.length) return;
+    sendAction("/share/api/wave", { steps, loop: waveLoop.checked });
+  });
+
+  soundToggle.addEventListener("change", () => {
+    sendAction("/share/api/sound", { on: soundToggle.checked });
+  });
+  sensRange.addEventListener("input", () => {
+    sensOut.textContent = sensRange.value;
+    guestPaintFill(sensRange);
+  });
+  sensRange.addEventListener("change", () => {
+    sendAction("/share/api/sensitivity", { value: Number(sensRange.value) });
+  });
+
+  function guestSetDragValue(level) {
+    gValue = Math.max(0, Math.min(100, Math.round(level)));
+    dragOut.textContent = `${gValue} / 100`;
+  }
+
+  function guestRecordSample(now, level) {
+    gSamples.push({ t: now, level });
+    const cutoff = now - G_WINDOW_MS - 1000;
+    while (gSamples.length && gSamples[0].t < cutoff) gSamples.shift();
+    gLastSample = now;
+  }
+
+  function guestDragLevel(clientY) {
+    const rect = dragPad.getBoundingClientRect();
+    if (rect.height <= 0) return 0;
+    const ratio = 1 - (clientY - rect.top) / rect.height;
+    return Math.round(Math.max(0, Math.min(1, ratio)) * 100);
+  }
+
+  function queueGuestLevel(level) {
+    gStopQueued = false;
+    gQueuedLevel = Math.max(0, Math.min(100, Math.round(level)));
+    pumpGuestDrag();
+  }
+
+  function pumpGuestDrag() {
+    if (gInFlight || ended) return;
+    if (gQueuedLevel !== null) {
+      const level = gQueuedLevel;
+      gQueuedLevel = null;
+      gInFlight = true;
+      fetch("/share/api/vibrate", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ level }),
+      })
+        .then((res) => {
+          if (res.status === 401 || res.status === 410) markEnded(MSG_ENDED_ACTION);
+        })
+        .catch(() => {})
+        .finally(() => {
+          gInFlight = false;
+          pumpGuestDrag();
+        });
+      return;
+    }
+    if (gStopQueued) {
+      gStopQueued = false;
+      gInFlight = true;
+      fetch("/share/api/stop", {
+        method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+        .then((res) => {
+          if (res.status === 401 || res.status === 410) markEnded(MSG_ENDED_ACTION);
+        })
+        .catch(() => {})
+        .finally(() => {
+          gInFlight = false;
+          pumpGuestDrag();
+        });
+    }
+  }
+
+  function finishDrag(stop) {
+    const wasDragging = gDragging;
+    if (gSendTimer) {
+      clearInterval(gSendTimer);
+      gSendTimer = 0;
+    }
+    if (gPointerId !== null) {
+      try {
+        if (dragPad.hasPointerCapture(gPointerId)) dragPad.releasePointerCapture(gPointerId);
+      } catch (_) {}
+    }
+    gDragging = false;
+    gPointerId = null;
+    if (wasDragging) {
+      updateGuestModeLabel();
+      guestRecordSample(performance.now(), 0);
+      if (stop && !ended) {
+        gQueuedLevel = null;
+        gStopQueued = true;
+        pumpGuestDrag();
+      }
+    }
+  }
+
+  function ensureDragLoop() {
+    if (gLoop || activeMode !== "drag") return;
+    gLoop = requestAnimationFrame(dragFrame);
+  }
+
+  function dragFrame(now) {
+    gLoop = 0;
+    if (activeMode !== "drag") return;
+    if (gDragging && now - gLastSample >= 50) {
+      guestRecordSample(now, gValue);
+    }
+    drawGuestDrag(now);
+    if (gDragging || gSamples.length) {
+      gLoop = requestAnimationFrame(dragFrame);
+    }
+  }
+
+  function drawGuestDrag(now) {
+    const rect = dragPad.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.floor(rect.width * dpr));
+    const height = Math.max(1, Math.floor(rect.height * dpr));
+    if (dragPad.width !== width || dragPad.height !== height) {
+      dragPad.width = width;
+      dragPad.height = height;
+    }
+    const ctx = dragPad.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width;
+    const h = rect.height;
+    ctx.clearRect(0, 0, w, h);
+    const style = getComputedStyle(document.documentElement);
+    const accent = style.getPropertyValue("--accent").trim() || "#b51f55";
+    const muted = style.getPropertyValue("--muted").trim() || "#6f6878";
+    const border = style.getPropertyValue("--border").trim() || "#ebe6ee";
+    const padL = 12;
+    const padR = 12;
+    const padT = 14;
+    const padB = 24;
+    const plotW = Math.max(1, w - padL - padR);
+    const plotH = Math.max(1, h - padT - padB);
+    const cutoff = now - G_WINDOW_MS;
+    while (gSamples.length && gSamples[0].t < cutoff) gSamples.shift();
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    for (let i = 1; i <= 3; i += 1) {
+      const y = padT + (plotH * i) / 4;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+    }
+    const points = gSamples.map((item) => [
+      padL + ((item.t - cutoff) / G_WINDOW_MS) * plotW,
+      padT + plotH - (item.level / 100) * plotH,
+    ]);
+    const currentX = padL + plotW;
+    const currentY = padT + plotH - (gValue / 100) * plotH;
+    if (gDragging && (!points.length || points[points.length - 1][0] < currentX - 1)) {
+      points.push([currentX, currentY]);
+    }
+    if (points.length) {
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i][0], points[i][1]);
+      ctx.lineTo(points[points.length - 1][0], padT + plotH);
+      ctx.lineTo(points[0][0], padT + plotH);
+      ctx.closePath();
+      ctx.save();
+      ctx.globalAlpha = gDragging ? 0.18 : 0.08;
+      ctx.fillStyle = accent;
+      ctx.fill();
+      ctx.restore();
+      ctx.beginPath();
+      ctx.moveTo(points[0][0], points[0][1]);
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i][0], points[i][1]);
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = gDragging ? 2 : 1.4;
+      ctx.lineJoin = "round";
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = muted;
+      ctx.font = "13px 'Segoe UI Variable Text', 'Microsoft YaHei UI', sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(guestUsable() && controlsUsable ? "按住并上下滑动" : "连接设备后可用", w / 2, h / 2);
+    }
+    if (gDragging) {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(currentX, currentY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  dragPad.addEventListener("pointerdown", (event) => {
+    if (!guestUsable() || !controlsUsable || (event.pointerType === "mouse" && event.button !== 0)) return;
+    event.preventDefault();
+    gPointerId = event.pointerId;
+    gDragging = true;
+    updateGuestModeLabel();
+    try {
+      dragPad.setPointerCapture(event.pointerId);
+    } catch (_) {}
+    guestSetDragValue(guestDragLevel(event.clientY));
+    guestRecordSample(performance.now(), gValue);
+    queueGuestLevel(gValue);
+    if (!gSendTimer) {
+      gSendTimer = setInterval(() => {
+        if (gDragging) queueGuestLevel(gValue);
+      }, 60);
+    }
+    ensureDragLoop();
+  });
+  dragPad.addEventListener("pointermove", (event) => {
+    if (!gDragging || event.pointerId !== gPointerId) return;
+    event.preventDefault();
+    guestSetDragValue(guestDragLevel(event.clientY));
+    const now = performance.now();
+    if (now - gLastSample >= 40) guestRecordSample(now, gValue);
+  });
+  const endGuestDrag = (event) => {
+    if (!gDragging || (event && event.pointerId !== gPointerId)) return;
+    finishDrag(true);
+    ensureDragLoop();
+  };
+  dragPad.addEventListener("pointerup", endGuestDrag);
+  dragPad.addEventListener("pointercancel", endGuestDrag);
+  dragPad.addEventListener("keydown", (event) => {
+    if (!guestUsable() || !controlsUsable) return;
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    if (!gDragging) {
+      gDragging = true;
+      updateGuestModeLabel();
+      gLastSample = performance.now();
+      ensureDragLoop();
+    }
+    guestSetDragValue(gValue + (event.key === "ArrowUp" ? 5 : -5));
+    guestRecordSample(performance.now(), gValue);
+    queueGuestLevel(gValue);
+  });
+  dragPad.addEventListener("keyup", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    if (!gDragging) return;
+    finishDrag(true);
+    ensureDragLoop();
+  });
+  dragPad.addEventListener("blur", () => {
+    if (gDragging) finishDrag(true);
+  });
+
+  paintRange();
+  guestPaintFill(sensRange);
+  renderWaveSteps();
+  switchMode("manual");
+  connect();
+})();
+</script>
+</body>
+</html>

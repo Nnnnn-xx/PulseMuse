@@ -60,7 +60,7 @@
                     <option value="tfrock">TF-ROCK</option>
                   </select>
                 </div>
-                <button type="button" class="btn btn-ghost" id="deviceScanBtn">扫描设备</button>
+                <button type="button" class="btn" id="deviceScanBtn">扫描设备</button>
               </div>
               <div class="modal-actions device-actions">
                 <span class="form-hint" id="deviceScanHint"></span>
@@ -95,12 +95,19 @@
                 </div>
                 <span class="dash-battery" id="dashBattery">--</span>
               </div>
+              <div class="dash-heat">
+                <span class="dash-countdown-label">加热</span>
+                <label class="switch" for="heatToggle">
+                  <input type="checkbox" id="heatToggle" aria-label="加热" disabled>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </label>
+              </div>
               <div class="dash-countdown">
                 <span class="dash-countdown-label">剩余时间</span>
                 <strong id="dashCountdown">--</strong>
               </div>
               <div class="dash-actions">
-                <button type="button" class="btn btn-primary" id="dashStopBtn" disabled>停止</button>
+                <button type="button" class="btn btn-primary" id="dashStopBtn" disabled>启动</button>
                 <button type="button" class="btn btn-ghost" id="dashDisconnectBtn">断开连接</button>
               </div>
             </aside>
@@ -132,6 +139,12 @@
                 </svg>
                 声音共鸣
               </button>
+              <button type="button" class="console-mode" data-control-pane="drag" aria-pressed="false" id="consoleModeDrag">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v18M8 7l4-4 4 4M8 17l4 4 4-4"/>
+                </svg>
+                指滑遥控
+              </button>
             </div>
           </div>
 
@@ -141,22 +154,13 @@
                 <div class="hero-head">
                   <div>
                     <h2 id="manualTitle">手动强度</h2>
-                    <p class="card-desc">拖动灯带调节强度，应用后设备按当前数值输出。</p>
+                    <p class="card-desc">拖动滑块调节强度。</p>
                   </div>
                   <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
                 </div>
                 <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
                 <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
                 <div class="scale-ends"><span>0</span><span>100</span></div>
-                <div class="actions">
-                  <button type="button" class="btn btn-primary" id="applyBtn" disabled>应用强度</button>
-                  <button type="button" class="btn" id="stopBtn" disabled>停止</button>
-                  <label class="switch actions-switch">
-                    <input type="checkbox" id="heatToggle" disabled>
-                    <span class="switch-track" aria-hidden="true"></span>
-                    <span class="switch-label">加热</span>
-                  </label>
-                </div>
               </section>
               <section class="pane-section" aria-labelledby="modesTitle">
                 <div class="card-head">
@@ -269,7 +273,160 @@
               </section>
             </div>
           </div>
+
+          <div class="console-pane" id="controlPaneDrag" role="region" aria-label="指滑遥控" hidden>
+            <div class="pane-grid pane-drag">
+              <section class="pane-section" aria-labelledby="dragTitle">
+                <div class="card-head">
+                  <div>
+                    <h2 id="dragTitle">指滑遥控</h2>
+                    <p class="card-desc">在画布上上下滑动控制强度，越靠上强度越高，左右滑动不影响；松手停止。</p>
+                  </div>
+                  <output class="value hero-value" id="dragLevelValue" aria-live="polite">0 / 100</output>
+                </div>
+                <div class="drag-pad-wrap">
+                  <canvas id="dragPad" class="drag-pad is-disabled" tabindex="0" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-disabled="true" aria-label="指滑遥控画布，上下滑动调节强度"></canvas>
+                </div>
+                <div class="scale-ends"><span>下 · 弱</span><span>上 · 强</span></div>
+              </section>
+            </div>
+          </div>
         </section>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-service" role="tabpanel" aria-labelledby="tab-service" hidden>
+      <div class="service-layout">
+      <section class="card" aria-labelledby="serviceTitle">
+        <div class="card-head">
+          <h2 id="serviceTitle">服务配置</h2>
+          <div class="service-switches">
+            <label class="switch" for="serviceToggle">
+              <input type="checkbox" id="serviceToggle" aria-label="开启接口服务">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">接口服务</span>
+            </label>
+          </div>
+        </div>
+        <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。</p>
+        <div class="service-form">
+          <div class="service-row">
+            <div class="service-field service-field-port">
+              <label class="field-label" for="servicePort">端口</label>
+              <span class="input-wrap input-wrap-port">
+                <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
+              </span>
+            </div>
+            <div class="service-field service-field-listen">
+              <span class="field-label" id="serviceListenLabel">监听地址</span>
+              <div class="segmented" id="serviceListen" role="radiogroup" aria-labelledby="serviceListenLabel">
+                <button type="button" class="segment is-selected" data-value="127.0.0.1" role="radio" aria-checked="true">仅本机（127.0.0.1）</button>
+                <button type="button" class="segment" data-value="0.0.0.0" role="radio" aria-checked="false">所有网卡（0.0.0.0）</button>
+              </div>
+            </div>
+          </div>
+          <div class="service-field">
+            <label class="field-label" for="serviceKey">鉴权密钥</label>
+            <div class="key-row">
+              <span class="input-wrap input-wrap-key">
+                <input type="text" id="serviceKey" spellcheck="false" autocomplete="off" autocapitalize="off">
+              </span>
+              <button type="button" class="btn btn-ghost" id="genKeyBtn">随机生成</button>
+            </div>
+          </div>
+        </div>
+        <div class="service-live" id="serviceLive" hidden>
+          <span class="service-live-dot" aria-hidden="true"></span>
+          <span>服务运行中</span>
+          <code id="serviceUrl">http://127.0.0.1:8765</code>
+          <code id="serviceMcpUrl">http://127.0.0.1:8765/mcp</code>
+        </div>
+        <div class="alert alert-inline" id="serviceAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="serviceError"></span>
+        </div>
+      </section>
+      <section class="card" aria-labelledby="shareTitle">
+        <div class="card-head">
+          <h2 id="shareTitle">远程分享</h2>
+          <div class="service-switches">
+            <label class="switch" for="shareToggle" id="shareSwitch">
+              <input type="checkbox" id="shareToggle" aria-label="开启远程分享">
+              <span class="switch-track" aria-hidden="true"></span>
+              <span class="switch-label">分享控制</span>
+            </label>
+          </div>
+        </div>
+        <p class="card-desc">开启后生成临时分享链接，访客用浏览器打开即可查看设备状态，调整即时或定时强度、停止设备并选择预设模式 1–10。同一时间只允许一名访客在线；关闭分享或关闭接口服务立即失效，不跨重启保存。</p>
+        <p class="share-loading" id="shareLoading" role="status" aria-live="polite" hidden>
+          <span class="spinner" aria-hidden="true"></span>
+          <span id="shareLoadingText">正在启动内置 Tailscale…</span>
+        </p>
+        <p class="share-disabled-hint" id="shareDisabledHint">接口服务未开启，无法开启远程分享。</p>
+        <div class="share-login" id="shareLogin" hidden>
+          <p class="share-login-title">需要登录 Tailscale</p>
+          <p class="card-desc">首次开启远程分享需要在浏览器中登录你的 Tailscale 账号。登录完成后会自动继续开启分享，无需重启应用。</p>
+          <div class="share-link-row">
+            <span class="field-label">登录链接</span>
+            <code id="shareLoginUrl"></code>
+            <button type="button" class="btn btn-primary" id="shareOpenLoginBtn">打开浏览器登录</button>
+            <button type="button" class="btn btn-ghost" id="shareCopyLoginBtn">复制链接</button>
+          </div>
+          <p class="share-login-status" id="shareLoginStatus">等待登录完成…</p>
+        </div>
+        <div class="share-live" id="shareLive" hidden>
+          <div class="share-link-row">
+            <span class="field-label">分享链接</span>
+            <code id="shareLink"></code>
+            <button type="button" class="btn btn-ghost" id="shareCopyBtn">复制链接</button>
+          </div>
+          <div class="share-status-row">
+            <span class="service-live-dot share-guest-dot" id="shareGuestDot" aria-hidden="true"></span>
+            <span id="shareGuestStatus">暂无访客在线</span>
+            <div class="share-actions">
+              <button type="button" class="btn btn-ghost" id="shareDisconnectBtn" disabled>断开访客</button>
+              <button type="button" class="btn btn-ghost" id="shareStopBtn">停止设备</button>
+              <button type="button" class="btn btn-danger" id="shareEndBtn">结束分享</button>
+            </div>
+          </div>
+        </div>
+        <div class="alert alert-inline" id="shareAlert" role="alert" hidden>
+          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 8v5M12 16.5v.01"/>
+          </svg>
+          <span class="alert-text" id="shareError"></span>
+          <button type="button" class="btn btn-ghost share-retry-btn" id="shareRetryBtn" hidden>重试</button>
+        </div>
+        <div class="share-help" id="shareHelp" hidden>
+          <p class="card-desc">请在 Tailscale 管理后台开启对应能力后，点击「重试」继续开启分享。应用不会修改你的 tailnet 配置。</p>
+          <div class="share-link-row">
+            <span class="field-label">管理后台</span>
+            <code id="shareHelpUrl"></code>
+            <button type="button" class="btn btn-primary" id="shareHelpBtn">打开管理后台</button>
+          </div>
+        </div>
+      </section>
+      <section class="card service-docs" aria-labelledby="serviceDocsTitle">
+        <div class="card-head">
+          <h2 id="serviceDocsTitle">接口说明</h2>
+        </div>
+        <p class="service-hint" id="serviceHint">同一端口同时提供普通接口：<code>/status</code>、<code>/vibrate</code>、<code>/mode</code>、<code>/wave</code>、<code>/stop</code>、<code>/heat</code>；以及 MCP 接口：<code>/mcp</code>（Streamable HTTP）。调用时在请求头携带 <code>X-API-Key</code>（兼容 <code>Authorization: Bearer</code>）。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
+      </section>
+      <section class="card service-prompt-card" aria-labelledby="servicePromptTitle">
+        <div class="card-head">
+          <h2 id="servicePromptTitle">AI 接入提示词</h2>
+        </div>
+        <p class="card-desc">复制后发给 AI，让它知道如何配置和调用本机接口。</p>
+        <textarea id="servicePromptText" class="textarea service-prompt-text" rows="12" readonly></textarea>
+        <div class="modal-actions">
+          <span class="form-hint" id="servicePromptCopied" hidden>已复制</span>
+          <button type="button" class="btn btn-primary" id="servicePromptCopyBtn">复制提示词</button>
+        </div>
+      </section>
       </div>
     </section>
 
@@ -408,82 +565,6 @@
           </div>
         </div>
       </section>
-    </section>
-
-    <section class="panel" id="panel-service" role="tabpanel" aria-labelledby="tab-service" hidden>
-      <div class="service-layout">
-      <section class="card" aria-labelledby="serviceTitle">
-        <div class="card-head">
-          <h2 id="serviceTitle">服务配置</h2>
-          <div class="service-switches">
-            <label class="switch" for="serviceToggle">
-              <input type="checkbox" id="serviceToggle" aria-label="开启接口服务">
-              <span class="switch-track" aria-hidden="true"></span>
-              <span class="switch-label">接口服务</span>
-            </label>
-          </div>
-        </div>
-        <p class="card-desc">开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。</p>
-        <div class="service-form">
-          <div class="service-row">
-            <div class="service-field service-field-port">
-              <label class="field-label" for="servicePort">端口</label>
-              <span class="input-wrap input-wrap-port">
-                <input type="number" id="servicePort" min="1" max="65535" step="1" value="8765" inputmode="numeric">
-              </span>
-            </div>
-            <div class="service-field service-field-listen">
-              <label class="field-label" for="serviceListen">监听地址</label>
-              <span class="input-wrap">
-                <select id="serviceListen">
-                  <option value="127.0.0.1">仅本机（127.0.0.1）</option>
-                  <option value="0.0.0.0">所有网卡（0.0.0.0）</option>
-                </select>
-              </span>
-            </div>
-          </div>
-          <div class="service-field">
-            <label class="field-label" for="serviceKey">鉴权密钥</label>
-            <div class="key-row">
-              <span class="input-wrap input-wrap-key">
-                <input type="text" id="serviceKey" spellcheck="false" autocomplete="off" autocapitalize="off">
-              </span>
-              <button type="button" class="btn btn-ghost" id="genKeyBtn">随机生成</button>
-            </div>
-          </div>
-        </div>
-        <div class="service-live" id="serviceLive" hidden>
-          <span class="service-live-dot" aria-hidden="true"></span>
-          <span>服务运行中</span>
-          <code id="serviceUrl">http://127.0.0.1:8765</code>
-          <code id="serviceMcpUrl">http://127.0.0.1:8765/mcp</code>
-        </div>
-        <div class="alert alert-inline" id="serviceAlert" role="alert" hidden>
-          <svg class="alert-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"/>
-            <path d="M12 8v5M12 16.5v.01"/>
-          </svg>
-          <span class="alert-text" id="serviceError"></span>
-        </div>
-      </section>
-      <section class="card service-docs" aria-labelledby="serviceDocsTitle">
-        <div class="card-head">
-          <h2 id="serviceDocsTitle">接口说明</h2>
-        </div>
-        <p class="service-hint" id="serviceHint">同一端口同时提供普通接口：<code>/status</code>、<code>/vibrate</code>、<code>/mode</code>、<code>/wave</code>、<code>/stop</code>、<code>/heat</code>；以及 MCP 接口：<code>/mcp</code>（Streamable HTTP）。调用时在请求头携带 <code>X-API-Key</code>（兼容 <code>Authorization: Bearer</code>）。首次开启时 Windows 防火墙可能询问，请允许专用网络访问。</p>
-      </section>
-      <section class="card service-prompt-card" aria-labelledby="servicePromptTitle">
-        <div class="card-head">
-          <h2 id="servicePromptTitle">AI 接入提示词</h2>
-        </div>
-        <p class="card-desc">复制后发给 AI，让它知道如何配置和调用本机接口。</p>
-        <textarea id="servicePromptText" class="textarea service-prompt-text" rows="12" readonly></textarea>
-        <div class="modal-actions">
-          <span class="form-hint" id="servicePromptCopied" hidden>已复制</span>
-          <button type="button" class="btn btn-primary" id="servicePromptCopyBtn">复制提示词</button>
-        </div>
-      </section>
-      </div>
     </section>
 
   </main>
