@@ -14,9 +14,10 @@ use pulsemuse_core::device::{
 use crate::devices::tfrock::TfRockTransport;
 use crate::platform::DesktopPlatform;
 use crate::service::{self, ServiceBackend, ServiceRuntime};
-use crate::share::ShareState;
+use crate::share::{ShareControl, SharePhase, ShareState};
+use crate::tunnel::{open_url, RealTunnel, Tunnel};
 use pulsemuse_core::secrets;
-use pulsemuse_core::settings::{default_config_path, load_config, update_config};
+use pulsemuse_core::settings::{data_dir, default_config_path, load_config, update_config};
 use crate::sound::SoundMonitor;
 use pulsemuse_core::wave::WaveStep;
 
@@ -41,6 +42,7 @@ struct Inner {
     service_runtime: Mutex<ServiceRuntime>,
     service_op: Mutex<()>,
     share: Arc<ShareState>,
+    share_control: ShareControl,
     config_path: PathBuf,
     closing: AtomicBool,
 }
@@ -148,7 +150,15 @@ fn local_urls(port: u16, listen: &str) -> Vec<String> {
 
 impl Controller {
     pub fn new(address: Option<String>, name: Option<String>) -> Self {
-        Self::new_with_config(default_config_path(), address, name, true)
+        let tunnel: Arc<dyn Tunnel> = Arc::new(RealTunnel::new(data_dir().join("tailscale")));
+        Self::new_with_config(
+            default_config_path(),
+            address,
+            name,
+            true,
+            tunnel,
+            Duration::from_millis(250),
+        )
     }
 
     fn new_with_config(
@@ -156,6 +166,8 @@ impl Controller {
         address: Option<String>,
         name: Option<String>,
         spawn_worker: bool,
+        tunnel: Arc<dyn Tunnel>,
+        poll_interval: Duration,
     ) -> Self {
         let cfg = load_config(&config_path);
         let port = cfg
@@ -184,6 +196,9 @@ impl Controller {
         } else {
             ControlCore::new_detached(transport, monitor, platform, selection)
         };
+        let _ = tunnel.cleanup_orphan();
+        let share = Arc::new(ShareState::new());
+        let share_control = ShareControl::new(share.clone(), tunnel, poll_interval);
         let inner = Arc::new(Inner {
             core,
             service: Mutex::new(ServiceInfo {
@@ -196,7 +211,8 @@ impl Controller {
             }),
             service_runtime: Mutex::new(ServiceRuntime::default()),
             service_op: Mutex::new(()),
-            share: Arc::new(ShareState::new()),
+            share,
+            share_control,
             config_path,
             closing: AtomicBool::new(false),
         });
@@ -206,7 +222,25 @@ impl Controller {
     /// 测试用构造：指定配置路径且不启动 BLE 扫描线程。
     #[cfg(test)]
     pub(crate) fn new_for_test(config_path: PathBuf) -> Self {
-        Self::new_with_config(config_path, None, Some("TF-ROCK".into()), false)
+        Self::new_for_test_with_tunnel(
+            config_path,
+            Arc::new(crate::tunnel::FakeTunnel::default()),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test_with_tunnel(
+        config_path: PathBuf,
+        tunnel: Arc<dyn Tunnel>,
+    ) -> Self {
+        Self::new_with_config(
+            config_path,
+            None,
+            Some("TF-ROCK".into()),
+            false,
+            tunnel,
+            Duration::from_millis(10),
+        )
     }
 
     // ------------------------------------------------------------ 状态与 API
@@ -407,14 +441,39 @@ impl Controller {
     pub fn set_share(&self, enabled: bool) -> Value {
         let _guard = self.inner.service_op.lock().unwrap();
         if enabled {
-            let service_enabled = self.inner.service.lock().unwrap().enabled;
-            if service_enabled && !self.inner.share.active() {
-                self.inner.share.start();
+            let (service_enabled, port) = {
+                let service = self.inner.service.lock().unwrap();
+                (service.enabled, service.port)
+            };
+            if service_enabled {
+                self.inner.share_control.enable(port);
             }
         } else {
-            self.inner.share.stop();
+            self.inner.share_control.disable();
         }
         self.get_state()
+    }
+
+    /// 从错误态重试远程分享（重新启动隧道或重新发起登录）。
+    pub fn retry_share(&self) -> Value {
+        let _guard = self.inner.service_op.lock().unwrap();
+        let (service_enabled, port) = {
+            let service = self.inner.service.lock().unwrap();
+            (service.enabled, service.port)
+        };
+        if service_enabled {
+            self.inner.share_control.retry(port);
+        }
+        self.get_state()
+    }
+
+    /// 用系统默认浏览器打开当前等待登录的 Tailscale 登录链接。
+    pub fn open_share_login(&self) -> Result<(), String> {
+        let status = self.inner.share_control.status();
+        let url = status
+            .login_url
+            .ok_or_else(|| "当前没有待完成的 Tailscale 登录".to_string())?;
+        open_url(&url)
     }
 
     /// 断开当前访客并释放名额，分享票据仍保持有效，访客需重新打开分享链接。
@@ -428,7 +487,9 @@ impl Controller {
     fn share_info(&self) -> Value {
         let urls = self.inner.service.lock().unwrap().urls.clone();
         let snapshot = self.inner.share.snapshot();
-        let link = if snapshot.active {
+        let status = self.inner.share_control.status();
+        let active = status.phase == SharePhase::Running && snapshot.active;
+        let link = if active {
             snapshot.ticket.as_ref().and_then(|ticket| {
                 urls.first().map(|url| {
                     format!("{}/share#t={ticket}", url.trim_end_matches('/'))
@@ -438,9 +499,12 @@ impl Controller {
             None
         };
         json!({
-            "active": snapshot.active,
+            "active": active,
             "link": link,
             "guest_online": snapshot.guest_online,
+            "state": status.phase.as_str(),
+            "login_url": status.login_url,
+            "error": status.error,
         })
     }
 
@@ -457,7 +521,7 @@ impl Controller {
     }
 
     fn stop_service(&self) {
-        self.inner.share.stop();
+        self.inner.share_control.disable();
         let (stop, thread, port) = {
             let mut rt = self.inner.service_runtime.lock().unwrap();
             let port = rt.port.take();
@@ -817,5 +881,208 @@ mod service_tests {
 
         let restarted = Controller::new_for_test(config_path);
         assert_eq!(restarted.get_state()["share"]["active"], false);
+    }
+
+    fn wait_for(mut check: impl FnMut() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            if check() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn test_controller_with_fake(
+        tag: &str,
+        fake: &crate::tunnel::FakeTunnel,
+    ) -> (TempDir, Controller) {
+        let temp = TempDir::new(tag);
+        let ctrl = Controller::new_for_test_with_tunnel(
+            temp.config_path(),
+            Arc::new(fake.clone()),
+        );
+        (temp, ctrl)
+    }
+
+    #[test]
+    fn first_share_waits_for_login_then_continues_running() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.set_logged_in(false);
+        let (_temp, ctrl) = test_controller_with_fake("share-login", &fake);
+        let port = free_port();
+        let key = "pulsemuse-share-login-key-123456";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["state"], "waiting_login");
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+        assert_eq!(
+            state["share"]["login_url"],
+            "https://login.tailscale.com/a/fake-login"
+        );
+        assert!(state["share"]["error"].is_null());
+        assert_eq!(fake.login_started(), 1);
+        assert_eq!(fake.start_calls(), 0);
+
+        fake.complete_login();
+        assert!(wait_for(|| ctrl.get_state()["share"]["state"] == "running"));
+        let state = ctrl.get_state();
+        assert_eq!(state["share"]["active"], true);
+        let link = state["share"]["link"].as_str().unwrap();
+        assert!(link.starts_with(&format!("http://127.0.0.1:{port}/share#t=")));
+        assert_eq!(fake.start_calls(), 1);
+        assert_eq!(fake.started_ports(), vec![port]);
+        assert!(state["share"]["login_url"].is_null());
+        ctrl.shutdown();
+    }
+
+    #[test]
+    fn login_state_persists_and_second_share_skips_login() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.set_logged_in(false);
+        let (_temp, ctrl) = test_controller_with_fake("share-persist", &fake);
+        let port = free_port();
+        let key = "{{SECRET_j1m8cs3p}}";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        assert_eq!(ctrl.set_share(true)["share"]["state"], "waiting_login");
+        fake.complete_login();
+        assert!(wait_for(|| ctrl.get_state()["share"]["state"] == "running"));
+
+        let state = ctrl.set_share(false);
+        assert_eq!(state["share"]["state"], "off");
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["state"], "running");
+        assert_eq!(state["share"]["active"], true);
+        assert_eq!(fake.login_started(), 1, "second share must reuse saved login");
+        assert_eq!(fake.start_calls(), 2);
+        ctrl.shutdown();
+    }
+
+    #[test]
+    fn tunnel_start_failure_enters_error_and_retry_recovers_then_close_cleans_up() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.fail_start("Funnel 未开启，请在 Tailscale 管理后台启用");
+        let (_temp, ctrl) = test_controller_with_fake("share-retry", &fake);
+        let port = free_port();
+        let key = "{{SECRET_q4w7nx2a}}";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["state"], "error");
+        assert_eq!(state["share"]["active"], false);
+        assert!(state["share"]["link"].is_null());
+        assert!(state["share"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("Funnel"));
+
+        fake.clear_start_failure();
+        let state = ctrl.retry_share();
+        assert_eq!(state["share"]["state"], "running");
+        assert_eq!(state["share"]["active"], true);
+        assert!(state["share"]["error"].is_null());
+
+        let before = fake.stop_calls();
+        let state = ctrl.set_share(false);
+        assert_eq!(state["share"]["state"], "off");
+        assert_eq!(state["share"]["active"], false);
+        assert!(fake.stop_calls() > before, "closing share must stop tunnel");
+
+        // 关闭接口服务同样清理隧道实例。
+        ctrl.set_share(true);
+        let before = fake.stop_calls();
+        let state = ctrl.set_service(false, Some(port as i64), Some(key.into()), None);
+        assert_eq!(state["share"]["state"], "off");
+        assert!(fake.stop_calls() > before);
+
+        // 退出应用同样终止隧道实例。
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+        ctrl.set_share(true);
+        let before = fake.stop_calls();
+        ctrl.shutdown();
+        assert_eq!(ctrl.get_state()["share"]["state"], "off");
+        assert!(fake.stop_calls() > before, "app exit must terminate tunnel");
+    }
+
+    #[test]
+    fn login_start_failure_enters_error_with_sidecar_guidance() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.set_logged_in(false);
+        fake.fail_login("未找到内置 Tailscale 程序（tailscale / tailscaled）");
+        let (_temp, ctrl) = test_controller_with_fake("share-sidecar", &fake);
+        let port = free_port();
+        let key = "{{SECRET_9b0r6ye1}}";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        let state = ctrl.set_share(true);
+        assert_eq!(state["share"]["state"], "error");
+        assert!(state["share"]["login_url"].is_null());
+        assert!(state["share"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("未找到内置 Tailscale 程序"));
+        assert!(ctrl.open_share_login().is_err());
+
+        fake.clear_login_failure();
+        let state = ctrl.retry_share();
+        assert_eq!(state["share"]["state"], "waiting_login");
+        assert_eq!(
+            state["share"]["login_url"],
+            "https://login.tailscale.com/a/fake-login"
+        );
+        ctrl.set_share(false);
+        ctrl.shutdown();
+    }
+
+    #[test]
+    fn login_poll_failure_enters_error_and_closing_while_waiting_cancels_polling() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.set_logged_in(false);
+        fake.fail_poll("Tailscale 守护进程已退出");
+        let (_temp, ctrl) = test_controller_with_fake("share-poll", &fake);
+        let port = free_port();
+        let key = "{{SECRET_h5k2za8d}}";
+        ctrl.set_service(true, Some(port as i64), Some(key.into()), None);
+
+        assert_eq!(ctrl.set_share(true)["share"]["state"], "waiting_login");
+        assert!(wait_for(|| ctrl.get_state()["share"]["state"] == "error"));
+        assert!(ctrl.get_state()["share"]["error"]
+            .as_str()
+            .unwrap()
+            .contains("守护进程已退出"));
+
+        // 等待登录时关闭分享必须取消轮询；之后登录完成也不能再拉起隧道。
+        let fake2 = crate::tunnel::FakeTunnel::default();
+        fake2.set_logged_in(false);
+        let (_temp2, ctrl2) = test_controller_with_fake("share-cancel", &fake2);
+        let port2 = free_port();
+        ctrl2.set_service(true, Some(port2 as i64), Some(key.into()), None);
+        assert_eq!(ctrl2.set_share(true)["share"]["state"], "waiting_login");
+        let state = ctrl2.set_share(false);
+        assert_eq!(state["share"]["state"], "off");
+        fake2.complete_login();
+        thread::sleep(Duration::from_millis(60));
+        let state = ctrl2.get_state();
+        assert_eq!(state["share"]["state"], "off");
+        assert_eq!(state["share"]["active"], false);
+        assert_eq!(fake2.start_calls(), 0);
+        ctrl.shutdown();
+        ctrl2.shutdown();
+    }
+
+    #[test]
+    fn startup_cleans_orphan_tunnel_instance() {
+        let fake = crate::tunnel::FakeTunnel::default();
+        fake.set_orphan(true);
+        let (_temp, ctrl) = test_controller_with_fake("share-orphan", &fake);
+        assert_eq!(fake.cleanup_calls(), 1);
+        assert!(!fake.orphan_running(), "orphan instance must be cleaned on startup");
+        assert!(ctrl.open_share_login().is_err());
     }
 }
