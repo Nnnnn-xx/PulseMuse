@@ -378,6 +378,14 @@
           <span class="alert-text" id="shareError"></span>
           <button type="button" class="btn btn-ghost share-retry-btn" id="shareRetryBtn" hidden>重试</button>
         </div>
+        <div class="share-help" id="shareHelp" hidden>
+          <p class="card-desc">请在 Tailscale 管理后台开启对应能力后，点击「重试」继续开启分享。应用不会修改你的 tailnet 配置。</p>
+          <div class="share-link-row">
+            <span class="field-label">管理后台</span>
+            <code id="shareHelpUrl"></code>
+            <button type="button" class="btn btn-primary" id="shareHelpBtn">打开管理后台</button>
+          </div>
+        </div>
       </section>
       <section class="card service-docs" aria-labelledby="serviceDocsTitle">
         <div class="card-head">

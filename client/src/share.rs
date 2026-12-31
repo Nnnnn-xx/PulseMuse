@@ -51,6 +51,8 @@ pub struct ShareStatus {
     pub phase: SharePhase,
     pub login_url: Option<String>,
     pub error: Option<String>,
+    pub help_url: Option<String>,
+    pub origin: Option<String>,
 }
 
 #[derive(Default)]
@@ -148,6 +150,8 @@ struct Lifecycle {
     phase: SharePhase,
     login_url: Option<String>,
     error: Option<String>,
+    help_url: Option<String>,
+    origin: Option<String>,
 }
 
 struct ControlInner {
@@ -177,6 +181,8 @@ impl ShareControl {
                     phase: SharePhase::Off,
                     login_url: None,
                     error: None,
+                    help_url: None,
+                    origin: None,
                 }),
                 cancel: Mutex::new(None),
             }),
@@ -189,14 +195,25 @@ impl ShareControl {
             phase: lifecycle.phase,
             login_url: lifecycle.login_url.clone(),
             error: lifecycle.error.clone(),
+            help_url: lifecycle.help_url.clone(),
+            origin: lifecycle.origin.clone(),
         }
     }
 
-    fn set_phase(&self, phase: SharePhase, login_url: Option<String>, error: Option<String>) {
+    fn set_phase(
+        &self,
+        phase: SharePhase,
+        login_url: Option<String>,
+        error: Option<String>,
+        help_url: Option<String>,
+        origin: Option<String>,
+    ) {
         let mut lifecycle = self.inner.lifecycle.lock().unwrap();
         lifecycle.phase = phase;
         lifecycle.login_url = login_url;
         lifecycle.error = error;
+        lifecycle.help_url = help_url;
+        lifecycle.origin = origin;
     }
 
     fn cancel_poll_locked(&self) {
@@ -220,7 +237,7 @@ impl ShareControl {
         }
         match self.inner.tunnel.start_login() {
             Ok(Some(url)) => {
-                self.set_phase(SharePhase::WaitingLogin, Some(url), None);
+                self.set_phase(SharePhase::WaitingLogin, Some(url), None, None, None);
                 let cancel = Arc::new(AtomicBool::new(false));
                 *self.inner.cancel.lock().unwrap() = Some(cancel.clone());
                 let control = self.clone();
@@ -229,7 +246,7 @@ impl ShareControl {
                     .spawn(move || control.poll_login_until_done(local_port, cancel));
             }
             Ok(None) => self.start_tunnel_locked(local_port),
-            Err(e) => self.set_phase(SharePhase::Error, None, Some(e)),
+            Err(e) => self.set_phase(SharePhase::Error, None, Some(e), None, None),
         }
     }
 
@@ -242,21 +259,51 @@ impl ShareControl {
     pub fn disable(&self) {
         let _guard = self.inner.op.lock().unwrap();
         self.cancel_poll_locked();
+        let _ = self.inner.tunnel.disable_funnel();
         let _ = self.inner.tunnel.stop();
         self.inner.tickets.stop();
-        self.set_phase(SharePhase::Off, None, None);
+        self.set_phase(SharePhase::Off, None, None, None, None);
+    }
+
+    fn set_funnel_error(&self, error: crate::tunnel::FunnelError) {
+        self.inner.tickets.stop();
+        self.set_phase(
+            SharePhase::Error,
+            None,
+            Some(error.message),
+            error.help_url,
+            None,
+        );
     }
 
     fn start_tunnel_locked(&self, local_port: u16) {
-        self.set_phase(SharePhase::Starting, None, None);
-        match self.inner.tunnel.start(local_port) {
-            Ok(()) => {
+        self.set_phase(SharePhase::Starting, None, None, None, None);
+        if let Err(e) = self.inner.tunnel.start(local_port) {
+            self.inner.tickets.stop();
+            self.set_phase(SharePhase::Error, None, Some(e), None, None);
+            return;
+        }
+        if let Err(e) = self.inner.tunnel.enable_funnel(local_port) {
+            let _ = self.inner.tunnel.disable_funnel();
+            self.set_funnel_error(e);
+            return;
+        }
+        match self.inner.tunnel.funnel_origin() {
+            Ok(origin) => {
+                let origin = origin.trim_end_matches('/').to_string();
+                if !origin.starts_with("https://") || origin.len() <= "https://".len() {
+                    let _ = self.inner.tunnel.disable_funnel();
+                    self.set_funnel_error(crate::tunnel::FunnelError::new(
+                        "Tailscale Funnel 未返回有效的公网 HTTPS 地址",
+                    ));
+                    return;
+                }
                 self.inner.tickets.start();
-                self.set_phase(SharePhase::Running, None, None);
+                self.set_phase(SharePhase::Running, None, None, None, Some(origin));
             }
             Err(e) => {
-                self.inner.tickets.stop();
-                self.set_phase(SharePhase::Error, None, Some(e));
+                let _ = self.inner.tunnel.disable_funnel();
+                self.set_funnel_error(e);
             }
         }
     }
@@ -295,7 +342,7 @@ impl ShareControl {
                         return;
                     }
                     if self.status().phase == SharePhase::WaitingLogin {
-                        self.set_phase(SharePhase::Error, None, Some(e));
+                        self.set_phase(SharePhase::Error, None, Some(e), None, None);
                     }
                     return;
                 }

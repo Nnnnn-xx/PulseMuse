@@ -137,6 +137,11 @@ fn open_share_login(controller: State<'_, Controller>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn open_share_help(controller: State<'_, Controller>) -> Result<(), String> {
+    controller.open_share_help()
+}
+
+#[tauri::command]
 fn disconnect_guest(controller: State<'_, Controller>) -> Value {
     controller.disconnect_guest()
 }
@@ -816,6 +821,7 @@ fn main() {
             set_share,
             retry_share,
             open_share_login,
+            open_share_help,
             disconnect_guest,
             ai_get_state,
             ai_provider_save,

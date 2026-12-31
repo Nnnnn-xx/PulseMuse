@@ -89,6 +89,9 @@
   const shareCopyLoginBtn = $("shareCopyLoginBtn");
   const shareLoginStatus = $("shareLoginStatus");
   const shareRetryBtn = $("shareRetryBtn");
+  const shareHelp = $("shareHelp");
+  const shareHelpUrl = $("shareHelpUrl");
+  const shareHelpBtn = $("shareHelpBtn");
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const panels = tabs.map((tab) =>
     document.getElementById(tab.getAttribute("aria-controls"))
@@ -333,6 +336,7 @@
     state: "off",
     login_url: null,
     error: null,
+    help_url: null,
   };
 
   let api = null;
@@ -974,6 +978,7 @@
     shareStopBtn.disabled = true;
     shareEndBtn.disabled = true;
     shareRetryBtn.disabled = true;
+    shareHelpBtn.disabled = true;
     try {
       const next = await action();
       if (next) applyState(next);
@@ -1004,6 +1009,16 @@
   shareRetryBtn.addEventListener("click", () =>
     runShareAction(() => api.retry_share())
   );
+  shareHelpBtn.addEventListener("click", async () => {
+    if (!api || shareBusy) return;
+    shareLocalError = "";
+    try {
+      await api.open_share_help();
+    } catch (err) {
+      shareLocalError = errText(err);
+    }
+    applyState(state);
+  });
   shareOpenLoginBtn.addEventListener("click", async () => {
     if (!api || shareBusy) return;
     shareLocalError = "";
@@ -5222,6 +5237,14 @@
     if (!shareBusy) {
       shareRetryBtn.disabled = false;
     }
+    const shareHelpLink = share.help_url || "";
+    shareHelp.hidden = !shareHelpLink;
+    if (shareHelpLink) {
+      shareHelpUrl.textContent = shareHelpLink;
+      if (!shareBusy) {
+        shareHelpBtn.disabled = false;
+      }
+    }
 
     // 波形区域
     const rows = waveStepsEl.querySelectorAll(".step-row");
@@ -5291,6 +5314,7 @@
       set_share: (enabled) => invoke("set_share", { enabled }),
       retry_share: () => invoke("retry_share"),
       open_share_login: () => invoke("open_share_login"),
+      open_share_help: () => invoke("open_share_help"),
       disconnect_guest: () => invoke("disconnect_guest"),
       scan_devices: (kind, timeoutSecs) =>
         invoke("scan_devices", { kind, timeoutSecs }),
