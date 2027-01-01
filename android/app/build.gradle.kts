@@ -39,7 +39,15 @@ if (releaseSigningValues.any { it != null } && !hasReleaseSigning) {
 }
 val buildingRelease = gradle.startParameter.taskNames.any { raw ->
     val task = raw.substringAfterLast(':')
-    task in setOf("assemble", "assembleRelease", "bundleRelease", "installRelease", "packageRelease")
+    task in setOf(
+        "assemble",
+        "assembleRelease",
+        "bundle",
+        "bundleRelease",
+        "signReleaseBundle",
+        "installRelease",
+        "packageRelease",
+    )
 }
 if (buildingRelease && !hasReleaseSigning) {
     throw GradleException(
@@ -57,9 +65,9 @@ android {
         applicationId = "com.pulsemuse.android"
         minSdk = 29
         targetSdk = 35
-        versionCode = 5
+        versionCode = 6
 
-        versionName = "1.3.0"
+        versionName = "1.3.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
