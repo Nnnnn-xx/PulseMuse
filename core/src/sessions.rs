@@ -35,25 +35,6 @@ pub struct SessionContext {
     pub user_card: Option<String>,
 }
 
-/// 为旧数据库中的会话补齐同步标识。
-pub fn populate_missing_session_sync_ids(conn: &Connection) -> Result<(), String> {
-    let rows: Vec<i64> = conn
-        .prepare("SELECT id FROM sessions WHERE sync_id = ''")
-        .and_then(|mut stmt| {
-            stmt.query_map([], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .map_err(|e| format!("读取会话同步标识失败：{e}"))?;
-    for id in rows {
-        conn.execute(
-            "UPDATE sessions SET sync_id = ?1 WHERE id = ?2",
-            rusqlite::params![new_sync_id(), id],
-        )
-        .map_err(|e| format!("写入会话同步标识失败：{e}"))?;
-    }
-    Ok(())
-}
-
 /// 同步引擎在独立打开数据库时确保会话、消息表与同步标识存在。
 pub fn ensure_session_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
@@ -81,37 +62,6 @@ pub fn ensure_session_schema(conn: &Connection) -> Result<(), String> {
          CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);",
     )
     .map_err(|e| format!("初始化会话同步表失败：{e}"))?;
-    crate::ai::ensure_column(
-        conn,
-        "sessions",
-        "sync_id",
-        "sync_id TEXT NOT NULL DEFAULT ''",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "sessions",
-        "user_card_id",
-        "user_card_id INTEGER REFERENCES user_cards(id) ON DELETE RESTRICT",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "messages",
-        "is_opening",
-        "is_opening INTEGER NOT NULL DEFAULT 0",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "messages",
-        "has_control",
-        "has_control INTEGER NOT NULL DEFAULT 0",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "messages",
-        "control",
-        "control TEXT NOT NULL DEFAULT '[]'",
-    )?;
-    populate_missing_session_sync_ids(conn)?;
     Ok(())
 }
 

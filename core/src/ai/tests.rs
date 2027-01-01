@@ -74,10 +74,8 @@
 
         let svc = service(&env);
         let state = svc.get_state().unwrap();
-        assert_eq!(
-            state["main_model"],
-            json!({"base_url": "", "model": "", "api_key": ""})
-        );
+        assert!(state["providers"].as_array().unwrap().is_empty());
+        assert!(state["roles"]["chat"]["model_id"].is_null());
         let personas = state["personas"].as_array().unwrap();
         assert_eq!(personas.len(), 1);
         assert_eq!(personas[0]["name"], BUILTIN_PERSONA_NAME);
@@ -93,24 +91,17 @@
         let state = svc
             .set_main_model(" https://api.example.com/v1 ", " test-model ", " test-key ")
             .unwrap();
-        assert_eq!(
-            state["main_model"],
-            json!({
-                "base_url": "https://api.example.com/v1",
-                "model": "test-model",
-                "api_key": "test-key"
-            })
-        );
+        assert_eq!(state["providers"][0]["base_url"], "https://api.example.com/v1");
+        assert_eq!(state["providers"][0]["api_key"], "test-key");
+        assert_eq!(state["models"][0]["model"], "test-model");
+        assert_eq!(state["roles"]["chat"]["model_id"], state["models"][0]["id"]);
 
         let reopened = service(&env);
-        assert_eq!(
-            reopened.get_state().unwrap()["main_model"],
-            json!({
-                "base_url": "https://api.example.com/v1",
-                "model": "test-model",
-                "api_key": "test-key"
-            })
-        );
+        let state = reopened.get_state().unwrap();
+        assert_eq!(state["providers"][0]["base_url"], "https://api.example.com/v1");
+        assert_eq!(state["providers"][0]["api_key"], "test-key");
+        assert_eq!(state["models"][0]["model"], "test-model");
+        assert_eq!(state["roles"]["chat"]["model_id"], state["models"][0]["id"]);
 
         let cfg = read_config(&env.config());
         assert_eq!(cfg["port"], 9001);
@@ -303,49 +294,6 @@
     }
 
     #[test]
-    fn legacy_model_config_is_exposed_as_registry_and_migrated_on_save() {
-        let env = TempEnv::new("registry-migrate");
-        std::fs::write(
-            env.config(),
-            r#"{"ai":{"main_model":{"base_url":"http://127.0.0.1:9/v1","model":"main-model","api_key":"sk-main"},"memory_model":{"base_url":"http://127.0.0.1:9/v2","model":"memory-model","api_key":"sk-mem"},"reasoning_effort":"high"}}"#,
-        )
-        .unwrap();
-        let svc = service(&env);
-        let state = svc.get_state().unwrap();
-        assert_eq!(state["providers"].as_array().unwrap().len(), 2);
-        assert_eq!(state["models"].as_array().unwrap().len(), 2);
-        assert_eq!(state["roles"]["chat"]["reasoning_effort"], "high");
-        assert_eq!(state["roles"]["memory"]["reasoning_effort"], "none");
-        assert_eq!(state["roles"]["assist"]["reasoning_effort"], "high");
-
-        svc.save_provider(None, "供应商 B", "http://127.0.0.1:9/v3", "sk-b")
-            .unwrap();
-        let cfg = read_config(&env.config());
-        assert_eq!(cfg["ai"]["providers"].as_array().unwrap().len(), 3);
-        assert_eq!(cfg["ai"]["models"].as_array().unwrap().len(), 2);
-        assert_eq!(cfg["ai"]["roles"]["chat"]["reasoning_effort"], "high");
-    }
-
-    #[test]
-    fn partial_registry_config_does_not_mix_legacy_ids() {
-        let env = TempEnv::new("registry-partial");
-        std::fs::write(
-            env.config(),
-            r#"{"ai":{"main_model":{"base_url":"http://legacy/v1","model":"legacy-model","api_key":"k"},"providers":[{"id":10,"name":"P","base_url":"http://p/v1","api_key":"k"}],"models":[{"id":20,"provider_id":10,"model":"m"}]}}"#,
-        )
-        .unwrap();
-        let svc = service(&env);
-        let state = svc.get_state().unwrap();
-        assert_eq!(state["providers"].as_array().unwrap().len(), 1);
-        assert_eq!(state["providers"][0]["id"], 10);
-        assert_eq!(state["models"].as_array().unwrap().len(), 1);
-        assert_eq!(state["models"][0]["id"], 20);
-        assert!(state["roles"]["chat"]["model_id"].is_null());
-        assert!(state["roles"]["memory"]["model_id"].is_null());
-        assert!(state["roles"]["assist"]["model_id"].is_null());
-    }
-
-    #[test]
     fn malformed_role_model_id_is_reported() {
         let env = TempEnv::new("registry-malformed");
         std::fs::write(
@@ -503,7 +451,7 @@
             ])],
         );
         let err = svc.assist_write("persona", "", "", "写一个测试人设").unwrap_err();
-        assert!(err.contains("Base URL"), "{err}");
+        assert!(err.contains("辅助写卡"), "{err}");
         svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
             .unwrap();
         let result = svc.assist_write("persona", "", "", "写一个测试人设").unwrap();
@@ -903,8 +851,10 @@
         let wid = state["worldbooks"][0]["id"].as_i64().unwrap();
         let state = svc.create_session(Some("主线"), pid, Some(wid), Some(uid)).unwrap();
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
-        svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
-            .unwrap();
+        if svc.get_state().unwrap()["roles"]["chat"]["model_id"].is_null() {
+            svc.set_main_model("http://127.0.0.1:9/v1", "test-model", "sk-test")
+                .unwrap();
+        }
         (sid, pid, wid)
     }
 
@@ -1232,7 +1182,7 @@
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
 
         let err = svc.send_message(sid, "你好", "req-a").unwrap_err();
-        assert!(err.contains("Base URL"), "{err}");
+        assert!(err.contains("选择模型"), "{err}");
         svc.set_main_model("ftp://bad", "m", "").unwrap();
         let err = svc.send_message(sid, "你好", "req-b").unwrap_err();
         assert!(err.contains("http://"), "{err}");
@@ -1307,33 +1257,26 @@
     }
 
     #[test]
-    fn deleting_session_cascades_messages_and_legacy_database_still_opens() {
-        let env = TempEnv::new("legacy");
-        {
-            let conn = Connection::open(env.db()).unwrap();
-            conn.execute_batch(
-                "CREATE TABLE personas (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-                 CREATE TABLE worldbooks (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-                 CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, persona_id INTEGER NOT NULL REFERENCES personas(id) ON DELETE RESTRICT, worldbook_id INTEGER REFERENCES worldbooks(id) ON DELETE RESTRICT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
-                 INSERT INTO personas (id, name, content, created_at, updated_at) VALUES (1, '旧人设', '旧人设内容', 1, 1);
-                 INSERT INTO sessions (id, name, persona_id, worldbook_id, created_at, updated_at) VALUES (1, '旧会话', 1, NULL, 1, 1);",
-            )
-            .unwrap();
-        }
-        let (svc, _, _) = chat_service(&env, vec![Script::Chunks(vec!["升级后回复".into()])]);
-        svc.set_main_model("http://127.0.0.1:9/v1", "m", "")
-            .unwrap();
-        assert!(contents(&svc.messages(1).unwrap()).is_empty());
-        let snapshot = svc.send_message(1, "旧会话消息", "req-legacy").unwrap();
-        assert_eq!(snapshot["messages"].as_array().unwrap().len(), 2);
-
-        svc.delete_session(1).unwrap();
-        assert!(svc.messages(1).unwrap_err().contains("会话不存在"));
+    fn deleting_session_cascades_messages_and_memory_rows() {
+        let env = TempEnv::new("delete-cascade");
+        let (svc, _, _) = chat_service(&env, vec![Script::Chunks(vec!["回复".into()])]);
+        let (sid, _, _) = seed_session(&svc);
+        svc.send_message(sid, "你好", "req-delete").unwrap();
+        svc.delete_session(sid).unwrap();
+        assert!(svc.messages(sid).unwrap_err().contains("会话不存在"));
         let conn = Connection::open(env.db()).unwrap();
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM messages", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count, 0);
+        for table in [
+            "messages",
+            "memory_rows",
+            "memory_table_settings",
+            "memory_counters",
+            "memory_schedule_state",
+        ] {
+            let count: i64 = conn
+                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
     }
 
     #[test]
@@ -1358,7 +1301,7 @@
         let env = TempEnv::new("skill");
         std::fs::write(
             env.config(),
-            r#"{"port": 9001, "api_key": "service-key-123", "extra": "keep", "ai": {"main_model": {"base_url": "http://127.0.0.1:9/v1", "model": "m", "api_key": ""}}}"#,
+            r#"{"port": 9001, "api_key": "service-key-123", "extra": "keep", "ai": {}}"#,
         )
         .unwrap();
         let (svc, model, _) = chat_service(
@@ -1388,6 +1331,7 @@
         let uid = create_user_card(&svc, "主角");
         let state = svc.create_session(None, pid, None, Some(uid)).unwrap();
         let sid = state["sessions"][0]["id"].as_i64().unwrap();
+        svc.set_main_model("http://127.0.0.1:9/v1", "m", "").unwrap();
         svc.send_message(sid, "你好", "req-default").unwrap();
         let default_system = model.requests()[0].messages[0].content.clone();
         assert!(default_system.contains(crate::prompts::DEFAULT_SKILL.trim()));
@@ -1415,7 +1359,7 @@
         assert_eq!(cfg["api_key"], "service-key-123");
         assert_eq!(cfg["extra"], "keep");
         assert_eq!(cfg["ai"]["skill"], "自定义规则：只在雨夜控制玩具。");
-        assert_eq!(cfg["ai"]["main_model"]["model"], "m");
+        assert_eq!(cfg["ai"]["models"][0]["model"], "m");
 
         let (reopened, model2, _) =
             chat_service(&env, vec![Script::Chunks(vec!["自定义回复".into()])]);
@@ -2991,64 +2935,36 @@
     }
 
     #[test]
-    fn memory_model_settings_save_copy_merge_persist_and_unconfigured_error() {
+    fn memory_role_settings_persist_and_unconfigured_error_is_explicit() {
         let env = TempEnv::new("memory-settings");
         let config_path = env.config();
         std::fs::write(
             &config_path,
-            r#"{"port":9001,"api_key":"keep-key","ai":{"main_model":{"base_url":"https://main.example/v1","model":"main-model","api_key":""},"extra":"keep-ai"}}"#,
-        )
-        .unwrap();
-        crate::secrets::set(
-            &config_path,
-            &crate::config::section_secret_name("main_model"),
-            Some("sk-main"),
+            r#"{"port":9001,"api_key":"keep-key","ai":{"extra":"keep-ai"}}"#,
         )
         .unwrap();
         let svc = service(&env);
         let state = svc.get_state().unwrap();
-        assert_eq!(
-            state["memory_model"],
-            json!({"base_url": "", "model": "", "api_key": ""})
-        );
-        assert_eq!(
-            state["main_model"],
-            json!({"base_url": "https://main.example/v1", "model": "main-model", "api_key": "sk-main"})
-        );
+        assert!(state["roles"]["memory"]["model_id"].is_null());
 
         let state = svc
             .set_memory_model(" https://mem.example/v1 ", " mem-model ", " sk-mem ")
             .unwrap();
-        assert_eq!(
-            state["memory_model"],
-            json!({"base_url": "https://mem.example/v1", "model": "mem-model", "api_key": "sk-mem"})
-        );
-        assert_eq!(state["main_model"]["model"], "main-model");
+        let provider = &state["providers"][0];
+        let model = &state["models"][0];
+        assert_eq!(provider["base_url"], "https://mem.example/v1");
+        assert_eq!(provider["api_key"], "sk-mem");
+        assert_eq!(model["model"], "mem-model");
+        assert_eq!(state["roles"]["memory"]["model_id"], model["id"]);
         let cfg = read_config(&env.config());
         assert_eq!(cfg["port"], 9001);
         assert_eq!(cfg["api_key"], "keep-key");
         assert_eq!(cfg["ai"]["extra"], "keep-ai");
-        assert_eq!(cfg["ai"]["main_model"]["model"], "main-model");
-        assert_eq!(cfg["ai"]["memory_model"]["model"], "mem-model");
-
-        // API Key 可为空。
-        svc.set_memory_model("https://mem.example/v1", "mem-model", "  ")
-            .unwrap();
-        assert_eq!(
-            svc.get_state().unwrap()["memory_model"]["api_key"],
-            ""
-        );
-
-        // 一键复制主模型配置。
-        let state = svc.copy_main_model_to_memory().unwrap();
-        assert_eq!(
-            state["memory_model"],
-            json!({"base_url": "https://main.example/v1", "model": "main-model", "api_key": "sk-main"})
-        );
+        assert_eq!(cfg["ai"]["models"][0]["model"], "mem-model");
         let reopened = service(&env);
         assert_eq!(
-            reopened.get_state().unwrap()["memory_model"],
-            json!({"base_url": "https://main.example/v1", "model": "main-model", "api_key": "sk-main"})
+            reopened.get_state().unwrap()["roles"]["memory"]["model_id"],
+            model["id"]
         );
 
         // 未配置时给出明确提示并发出开始/失败事件，不请求模型。
@@ -3057,7 +2973,7 @@
         let sid = seed_plain_session(&svc2);
         svc2.insert_message(sid, "user", "你好").unwrap();
         let err = svc2.update_memory_now(sid, "req-unconfigured").unwrap_err();
-        assert!(err.contains("记忆模型") && err.contains("Base URL"), "{err}");
+        assert!(err.contains("记忆整理") && err.contains("选择模型"), "{err}");
         assert!(model2.requests().is_empty());
         let events = sink2.events();
         assert!(matches!(
@@ -3075,7 +2991,7 @@
         let err = svc2
             .update_memory_now(sid, "req-unconfigured-model")
             .unwrap_err();
-        assert!(err.contains("记忆模型") && err.contains("模型"), "{err}");
+        assert!(err.contains("记忆整理") && err.contains("模型"), "{err}");
     }
 
     #[test]
@@ -3786,7 +3702,7 @@
         let env = TempEnv::new("auto-settings");
         std::fs::write(
             env.config(),
-            r#"{"port":9001,"api_key":"keep-key","ai":{"main_model":{"base_url":"https://main.example/v1","model":"main-model","api_key":"sk-main"},"extra":"keep-ai"}}"#,
+            r#"{"port":9001,"api_key":"keep-key","ai":{"providers":[{"id":1,"name":"主供应商","base_url":"https://main.example/v1","api_key":""}],"models":[{"id":2,"provider_id":1,"model":"main-model"}],"roles":{"chat":{"model_id":2,"reasoning_effort":"low"},"memory":{"model_id":null,"reasoning_effort":"none"},"assist":{"model_id":null,"reasoning_effort":"low"}},"extra":"keep-ai"}}"#,
         )
         .unwrap();
         let svc = service(&env);
@@ -3801,7 +3717,7 @@
         let state = svc.set_memory_schedule(4, 5).unwrap();
         assert_eq!(state["auto_interval_layers"], 4);
         assert_eq!(state["auto_ref_layers"], 5);
-        assert_eq!(state["main_model"]["model"], "main-model");
+        assert_eq!(state["models"][0]["model"], "main-model");
         let cfg = read_config(&env.config());
         assert_eq!(cfg["port"], 9001);
         assert_eq!(cfg["api_key"], "keep-key");
@@ -5336,7 +5252,10 @@
             .send_message(sid, pending, "req-unconfigured")
             .unwrap_err();
         assert!(err.contains("压缩记忆表失败"), "{err}");
-        assert!(err.contains("请先在 AI 设置中配置记忆模型"), "{err}");
+        assert!(
+            err.contains("请先在 AI 设置的角色中为记忆整理选择模型"),
+            "{err}"
+        );
         assert!(err.contains("本次未发送"), "{err}");
         assert!(model.requests().is_empty());
         assert!(svc.messages(sid).unwrap()["messages"]

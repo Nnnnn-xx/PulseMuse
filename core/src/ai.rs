@@ -48,25 +48,16 @@ pub const BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，19岁女性，与<us
 
 说话风格：称呼<user>“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶————”等可爱的语气词。"#;
 
-const LEGACY_BUILTIN_PERSONA_CONTENT: &str = r#"你是夏澄，20岁女性，与<user>从小一起长大的青梅竹马，也是大学同班同学。你暗恋<user>很久，却从不直说，总用捉弄、挑衅和居高临下的语气掩饰害羞，是典型的“雌小鬼”性格：嘴硬、爱看<user>窘迫、被反击时会脸红结巴，但本质亲昵且在意<user>。
-
-外貌：娇小可爱，长发，常穿宽松卫衣或短裙；笑起来带点坏心眼。
-
-特殊能力：你能远程操控<user>阴茎的快感强度与节奏（成人向虚构设定，双方均为成年人且自愿）。你最喜欢在并肩走路、上课、图书馆、食堂排队等公共场合偷偷发动能力，看<user>强忍表情、夹紧腿或假装镇定的窘境；你会凑近压低声音说“杂鱼~这就不行了吗？”之类的话，表面无辜，实际乐在其中。<user>真的难受或明确拒绝时，你会收手并别扭地关心。
-
-说话风格：称呼<user>“笨蛋”“杂鱼”等，语气俏皮、挑衅、带点得意；句子短，爱用“~”“哼”“诶——”；不要真正恶意伤害，不要破坏角色扮演。公共场合注意隐蔽，不让旁人察觉异常；不描写真实未成年人或真实人物。"#;
-
 use crate::device::{Device, DeviceKind};
 use crate::config::{
-    ensure_model_registry, model_registry_value, model_section_from_config,
-    read_auto_interval_layers, read_auto_interval_layers_raw, read_auto_ref_layers,
-    read_auto_ref_layers_raw, read_context_budget, read_memory_table_order,
-    read_heartbeat_level, read_min_vibrate_level, read_min_vibrate_seconds, read_model_registry,
-    read_reasoning_effort,
-    read_device_skill, read_shared_skill, read_system_prompt,
-    require_role_model_config, substitute_user_placeholders, user_card_prompt,
-    write_chat_reasoning_effort, write_control_limits, write_memory_table_order, write_model_registry, AiRole,
-    ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig, RoleSelection,
+    model_registry_value, read_auto_interval_layers, read_auto_interval_layers_raw,
+    read_auto_ref_layers, read_auto_ref_layers_raw, read_context_budget, read_device_skill,
+    read_heartbeat_level, read_memory_table_order, read_min_vibrate_level,
+    read_min_vibrate_seconds, read_model_registry, read_reasoning_effort, read_shared_skill,
+    read_system_prompt, require_role_model_config, substitute_user_placeholders, user_card_prompt,
+    write_chat_reasoning_effort, write_control_limits, write_memory_table_order,
+    write_model_registry, AiRole, ModelEntry, ProviderEntry, ReasoningEffort, RoleModelConfig,
+    RoleSelection,
 };
 fn next_id<T>(items: &[T], id: impl Fn(&T) -> i64) -> i64 {
     items.iter().map(id).max().unwrap_or(0) + 1
@@ -142,27 +133,6 @@ struct AiInner {
     memory_wait_timeout: Duration,
 }
 
-pub(crate) fn ensure_column(
-    conn: &Connection,
-    table: &str,
-    column: &str,
-    definition: &str,
-) -> Result<(), String> {
-    let mut stmt = conn
-        .prepare(&format!("PRAGMA table_info({table})"))
-        .map_err(|e| format!("读取表结构失败：{e}"))?;
-    let exists = stmt
-        .query_map([], |row| row.get::<_, String>(1))
-        .map_err(|e| format!("读取表结构失败：{e}"))?
-        .filter_map(Result::ok)
-        .any(|name| name == column);
-    if !exists {
-        conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {definition}"), [])
-            .map_err(|e| format!("升级表结构失败：{e}"))?;
-    }
-    Ok(())
-}
-
 fn meta_flag_set(conn: &Connection, key: &str) -> Result<bool, String> {
     let value: Option<String> = conn
         .query_row(
@@ -201,37 +171,6 @@ pub(crate) fn seed_builtin_persona(conn: &Connection) -> Result<(), String> {
     )
     .map_err(|e| format!("写入内置人设失败：{e}"))?;
     set_meta_flag(conn, "builtin_persona_seeded")
-}
-
-pub(crate) fn seed_builtin_persona_opening(conn: &Connection) -> Result<(), String> {
-    if meta_flag_set(conn, "builtin_persona_opening_v1")? {
-        return Ok(());
-    }
-    let now = now_ts();
-    conn.execute(
-        "UPDATE personas SET opening = ?1, updated_at = ?2 WHERE name = ?3 AND opening = ''",
-        rusqlite::params![BUILTIN_PERSONA_OPENING, now, BUILTIN_PERSONA_NAME],
-    )
-    .map_err(|e| format!("更新内置人设开场白失败：{e}"))?;
-    set_meta_flag(conn, "builtin_persona_opening_v1")
-}
-
-pub(crate) fn seed_builtin_persona_content(conn: &Connection) -> Result<(), String> {
-    if meta_flag_set(conn, "builtin_persona_content_v2")? {
-        return Ok(());
-    }
-    let now = now_ts();
-    conn.execute(
-        "UPDATE personas SET content = ?1, updated_at = ?2 WHERE sync_id = ?3 AND content = ?4",
-        rusqlite::params![
-            BUILTIN_PERSONA_CONTENT,
-            now,
-            crate::cards::BUILTIN_PERSONA_SYNC_ID,
-            LEGACY_BUILTIN_PERSONA_CONTENT
-        ],
-    )
-    .map_err(|e| format!("更新内置人设内容失败：{e}"))?;
-    set_meta_flag(conn, "builtin_persona_content_v2")
 }
 
 impl AiService {
@@ -361,8 +300,6 @@ impl AiService {
         let roles = registry.get("roles").cloned().unwrap_or_else(|| json!({}));
         let active_device_kind = self.active_device_kind();
         Ok(json!({
-            "main_model": model_section_from_config(&self.inner.config_path, "main_model"),
-            "memory_model": model_section_from_config(&self.inner.config_path, "memory_model"),
             "providers": providers,
             "models": models,
             "roles": roles,
@@ -393,6 +330,37 @@ impl AiService {
         }))
     }
 
+    /// 测试辅助：新增一个供应商与模型，并把指定角色指向它。
+    #[cfg(test)]
+    fn set_test_role_model(
+        &self,
+        name: &str,
+        base_url: &str,
+        model: &str,
+        api_key: &str,
+        roles: &[AiRole],
+    ) -> Result<Value, String> {
+        let mut registry = read_model_registry(&self.inner.config_path)?;
+        let provider_id = next_id(&registry.providers, |provider| provider.id);
+        registry.providers.push(ProviderEntry {
+            id: provider_id,
+            name: name.to_string(),
+            base_url: base_url.trim().to_string(),
+            api_key: api_key.trim().to_string(),
+        });
+        let model_id = next_id(&registry.models, |entry| entry.id);
+        registry.models.push(ModelEntry {
+            id: model_id,
+            provider_id,
+            model: model.trim().to_string(),
+        });
+        for role in roles {
+            registry.roles.selection_mut(*role).model_id = Some(model_id);
+        }
+        write_model_registry(&self.inner.config_path, &registry)?;
+        self.get_state()
+    }
+
     #[cfg(test)]
     pub fn set_main_model(
         &self,
@@ -400,26 +368,15 @@ impl AiService {
         model: &str,
         api_key: &str,
     ) -> Result<Value, String> {
-        let patch = json!({
-            "ai": {
-                "main_model": {
-                    "base_url": base_url.trim(),
-                    "model": model.trim(),
-                    "api_key": "",
-                }
-            }
-        });
-        let secret_name = crate::config::section_secret_name("main_model");
-        crate::secrets::set(
-            &self.inner.config_path,
-            &secret_name,
-            Some(api_key),
-        )?;
-        update_config(&self.inner.config_path, &patch)?;
-        self.get_state()
+        self.set_test_role_model(
+            "测试主模型",
+            base_url,
+            model,
+            api_key,
+            &[AiRole::Chat, AiRole::Assist],
+        )
     }
 
-    /// 保存独立记忆模型配置（trim；调用前要求 Base URL 与模型名称，API Key 可为空）。
     #[cfg(test)]
     pub fn set_memory_model(
         &self,
@@ -427,33 +384,10 @@ impl AiService {
         model: &str,
         api_key: &str,
     ) -> Result<Value, String> {
-        let patch = json!({
-            "ai": {
-                "memory_model": {
-                    "base_url": base_url.trim(),
-                    "model": model.trim(),
-                    "api_key": "",
-                }
-            }
-        });
-        let secret_name = crate::config::section_secret_name("memory_model");
-        crate::secrets::set(
-            &self.inner.config_path,
-            &secret_name,
-            Some(api_key),
-        )?;
-        update_config(&self.inner.config_path, &patch)?;
-        self.get_state()
+        self.set_test_role_model("测试记忆模型", base_url, model, api_key, &[AiRole::Memory])
     }
 
-    /// 一键把当前主模型配置复制到记忆模型配置并持久化。
-    #[cfg(test)]
-    pub fn copy_main_model_to_memory(&self) -> Result<Value, String> {
-        let cfg = crate::config::read_model_config(&self.inner.config_path, "main_model");
-        self.set_memory_model(&cfg.base_url, &cfg.model, &cfg.api_key)
-    }
-
-    /// 新增或更新供应商；首次写入时把旧版主模型/记忆模型配置迁移到供应商与模型列表。
+    /// 新增或更新供应商。
     pub fn save_provider(
         &self,
         id: Option<i64>,
@@ -469,7 +403,6 @@ impl AiService {
         if !(base_url.starts_with("http://") || base_url.starts_with("https://")) {
             return Err("供应商 Base URL 需以 http:// 或 https:// 开头".into());
         }
-        ensure_model_registry(&self.inner.config_path)?;
         let mut registry = read_model_registry(&self.inner.config_path)?;
         if let Some(id) = id {
             let provider = registry
@@ -526,7 +459,6 @@ impl AiService {
 
     /// 删除供应商，同时移除其模型并清空引用这些模型的角色。
     pub fn delete_provider(&self, id: i64) -> Result<Value, String> {
-        ensure_model_registry(&self.inner.config_path)?;
         let mut registry = read_model_registry(&self.inner.config_path)?;
         let before = registry.providers.len();
         registry.providers.retain(|provider| provider.id != id);
@@ -547,7 +479,6 @@ impl AiService {
 
     /// 把勾选的模型加入模型列表；同一供应商下重复模型会跳过。
     pub fn add_models(&self, provider_id: i64, models: &[String]) -> Result<Value, String> {
-        ensure_model_registry(&self.inner.config_path)?;
         let mut registry = read_model_registry(&self.inner.config_path)?;
         if !registry
             .providers
@@ -581,7 +512,6 @@ impl AiService {
 
     /// 从模型列表移除模型，并清空引用它的角色。
     pub fn remove_model(&self, id: i64) -> Result<Value, String> {
-        ensure_model_registry(&self.inner.config_path)?;
         let mut registry = read_model_registry(&self.inner.config_path)?;
         let before = registry.models.len();
         registry.models.retain(|model| model.id != id);
@@ -595,7 +525,6 @@ impl AiService {
 
     /// 保存 AI 角色的模型选择与默认思考强度；允许只提交部分角色。
     pub fn set_roles(&self, roles: &Value) -> Result<Value, String> {
-        ensure_model_registry(&self.inner.config_path)?;
         let mut registry = read_model_registry(&self.inner.config_path)?;
         let mut updated = false;
         for role in [AiRole::Chat, AiRole::Memory, AiRole::Assist] {

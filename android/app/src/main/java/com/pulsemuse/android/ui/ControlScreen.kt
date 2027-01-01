@@ -1049,34 +1049,39 @@ private fun DragControlCard(
                         var y = 0f
                         fun levelAt(py: Float): Float =
                             (1f - py / size.height.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f) * 100f
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                y = offset.y
-                                dragging = true
-                                value = levelAt(y)
-                                lastSend = frameMs
-                                samples.add(frameMs to value)
-                                controller.setIntensity(value.roundToInt())
-                                onRunningChange(true)
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                if (!dragging) return@detectDragGestures
-                                y += dragAmount.y
-                                value = levelAt(y)
-                                val now = frameMs
-                                if (now - lastSample >= 40) {
-                                    samples.add(now to value)
-                                    lastSample = now
-                                }
-                                if (now - lastSend >= 70) {
-                                    lastSend = now
+                        try {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    y = offset.y
+                                    dragging = true
+                                    value = levelAt(y)
+                                    lastSend = frameMs
+                                    samples.add(frameMs to value)
                                     controller.setIntensity(value.roundToInt())
-                                }
-                            },
-                            onDragEnd = { finishDrag() },
-                            onDragCancel = { finishDrag() },
-                        )
+                                    onRunningChange(true)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    if (!dragging) return@detectDragGestures
+                                    y += dragAmount.y
+                                    value = levelAt(y)
+                                    val now = frameMs
+                                    if (now - lastSample >= 40) {
+                                        samples.add(now to value)
+                                        lastSample = now
+                                    }
+                                    if (now - lastSend >= 70) {
+                                        lastSend = now
+                                        controller.setIntensity(value.roundToInt())
+                                    }
+                                },
+                                onDragEnd = { finishDrag() },
+                                onDragCancel = { finishDrag() },
+                            )
+                        } finally {
+                            // enabled 变化会取消手势协程，此时 onDragCancel 不会触发；兜底结束拖动并停止输出。
+                            finishDrag()
+                        }
                     },
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {

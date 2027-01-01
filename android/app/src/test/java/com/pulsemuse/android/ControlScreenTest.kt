@@ -1,5 +1,6 @@
 package com.pulsemuse.android
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -238,6 +239,63 @@ class ControlScreenTest {
         composeRule.onNodeWithTag("dashboard-stop").assertIsEnabled()
         composeRule.onNodeWithTag("dashboard-stop").performClick()
         assertEquals(listOf(0), bridge.intensities)
+    }
+
+    @Test
+    fun dragCancelledByEnabledChangeClearsRunningState() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.snapshotValue = ControlSnapshot(
+            phase = "connected",
+            error = null,
+            battery = 80u,
+            running = false,
+            intensity = null,
+            connected = true,
+            selectedAddress = "AA:BB",
+            selectedName = "TF-ROCK",
+            mode = 2u,
+            heating = false,
+            wave = WaveSnapshot(
+                active = false,
+                looping = false,
+                index = 0u,
+                total = 0u,
+                strength = 0.0,
+                remaining = 0.0,
+                elapsed = 0.0,
+                duration = 0.0,
+            ),
+            soundOn = false,
+            soundError = null,
+            soundLevel = 0,
+            soundDb = -120.0,
+            soundRunning = false,
+            aiControlled = false,
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+        composeRule.onNodeWithTag("control-tab-drag").performScrollTo().performClick()
+        composeRule.onNodeWithTag("drag-pad").performScrollTo().performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -60f))
+        }
+        composeRule.waitForIdle()
+        assert(bridge.intensities.isNotEmpty())
+
+        // 拖动中 enabled 变成 false（外部开始波形），手势协程被取消，应结束拖动并停止输出。
+        bridge.snapshotValue = bridge.snapshotValue.copy(
+            wave = bridge.snapshotValue.wave.copy(active = true, total = 1u, duration = 5.0, remaining = 5.0),
+        )
+        controller.refresh()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("drag-pad").performTouchInput { up() }
+        composeRule.waitForIdle()
+        assertEquals(1, bridge.stopCalls)
+        composeRule.onNodeWithTag("control-tab-intensity").performScrollTo().performClick()
+        composeRule.onNodeWithText("当前模式：序列").assertIsDisplayed()
     }
 
     @Test

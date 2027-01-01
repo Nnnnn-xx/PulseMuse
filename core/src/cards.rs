@@ -284,35 +284,6 @@ pub fn delete_user_card(conn: &Connection, id: i64) -> Result<(), String> {
     delete_card(conn, CardKind::UserCard, id)
 }
 
-/// 为旧数据库中的卡片补齐同步标识；内置人设使用固定标识。
-pub fn populate_missing_sync_ids(conn: &Connection) -> Result<(), String> {
-    for kind in [CardKind::Persona, CardKind::Worldbook, CardKind::UserCard] {
-        let rows: Vec<(i64, String)> = conn
-            .prepare(&format!(
-                "SELECT id, name FROM {} WHERE sync_id = ''",
-                kind.table()
-            ))
-            .and_then(|mut stmt| {
-                stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .map_err(|e| format!("读取{}同步标识失败：{e}", kind.label()))?;
-        for (id, name) in rows {
-            let sync_id = if kind == CardKind::Persona && name == crate::ai::BUILTIN_PERSONA_NAME {
-                BUILTIN_PERSONA_SYNC_ID.to_string()
-            } else {
-                new_sync_id()
-            };
-            conn.execute(
-                &format!("UPDATE {} SET sync_id = ?1 WHERE id = ?2", kind.table()),
-                rusqlite::params![sync_id, id],
-            )
-            .map_err(|e| format!("写入{}同步标识失败：{e}", kind.label()))?;
-        }
-    }
-    Ok(())
-}
-
 /// 同步引擎在独立打开数据库时确保卡片表与同步标识存在。
 pub fn ensure_card_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
@@ -347,34 +318,7 @@ pub fn ensure_card_schema(conn: &Connection) -> Result<(), String> {
          );",
     )
     .map_err(|e| format!("初始化卡片同步表失败：{e}"))?;
-    crate::ai::ensure_column(
-        conn,
-        "personas",
-        "sync_id",
-        "sync_id TEXT NOT NULL DEFAULT ''",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "worldbooks",
-        "sync_id",
-        "sync_id TEXT NOT NULL DEFAULT ''",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "user_cards",
-        "sync_id",
-        "sync_id TEXT NOT NULL DEFAULT ''",
-    )?;
-    crate::ai::ensure_column(
-        conn,
-        "personas",
-        "opening",
-        "opening TEXT NOT NULL DEFAULT ''",
-    )?;
-    populate_missing_sync_ids(conn)?;
     crate::ai::seed_builtin_persona(conn)?;
-    crate::ai::seed_builtin_persona_opening(conn)?;
-    crate::ai::seed_builtin_persona_content(conn)?;
     Ok(())
 }
 

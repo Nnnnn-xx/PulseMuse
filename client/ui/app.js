@@ -2002,7 +2002,7 @@
     if (!entries.length) {
       const empty = document.createElement("p");
       empty.className = "ai-control-desc";
-      empty.textContent = "这条消息来自旧版本，未记录具体控制参数。";
+      empty.textContent = "未记录具体控制参数。";
       aiControlList.appendChild(empty);
     } else {
       entries.forEach((entry) => aiControlList.appendChild(controlItemElement(entry)));

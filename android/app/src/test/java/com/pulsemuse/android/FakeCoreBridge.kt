@@ -722,7 +722,20 @@ class FakeAiBridge : AiBridge {
                 .put("role", "assistant")
                 .put("content", assistantReply)
                 .put("is_opening", false)
-                .put("has_control", assistantHasControl),
+                .put("has_control", assistantHasControl)
+                .put(
+                    "control",
+                    if (assistantHasControl) {
+                        JSONArray().put(
+                            JSONObject()
+                                .put("action", "vibrate")
+                                .put("ok", true)
+                                .put("level", 30),
+                        )
+                    } else {
+                        JSONArray()
+                    },
+                ),
         )
         root.put("messages", messages)
         messagesJson = root.toString()

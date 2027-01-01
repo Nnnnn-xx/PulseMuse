@@ -293,16 +293,13 @@ internal fun parseControlRecord(obj: JSONObject, fallbackAction: String = ""): A
 internal fun parseMessages(json: String): List<ChatMessage> {
     val root = JSONObject(json)
     return root.optJSONArray("messages").objects().map { obj ->
-        val rawControl = obj.optJSONArray("control")
-        val controls = rawControl.objects().mapNotNull { parseControlRecord(it) }
-        val legacyEmpty = rawControl == null || rawControl.length() == 0
+        val controls = obj.optJSONArray("control").objects().mapNotNull { parseControlRecord(it) }
         ChatMessage(
             id = obj.getLong("id"),
             role = obj.optStringOrEmpty("role"),
             content = obj.optStringOrEmpty("content"),
             isOpening = obj.optBoolean("is_opening", false),
-            hasControl = obj.optBoolean("has_control", false) &&
-                (controls.isNotEmpty() || legacyEmpty),
+            hasControl = obj.optBoolean("has_control", false) && controls.isNotEmpty(),
             controls = controls,
         )
     }

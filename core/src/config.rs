@@ -192,34 +192,58 @@ pub fn substitute_user_placeholders(text: &str, user_name: &str) -> String {
     let mut rest = text;
     while let Some(start) = next_placeholder_start(rest) {
         out.push_str(&rest[..start]);
-        let after = &rest[start + 1..];
         if rest[start..].starts_with("{{") {
             let after = &rest[start + 2..];
-            if let Some(end) = after.find("}}") {
-                let token = &after[..end];
-                if token.eq_ignore_ascii_case("user") || token.eq_ignore_ascii_case("username") {
+            match user_placeholder_len(after, false) {
+                Some(end) => {
                     out.push_str(name);
-                    rest = &after[end + 2..];
-                    continue;
+                    rest = &after[end..];
+                }
+                None => {
+                    out.push_str("{{");
+                    rest = after;
                 }
             }
-            out.push_str("{{");
-            rest = after;
         } else {
-            if let Some(end) = after.find('>') {
-                let token = after[..end].trim();
-                if token.eq_ignore_ascii_case("user") || token.eq_ignore_ascii_case("username") {
+            let after = &rest[start + 1..];
+            match user_placeholder_len(after, true) {
+                Some(end) => {
                     out.push_str(name);
-                    rest = &after[end + 1..];
-                    continue;
+                    rest = &after[end..];
+                }
+                None => {
+                    out.push('<');
+                    rest = after;
                 }
             }
-            out.push('<');
-            rest = after;
         }
     }
     out.push_str(rest);
     out
+}
+
+/// 匹配 `user` / `username` 占位符主体（忽略大小写），返回包含闭合符的总字节数。
+/// 尖括号形式允许两侧空白，`{{...}}` 形式要求紧贴；只做有界扫描，避免对每个未闭合符号重复查找。
+fn user_placeholder_len(after: &str, angle: bool) -> Option<usize> {
+    let candidate = if angle { after.trim_start() } else { after };
+    let leading = after.len() - candidate.len();
+    let bytes = candidate.as_bytes();
+    let token_len = if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"username") {
+        8
+    } else if bytes.len() >= 4 && bytes[..4].eq_ignore_ascii_case(b"user") {
+        4
+    } else {
+        return None;
+    };
+    let tail = &candidate[token_len..];
+    if angle {
+        let trimmed = tail.trim_start();
+        trimmed.strip_prefix('>')?;
+        Some(leading + token_len + (tail.len() - trimmed.len()) + 1)
+    } else {
+        tail.strip_prefix("}}")?;
+        Some(token_len + 2)
+    }
 }
 
 fn next_placeholder_start(text: &str) -> Option<usize> {
@@ -231,38 +255,8 @@ fn next_placeholder_start(text: &str) -> Option<usize> {
     }
 }
 
-pub fn model_section_from_config(config_path: &Path, section_name: &str) -> Value {
-    let cfg = read_model_config(config_path, section_name);
-    json!({
-        "base_url": cfg.base_url,
-        "model": cfg.model,
-        "api_key": cfg.api_key,
-    })
-}
-
-fn model_config_from_value(cfg: &Value, section_name: &str) -> ModelConfig {
-    let section = cfg.get("ai").and_then(|ai| ai.get(section_name));
-    let text = |key: &str| {
-        section
-            .and_then(|s| s.get(key))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    ModelConfig {
-        base_url: text("base_url"),
-        model: text("model"),
-        api_key: text("api_key"),
-    }
-}
-
 fn provider_secret_name(id: i64) -> String {
     format!("ai_provider_key_{id}")
-}
-
-pub(crate) fn section_secret_name(section_name: &str) -> String {
-    format!("ai_section_api_key_{section_name}")
 }
 
 fn parse_providers(cfg: &Value) -> Option<Vec<ProviderEntry>> {
@@ -346,81 +340,8 @@ fn parse_role_selection(
     })
 }
 
-fn derive_legacy_registry(config_path: &Path, cfg: &Value) -> ModelRegistry {
-    let main = read_model_config(config_path, "main_model");
-    let memory = read_model_config(config_path, "memory_model");
-    let legacy_effort = cfg
-        .pointer("/ai/reasoning_effort")
-        .and_then(Value::as_str)
-        .map(|raw| ReasoningEffort::parse_or_default(raw, ReasoningEffort::Low))
-        .unwrap_or(ReasoningEffort::Low);
-    let mut providers: Vec<ProviderEntry> = Vec::new();
-    let mut models: Vec<ModelEntry> = Vec::new();
-    let mut ensure_provider = |name: &str, config: &ModelConfig| -> Option<i64> {
-        if config.base_url.is_empty() || config.model.is_empty() {
-            return None;
-        }
-        if let Some(existing) = providers
-            .iter()
-            .find(|p| p.base_url == config.base_url && p.api_key == config.api_key)
-        {
-            return Some(existing.id);
-        }
-        let id = providers.iter().map(|p| p.id).max().unwrap_or(0) + 1;
-        providers.push(ProviderEntry {
-            id,
-            name: name.to_string(),
-            base_url: config.base_url.clone(),
-            api_key: config.api_key.clone(),
-        });
-        Some(id)
-    };
-    let mut ensure_model = |provider_id: i64, model: &str| -> i64 {
-        if let Some(existing) = models
-            .iter()
-            .find(|m| m.provider_id == provider_id && m.model == model)
-        {
-            return existing.id;
-        }
-        let id = models.iter().map(|m| m.id).max().unwrap_or(0) + 1;
-        models.push(ModelEntry {
-            id,
-            provider_id,
-            model: model.to_string(),
-        });
-        id
-    };
-    let main_model_id = ensure_provider("主对话", &main).map(|pid| ensure_model(pid, &main.model));
-    let memory_model_id =
-        ensure_provider("记忆整理", &memory).map(|pid| ensure_model(pid, &memory.model));
-    ModelRegistry {
-        providers,
-        models,
-        roles: RoleSelections {
-            chat: RoleSelection {
-                model_id: main_model_id,
-                reasoning_effort: legacy_effort,
-            },
-            memory: RoleSelection {
-                model_id: memory_model_id,
-                reasoning_effort: ReasoningEffort::None,
-            },
-            assist: RoleSelection {
-                model_id: main_model_id,
-                reasoning_effort: legacy_effort,
-            },
-        },
-    }
-}
-
 pub fn read_model_registry(config_path: &Path) -> Result<ModelRegistry, String> {
     let cfg = load_config(config_path);
-    let has_stored = cfg.pointer("/ai/providers").is_some()
-        || cfg.pointer("/ai/models").is_some()
-        || cfg.pointer("/ai/roles").is_some();
-    if !has_stored {
-        return Ok(derive_legacy_registry(config_path, &cfg));
-    }
     let mut providers = parse_providers(&cfg).unwrap_or_default();
     let models = parse_models(&cfg).unwrap_or_default();
     for provider in &mut providers {
@@ -582,17 +503,6 @@ pub fn write_model_registry_value(config_path: &Path, value: &Value) -> Result<(
     )
 }
 
-pub fn ensure_model_registry(config_path: &Path) -> Result<(), String> {
-    let cfg = load_config(config_path);
-    let has_all = cfg.pointer("/ai/providers").is_some()
-        && cfg.pointer("/ai/models").is_some()
-        && cfg.pointer("/ai/roles").is_some();
-    if has_all {
-        return Ok(());
-    }
-    let registry = read_model_registry(config_path)?;
-    write_model_registry(config_path, &registry)
-}
 
 pub fn model_registry_value(config_path: &Path) -> Result<Value, String> {
     let registry = read_model_registry(config_path)?;
@@ -621,32 +531,6 @@ pub fn require_role_model_config(
     config_path: &Path,
     role: AiRole,
 ) -> Result<RoleModelConfig, String> {
-    let cfg = load_config(config_path);
-    if cfg.pointer("/ai/roles").is_none() {
-        return match role {
-            AiRole::Chat => {
-                let config = require_model_config(config_path, "main_model", "主模型")?;
-                Ok(RoleModelConfig {
-                    config,
-                    reasoning_effort: read_reasoning_effort(config_path),
-                })
-            }
-            AiRole::Memory => {
-                let config = require_model_config(config_path, "memory_model", "记忆模型")?;
-                Ok(RoleModelConfig {
-                    config,
-                    reasoning_effort: None,
-                })
-            }
-            AiRole::Assist => {
-                let config = require_model_config(config_path, "main_model", "主模型")?;
-                Ok(RoleModelConfig {
-                    config,
-                    reasoning_effort: read_reasoning_effort(config_path),
-                })
-            }
-        };
-    }
     let registry = read_model_registry(config_path)?;
     let selection = registry.roles.selection(role);
     let model_id = selection
@@ -710,26 +594,20 @@ pub fn read_device_kind(config_path: &Path) -> crate::device::DeviceKind {
 /// 某类设备当前生效的控制规则（Skill）：按设备类型读取配置，缺失或空白时回退到该设备的内置默认内容。
 pub fn read_device_skill(config_path: &Path, kind: crate::device::DeviceKind) -> String {
     let cfg = load_config(config_path);
-    if let Some(stored) = cfg
-        .pointer(&format!("/ai/device_skills/{}", kind.as_str()))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-    {
-        return stored.to_string();
-    }
-    if kind == crate::device::DeviceKind::TfRock {
-        let legacy = cfg
+    let stored = match kind {
+        crate::device::DeviceKind::TfRock => cfg
             .get("ai")
             .and_then(|ai| ai.get("skill"))
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or("");
-        if !legacy.is_empty() {
-            return legacy.to_string();
-        }
+            .and_then(Value::as_str),
+        #[allow(unreachable_patterns)]
+        _ => cfg
+            .pointer(&format!("/ai/device_skills/{}", kind.as_str()))
+            .and_then(Value::as_str),
+    };
+    match stored.map(str::trim).filter(|text| !text.is_empty()) {
+        Some(text) => text.to_string(),
+        None => kind.default_skill().to_string(),
     }
-    kind.default_skill().to_string()
 }
 
 /// 保存某类设备的控制规则；空字符串表示恢复内置默认。
@@ -781,11 +659,6 @@ pub fn read_reasoning_effort(config_path: &Path) -> Option<String> {
     let raw = cfg
         .pointer("/ai/roles/chat/reasoning_effort")
         .and_then(Value::as_str)
-        .or_else(|| {
-            cfg.get("ai")
-                .and_then(|ai| ai.get("reasoning_effort"))
-                .and_then(Value::as_str)
-        })
         .unwrap_or("low");
     ReasoningEffort::parse_or_default(raw, ReasoningEffort::Low).as_option()
 }
@@ -794,11 +667,10 @@ pub fn write_chat_reasoning_effort(
     config_path: &Path,
     effort: ReasoningEffort,
 ) -> Result<(), String> {
-    let mut patch = json!({ "ai": { "reasoning_effort": effort.as_str() } });
-    if load_config(config_path).pointer("/ai/roles").is_some() {
-        patch["ai"]["roles"] = json!({ "chat": { "reasoning_effort": effort.as_str() } });
-    }
-    update_config(config_path, &patch)
+    update_config(
+        config_path,
+        &json!({ "ai": { "roles": { "chat": { "reasoning_effort": effort.as_str() } } } }),
+    )
 }
 
 fn default_memory_table_ids() -> Vec<String> {
@@ -856,29 +728,6 @@ pub fn write_memory_table_order(
     Ok(normalized)
 }
 
-pub fn read_model_config(config_path: &Path, section_name: &str) -> ModelConfig {
-    let cfg = load_config(config_path);
-    let mut config = model_config_from_value(&cfg, section_name);
-    let secret_name = section_secret_name(section_name);
-    config.api_key = crate::secrets::get(config_path, &secret_name).unwrap_or_default();
-    config
-}
-
-pub fn require_model_config(
-    config_path: &Path,
-    section_name: &str,
-    label: &str,
-) -> Result<ModelConfig, String> {
-    let cfg = read_model_config(config_path, section_name);
-    if cfg.base_url.is_empty() {
-        return Err(format!("请先在 AI 设置中配置{label} Base URL"));
-    }
-    crate::util::validate_transport_url(&cfg.base_url, &format!("{label} Base URL "))?;
-    if cfg.model.is_empty() {
-        return Err(format!("请先在 AI 设置中配置{label}名称"));
-    }
-    Ok(cfg)
-}
 
 fn read_positive_u64(config_path: &Path, key: &str, default: u64) -> u64 {
     let cfg = load_config(config_path);
@@ -984,4 +833,34 @@ pub fn write_control_limits(
             }
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::substitute_user_placeholders;
+
+    #[test]
+    fn substitutes_brace_and_angle_user_placeholders() {
+        assert_eq!(
+            substitute_user_placeholders("{{user}}/{{USERNAME}}/<user>/< Username >", "小明"),
+            "小明/小明/小明/小明"
+        );
+        assert_eq!(
+            substitute_user_placeholders("{{ user }} <userx> <user name> {{user}}", "小明"),
+            "{{ user }} <userx> <user name> 小明"
+        );
+        assert_eq!(
+            substitute_user_placeholders("a < b <user> c", "阿澄"),
+            "a < b 阿澄 c"
+        );
+    }
+
+    #[test]
+    fn unmatched_placeholder_starts_do_not_break_later_substitutions() {
+        let text = format!("{}<user>{}", "<".repeat(50_000), "{{".repeat(10_000));
+        let out = substitute_user_placeholders(&text, "X");
+        assert!(out.ends_with(&format!("X{}", "{{".repeat(10_000))));
+        assert_eq!(out.matches('X').count(), 1);
+        assert_eq!(out.len(), text.len() + "X".len() - "<user>".len());
+    }
 }
