@@ -174,15 +174,12 @@ fn request_client_key(request: &Request) -> Option<String> {
                 .iter()
                 .find(|h| h.field.equiv("X-Forwarded-For"))
             {
-                // 可信代理（Tailscale Funnel）在末尾追加真实客户端地址；取最后一跳避免客户端伪造前缀。
-                if let Some(last) = header
-                    .value
-                    .as_str()
-                    .split(',')
-                    .rev()
-                    .find_map(|part| part.trim().parse::<IpAddr>().ok())
-                {
-                    return Some(last.to_string());
+                // 可信代理（Tailscale Funnel）在末尾追加真实客户端地址；只取最后一项，
+                // 末尾不是合法地址时视为不可信并退回回环地址，不跳过无效尾项。
+                if let Some(last) = header.value.as_str().rsplit(',').next() {
+                    if let Ok(parsed) = last.trim().parse::<IpAddr>() {
+                        return Some(parsed.to_string());
+                    }
                 }
             }
         }
@@ -2385,5 +2382,43 @@ mod tests {
         );
         assert_eq!(status, 503);
         assert_eq!(server.backend.calls(), before);
+    }
+
+    #[test]
+    fn share_gate_only_forwards_guest_routes_and_rejects_control_bytes() {
+        use crate::share_gate::ShareGate;
+        let server = TestServer::start("secret-key-123");
+        let gate = ShareGate::start_with(server.port, Duration::from_secs(2), 2, 8).unwrap();
+
+        let send = |raw: &[u8]| {
+            let mut stream = TcpStream::connect(("127.0.0.1", gate.port())).unwrap();
+            stream.write_all(raw).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut reply = String::new();
+            let _ = std::io::Read::read_to_string(&mut stream, &mut reply);
+            reply
+        };
+
+        // Funnel 剥掉 /share 后，本地 /status、/mcp、/vibrate 等接口路径不得经网关转发。
+        for (method, path) in [
+            ("GET", "/status"),
+            ("POST", "/mcp"),
+            ("POST", "/vibrate"),
+            ("GET", "/api/unknown"),
+        ] {
+            let request = format!(
+                "{method} {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+            );
+            let reply = send(request.as_bytes());
+            assert!(reply.starts_with("HTTP/1.1 404"), "{method} {path}: {reply}");
+        }
+
+        // 裸控制字符（NUL、裸 LF）触发 400，不透传到上游解析器。
+        let nul = send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Test: a\x00b\r\n\r\n");
+        assert!(nul.starts_with("HTTP/1.1 400"), "{nul}");
+        let bare_lf = send(b"GET / HTTP/1.1\r\nHost: x\r\nX-Test: a\nInjected: 1\r\n\r\n");
+        assert!(bare_lf.starts_with("HTTP/1.1 400"), "{bare_lf}");
+
+        assert!(server.backend.calls().is_empty());
     }
 }

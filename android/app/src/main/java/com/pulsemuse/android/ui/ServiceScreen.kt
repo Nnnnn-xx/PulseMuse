@@ -137,7 +137,7 @@ fun ServiceScreen(state: AppState) {
                     )
                 }
                 Text(
-                    "开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。",
+                    "开启后同一端口同时提供普通接口与 MCP 接口；关闭时仅本程序可控制。默认仅监听本机回环地址；鉴权密钥至少 16 个字符，失败次数过多会临时限速。选择「所有网卡」后服务以明文 HTTP 暴露到局域网，密钥与指令可被同网段嗅探，仅建议在可信网络使用。",
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.muted,
                 )

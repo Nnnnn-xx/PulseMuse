@@ -11,6 +11,8 @@ use windows::Win32::Security::Cryptography::{
 
 const SECRETS_FILE: &str = "secrets.dat";
 const SYNC_PASSWORD_SECRET: &str = "sync_password";
+/// 同步密码是端到端加密的唯一机密性来源，设置时要求最小长度。
+pub const SYNC_PASSWORD_MIN_CHARS: usize = 12;
 
 fn secrets_path(config_path: &Path) -> PathBuf {
     config_path.with_file_name(SECRETS_FILE)
@@ -133,6 +135,11 @@ pub fn register() {
 
 /// 用当前 Windows 用户的 DPAPI 加密保存同步密码；空密码会删除已保存项。
 pub fn save_sync_password(config_path: &Path, password: &str) -> Result<(), String> {
+    if !password.trim().is_empty() && password.trim().chars().count() < SYNC_PASSWORD_MIN_CHARS {
+        return Err(format!(
+            "同步密码至少需要 {SYNC_PASSWORD_MIN_CHARS} 个字符"
+        ));
+    }
     let value = if password.trim().is_empty() {
         None
     } else {
@@ -155,8 +162,9 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pulsemuse-secret-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let config = dir.join("config.json");
-        save_sync_password(&config, "secret-123").unwrap();
-        assert_eq!(load_sync_password(&config), "secret-123");
+        assert!(save_sync_password(&config, "short").is_err());
+        save_sync_password(&config, "secret-123456").unwrap();
+        assert_eq!(load_sync_password(&config), "secret-123456");
         save_sync_password(&config, "").unwrap();
         assert_eq!(load_sync_password(&config), "");
         let _ = std::fs::remove_dir_all(&dir);

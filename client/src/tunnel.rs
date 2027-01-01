@@ -652,26 +652,9 @@ impl RealTunnel {
         let mut cmd = Command::new(cli);
         cmd.arg(format!("--socket={}", self.socket)).arg("up");
         cmd.stdin(Stdio::null());
-        let log = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(self.state_dir.join("login-up.log"))
-            .ok();
-        match log {
-            Some(file) => {
-                let err_file = file.try_clone().ok();
-                cmd.stdout(Stdio::from(file));
-                if let Some(err_file) = err_file {
-                    cmd.stderr(Stdio::from(err_file));
-                } else {
-                    cmd.stderr(Stdio::null());
-                }
-            }
-            None => {
-                cmd.stdout(Stdio::null());
-                cmd.stderr(Stdio::null());
-            }
-        }
+        // `tailscale up` 会把一次性登录链接打进 stdout/stderr，不落盘以免凭据残留。
+        cmd.stdout(Stdio::null());
+        cmd.stderr(Stdio::null());
         hide_console(&mut cmd);
         if let Some(mut old) = self.login_child.lock().unwrap().take() {
             let _ = old.kill();

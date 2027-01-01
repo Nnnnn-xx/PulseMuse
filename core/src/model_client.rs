@@ -199,10 +199,15 @@ async fn http_fetch_models(base_url: &str, api_key: &str) -> Result<Vec<String>,
     if base_url.is_empty() {
         return Err("供应商 Base URL 不能为空".to_string());
     }
-    crate::util::validate_models_fetch_url(base_url)?;
-    let client = http_client_builder()
+    let pin = crate::util::validate_models_fetch_url(base_url)?;
+    let mut client_builder = http_client_builder()
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some((host, addr)) = pin {
+        // 固定已校验的公网解析结果，避免第二次解析被 DNS 重绑定到内网地址。
+        client_builder = client_builder.resolve(&host, addr);
+    }
+    let client = client_builder
         .build()
         .map_err(|e| format!("初始化模型请求失败：{e}"))?;
     let mut builder = client

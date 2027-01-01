@@ -321,6 +321,31 @@ struct ParsedHeaders {
     expect_continue: bool,
 }
 
+/// 拒绝请求行/头字段中的裸控制字符（仅允许 HTAB）：防止上游解析器头混淆或头走私。
+fn has_control_bytes(text: &str) -> bool {
+    text.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f)
+}
+
+/// 网关只放行访客控制页使用的路径（Funnel 已剥掉 /share 前缀），
+/// 其余路径（如本地 /status、/mcp）在转发前直接 404，避免把本地接口带到公网。
+fn guest_route_allowed(method: &str, target: &str) -> bool {
+    let path = target.split('?').next().unwrap_or("");
+    match method {
+        "GET" => path == "/" || path == "/api/status",
+        "POST" => matches!(
+            path,
+            "/session"
+                | "/api/vibrate"
+                | "/api/stop"
+                | "/api/mode"
+                | "/api/wave"
+                | "/api/sound"
+                | "/api/sensitivity"
+        ),
+        _ => false,
+    }
+}
+
 fn parse_request_headers(headers_bytes: &[u8]) -> Result<ParsedHeaders, ()> {
     let text = std::str::from_utf8(headers_bytes).map_err(|_| ())?;
     let mut content_length = None;
@@ -328,6 +353,9 @@ fn parse_request_headers(headers_bytes: &[u8]) -> Result<ParsedHeaders, ()> {
     for line in text.split("\r\n").skip(1) {
         if line.is_empty() {
             continue;
+        }
+        if has_control_bytes(line) {
+            return Err(());
         }
         if line.starts_with(' ') || line.starts_with('\t') {
             return Err(());
@@ -486,6 +514,14 @@ fn handle_client(mut client: TcpStream, target_port: u16, timeout: Duration) -> 
     let version = parts.next().unwrap_or("");
     if !matches!(method, "GET" | "POST") || !target.starts_with('/') || !version.starts_with("HTTP/1.") {
         write_error(&mut client, 400, "Bad Request", "请求格式错误");
+        return Ok(());
+    }
+    if has_control_bytes(first_line) {
+        write_error(&mut client, 400, "Bad Request", "请求格式错误");
+        return Ok(());
+    }
+    if !guest_route_allowed(method, target) {
+        write_error(&mut client, 404, "Not Found", "未知接口");
         return Ok(());
     }
 

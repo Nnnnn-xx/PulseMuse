@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rand::RngCore;
@@ -116,12 +116,13 @@ pub fn validate_transport_url(url: &str, label: &str) -> Result<(), String> {
 
 /// 模型列表抓取地址策略：本机回环地址与聊天配置一致（允许 http/https），
 /// 其余地址仅允许 `https://` 并拒绝内网/链路本地地址。
-pub fn validate_models_fetch_url(url: &str) -> Result<(), String> {
+/// 域名解析成功时返回需固定的 `(host, addr)`，调用方应把连接钉在该地址上，避免 DNS 重绑定。
+pub fn validate_models_fetch_url(url: &str) -> Result<Option<(String, SocketAddr)>, String> {
     let Some((scheme, host)) = parse_http_url(url) else {
         return Err("供应商 Base URL 需以 https:// 开头".into());
     };
     if is_loopback_host(&host) {
-        return Ok(());
+        return Ok(None);
     }
     if scheme != UrlScheme::Https {
         return Err("获取模型列表仅允许 https:// 地址".into());
@@ -130,17 +131,24 @@ pub fn validate_models_fetch_url(url: &str) -> Result<(), String> {
         if ip_is_private_or_loopback(ip) {
             return Err("不允许请求内网或保留地址".into());
         }
-        return Ok(());
+        return Ok(None);
     }
     let lookup = (host.as_str(), 443u16)
         .to_socket_addrs()
         .map_err(|_| format!("无法解析主机地址：{host}"))?;
+    let mut pin: Option<SocketAddr> = None;
     for addr in lookup {
         if ip_is_private_or_loopback(addr.ip()) {
             return Err("目标主机解析到内网或回环地址，已拒绝".into());
         }
+        if pin.is_none() {
+            pin = Some(addr);
+        }
     }
-    Ok(())
+    match pin {
+        Some(addr) => Ok(Some((host, addr))),
+        None => Err(format!("无法解析主机地址：{host}")),
+    }
 }
 
 #[cfg(test)]
@@ -170,5 +178,9 @@ mod tests {
         assert!(validate_models_fetch_url("https://10.0.0.2/v1").is_err());
         assert!(validate_models_fetch_url("https://[::1]/v1").is_ok());
         assert!(validate_models_fetch_url("https://127.0.0.1\\@8.8.8.8/v1").is_err());
+        assert!(validate_models_fetch_url("https://8.8.8.8/v1").unwrap().is_none());
+        assert!(validate_models_fetch_url("http://127.0.0.1:11434/v1")
+            .unwrap()
+            .is_none());
     }
 }
