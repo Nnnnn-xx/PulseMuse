@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pulsemuse.android.DeviceController
 import com.pulsemuse.android.ble.BlePermissions
@@ -231,17 +232,19 @@ private fun ControlDashboardCard(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        device.selectedName.ifBlank { "TF-ROCK" },
+                        view.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
+                        modifier = Modifier.testTag("dashboard-title"),
                     )
                     Text(
-                        device.selectedAddress ?: "--",
+                        view.summary,
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.muted,
                         maxLines = 1,
-                        modifier = Modifier.testTag("dashboard-address"),
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("dashboard-summary"),
                     )
                 }
                 Surface(
@@ -264,12 +267,23 @@ private fun ControlDashboardCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    "状态：${phaseLabel(device.phase)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.muted,
-                    modifier = Modifier.weight(1f).testTag("connection-status"),
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "状态：${phaseLabel(device.phase)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        modifier = Modifier.testTag("connection-status"),
+                    )
+                    Text(
+                        "${device.selectedName.ifBlank { "TF-ROCK" }} · ${device.selectedAddress ?: "--"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("dashboard-address"),
+                    )
+                }
                 Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
                 Switch(
                     checked = device.heating == true,

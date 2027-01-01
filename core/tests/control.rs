@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use futures::future::BoxFuture;
 use pulsemuse_core::control::ControlCore;
 use pulsemuse_core::device::{
-    Device, DeviceAction, DeviceLink, DeviceSelection, DeviceStatus, DeviceTransport,
+    ControlSource, Device, DeviceAction, DeviceLink, DeviceSelection, DeviceStatus,
+    DeviceTransport,
 };
 use pulsemuse_core::platform::PlatformCapabilities;
 use pulsemuse_core::sound::{SoundCapture, SoundSnapshot};
@@ -330,7 +331,7 @@ fn control_core_manual_and_preset_close_sound_resonance() {
     let state = core.get_state();
     assert_eq!(state["sound_on"], false);
     assert_eq!(state["running"], true);
-    assert_eq!(state["mode_label"], "手动");
+    assert_eq!(state["mode_label"], "恒定");
     wait_until(|| transport.calls().iter().any(|call| call == "vibrate:20:false"));
 
     core.set_sound(true);
@@ -354,51 +355,79 @@ fn control_core_sound_off_when_already_off_keeps_manual_output_state() {
     let before = core.get_state();
     assert_eq!(before["running"], true);
     assert_eq!(before["intensity"], 40);
-    assert_eq!(before["mode_label"], "手动");
+    assert_eq!(before["mode_label"], "恒定");
 
     let state = core.set_sound(false);
     assert_eq!(state["sound_on"], false);
     assert_eq!(state["running"], true);
     assert_eq!(state["intensity"], 40);
-    assert_eq!(state["mode_label"], "手动");
+    assert_eq!(state["mode_label"], "恒定");
     core.shutdown();
 }
 
 #[test]
-fn control_core_ai_actions_mark_mode_as_ai_until_manual_override_or_stop() {
+fn control_core_ai_and_interface_actions_keep_actual_mode_and_mark_source() {
     let transport = Arc::new(FakeTransport::new(None));
     let sound = Arc::new(FakeSound::default());
     let platform = Arc::new(FakePlatform::default());
     let core = start_core(transport.clone(), sound, platform);
     wait_until(|| core.is_connected());
 
-    core.execute_ai(DeviceAction::Vibrate { level: 20 }).unwrap();
+    core.execute(ControlSource::Ai, DeviceAction::Vibrate { level: 20 })
+        .unwrap();
     let state = core.get_state();
     assert_eq!(state["ai_controlled"], true);
-    assert_eq!(state["mode_label"], "AI");
+    assert_eq!(state["interface_controlled"], false);
+    assert_eq!(state["mode_label"], "恒定");
     assert_eq!(state["mode"], serde_json::Value::Null);
 
     core.vibrate(10).unwrap();
     let state = core.get_state();
     assert_eq!(state["ai_controlled"], false);
-    assert_eq!(state["mode_label"], "手动");
+    assert_eq!(state["interface_controlled"], false);
+    assert_eq!(state["mode_label"], "恒定");
 
-    core.execute_ai(DeviceAction::Wave {
-        steps: vec![pulsemuse_core::wave::WaveStep {
-            strength: 20.0,
-            seconds: 0.2,
-        }],
-        loop_: true,
-    })
+    core.execute(ControlSource::Interface, DeviceAction::Vibrate { level: 20 })
+        .unwrap();
+    let state = core.get_state();
+    assert_eq!(state["ai_controlled"], false);
+    assert_eq!(state["interface_controlled"], true);
+    assert_eq!(state["mode_label"], "恒定");
+    let api = core.api_status().unwrap();
+    assert_eq!(api["ai_controlled"], false);
+    assert_eq!(api["interface_controlled"], true);
+    assert_eq!(api["mode_label"], "恒定");
+
+    core.execute(ControlSource::Interface, DeviceAction::SetPreset { mode: 3 })
+        .unwrap();
+    wait_until(|| core.get_state()["mode_label"] == "模式 3");
+    let state = core.get_state();
+    assert_eq!(state["interface_controlled"], true);
+    assert_eq!(state["mode_label"], "模式 3");
+
+    core.execute(
+        ControlSource::Ai,
+        DeviceAction::Wave {
+            steps: vec![pulsemuse_core::wave::WaveStep {
+                strength: 20.0,
+                seconds: 0.2,
+            }],
+            loop_: true,
+        },
+    )
     .unwrap();
+    wait_until(|| core.get_state()["mode_label"] == "序列");
     let state = core.get_state();
     assert_eq!(state["ai_controlled"], true);
-    assert_eq!(state["mode_label"], "AI");
+    assert_eq!(state["interface_controlled"], false);
+    assert_eq!(state["mode_label"], "序列");
 
-    core.execute_ai(DeviceAction::Stop).unwrap();
+    core.execute(ControlSource::Interface, DeviceAction::Stop)
+        .unwrap();
     wait_until(|| core.get_state()["mode_label"] == "待机");
     let state = core.get_state();
     assert_eq!(state["ai_controlled"], false);
+    assert_eq!(state["interface_controlled"], false);
     assert_eq!(state["mode_label"], "待机");
     core.shutdown();
 }

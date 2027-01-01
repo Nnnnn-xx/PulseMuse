@@ -653,24 +653,12 @@ impl Device for Controller {
         Controller::is_connected(self)
     }
 
-    fn execute(&self, action: DeviceAction) -> Result<(), String> {
-        match action {
-            DeviceAction::Vibrate { level } => {
-                Controller::vibrate(self, level as i64).map(|_| ())
-            }
-            DeviceAction::Wave { steps, loop_ } => {
-                Controller::start_wave_steps(self, steps, loop_).map(|_| ())
-            }
-            DeviceAction::Stop => Controller::stop(self).map(|_| ()),
-            DeviceAction::SetPreset { mode } => {
-                Controller::set_mode(self, mode as i64).map(|_| ())
-            }
-            DeviceAction::SetHeat { on } => Controller::set_heat(self, on).map(|_| ()),
-        }
-    }
-
-    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
-        self.inner.core.execute_ai(action)
+    fn execute(
+        &self,
+        source: pulsemuse_core::device::ControlSource,
+        action: DeviceAction,
+    ) -> Result<(), String> {
+        self.inner.core.execute(source, action)
     }
 
     fn status(&self) -> Result<Value, String> {

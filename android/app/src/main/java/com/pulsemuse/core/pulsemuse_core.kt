@@ -5739,6 +5739,8 @@ data class ControlSnapshot (
     var `soundRunning`: kotlin.Boolean
     , 
     var `aiControlled`: kotlin.Boolean
+    , 
+    var `interfaceControlled`: kotlin.Boolean
     
 ){
     
@@ -5772,6 +5774,7 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterDouble.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
         )
     }
 
@@ -5792,7 +5795,8 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterInt.allocationSize(value.`soundLevel`) +
             FfiConverterDouble.allocationSize(value.`soundDb`) +
             FfiConverterBoolean.allocationSize(value.`soundRunning`) +
-            FfiConverterBoolean.allocationSize(value.`aiControlled`)
+            FfiConverterBoolean.allocationSize(value.`aiControlled`) +
+            FfiConverterBoolean.allocationSize(value.`interfaceControlled`)
     )
 
     override fun write(value: ControlSnapshot, buf: ByteBuffer) {
@@ -5813,6 +5817,7 @@ public object FfiConverterTypeControlSnapshot: FfiConverterRustBuffer<ControlSna
             FfiConverterDouble.write(value.`soundDb`, buf)
             FfiConverterBoolean.write(value.`soundRunning`, buf)
             FfiConverterBoolean.write(value.`aiControlled`, buf)
+            FfiConverterBoolean.write(value.`interfaceControlled`, buf)
     }
 }
 

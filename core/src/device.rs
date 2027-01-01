@@ -102,16 +102,20 @@ pub enum DeviceAction {
     SetHeat { on: bool },
 }
 
+/// 控制动作的来源：本地界面、AI 工具或外部接口。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlSource {
+    User,
+    Ai,
+    Interface,
+}
+
 /// 设备控制接缝：工具层、MCP 与 HTTP 接口只依赖此 trait，不直接依赖 BLE 或具体协议。
 pub trait Device: Send + Sync {
     fn kind(&self) -> DeviceKind;
     fn capabilities(&self) -> DeviceCapabilities;
     fn is_connected(&self) -> bool;
-    fn execute(&self, action: DeviceAction) -> Result<(), String>;
-    /// 执行由 AI 工具触发的动作；控制状态可据此把模式标记为 AI。
-    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
-        self.execute(action)
-    }
+    fn execute(&self, source: ControlSource, action: DeviceAction) -> Result<(), String>;
     fn status(&self) -> Result<Value, String>;
 }
 

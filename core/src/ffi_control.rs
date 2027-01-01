@@ -213,6 +213,7 @@ pub struct ControlSnapshot {
     pub sound_db: f64,
     pub sound_running: bool,
     pub ai_controlled: bool,
+    pub interface_controlled: bool,
 }
 
 struct AndroidTransport(Arc<dyn BleTransport>);
@@ -469,6 +470,7 @@ impl AndroidControl {
             sound_db: snap.sound_db,
             sound_running: snap.sound_running,
             ai_controlled: snap.ai_controlled,
+            interface_controlled: snap.interface_controlled,
         }
     }
 
@@ -585,12 +587,12 @@ impl Device for AndroidControl {
         self.core.is_connected()
     }
 
-    fn execute(&self, action: DeviceAction) -> Result<(), String> {
-        self.core.execute(action)
-    }
-
-    fn execute_ai(&self, action: DeviceAction) -> Result<(), String> {
-        self.core.execute_ai(action)
+    fn execute(
+        &self,
+        source: crate::device::ControlSource,
+        action: DeviceAction,
+    ) -> Result<(), String> {
+        self.core.execute(source, action)
     }
 
     fn status(&self) -> Result<Value, String> {

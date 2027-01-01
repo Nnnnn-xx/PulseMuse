@@ -193,6 +193,16 @@ fun ServiceScreen(state: AppState) {
                     )
                     PulseOutlinedButton(
                         onClick = {
+                            clipboard.setText(AnnotatedString(key))
+                            Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                        },
+                        enabled = key.isNotBlank(),
+                        modifier = Modifier.testTag("service-copy-key"),
+                    ) {
+                        Text("复制")
+                    }
+                    PulseOutlinedButton(
+                        onClick = {
                             controller.updateServiceKey(randomServiceKey())
                             localError = ""
                         },

@@ -11,7 +11,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tiny_http::{Header, Method, Request, Response, Server};
 
-use crate::device::{Device, DeviceAction};
+use crate::device::{ControlSource, Device, DeviceAction};
 use crate::mcp;
 use crate::secrets;
 use crate::settings::{load_config, update_config};
@@ -580,7 +580,7 @@ fn handle_ordinary_post(mut request: Request, backend: &dyn ServiceBackend) {
         respond(request, 503, json!({"ok": false, "error": "设备未连接"}));
         return;
     }
-    if let Err(e) = device.execute(action) {
+    if let Err(e) = device.execute(ControlSource::Interface, action) {
         respond(request, 400, json!({"ok": false, "error": e}));
         return;
     }
@@ -688,6 +688,7 @@ mod tests {
         failure: Mutex<Option<String>>,
         calls: Mutex<Vec<BackendCall>>,
         status: Mutex<Value>,
+        last_source: Mutex<Option<ControlSource>>,
     }
 
     impl RecordingBackend {
@@ -696,6 +697,7 @@ mod tests {
                 connected: AtomicBool::new(true),
                 failure: Mutex::new(None),
                 calls: Mutex::new(Vec::new()),
+                last_source: Mutex::new(None),
                 status: Mutex::new(json!({
                     "connected": true,
                     "battery": 80,
@@ -718,6 +720,10 @@ mod tests {
 
         fn calls(&self) -> Vec<BackendCall> {
             self.calls.lock().unwrap().clone()
+        }
+
+        fn last_source(&self) -> Option<ControlSource> {
+            *self.last_source.lock().unwrap()
         }
 
         fn record(&self, call: BackendCall) -> Result<(), String> {
@@ -746,7 +752,8 @@ mod tests {
             self.connected.load(Ordering::SeqCst)
         }
 
-        fn execute(&self, action: DeviceAction) -> Result<(), String> {
+        fn execute(&self, source: ControlSource, action: DeviceAction) -> Result<(), String> {
+            *self.last_source.lock().unwrap() = Some(source);
             match action {
                 DeviceAction::Vibrate { level } => {
                     self.record(BackendCall::Vibrate(level as i64))
@@ -1058,6 +1065,7 @@ mod tests {
             server.backend.calls(),
             vec![BackendCall::Vibrate(15), BackendCall::Status]
         );
+        assert_eq!(server.backend.last_source(), Some(ControlSource::Interface));
 
         let (status, _) = post("/vibrate", r#"{"level":30,"seconds":30}"#);
         assert_eq!(status, 200);
@@ -1260,6 +1268,7 @@ mod tests {
             serde_json::from_str(json["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(text["action"], "vibrate");
         assert_eq!(server.backend.calls(), vec![BackendCall::Vibrate(15)]);
+        assert_eq!(server.backend.last_source(), Some(ControlSource::Interface));
 
         let (status, body) = call(json!({
             "jsonrpc": "2.0",

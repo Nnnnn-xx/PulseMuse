@@ -45,6 +45,7 @@ class FakeDeviceControlBridge(
         soundDb = -120.0,
         soundRunning = false,
         aiControlled = false,
+        interfaceControlled = false,
     ),
 ) : DeviceControlBridge {
     val intensities = mutableListOf<Int>()

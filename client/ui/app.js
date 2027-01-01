@@ -62,6 +62,7 @@
   const servicePort = $("servicePort");
   const serviceListen = $("serviceListen");
   const serviceKey = $("serviceKey");
+  const serviceKeyCopyBtn = $("serviceKeyCopyBtn");
   const genKeyBtn = $("genKeyBtn");
   const serviceLive = $("serviceLive");
   const serviceUrl = $("serviceUrl");
@@ -1256,6 +1257,11 @@
     serviceLocalError = "";
     applyState(state);
   });
+  serviceKeyCopyBtn.addEventListener("click", () => {
+    const key = serviceKey.value || (state.service && state.service.key) || "";
+    if (!key) return;
+    void copyText(key, serviceKeyCopyBtn, "复制密钥");
+  });
   async function applyServiceSwitches() {
     if (!api || serviceBusy) return;
     const want = serviceToggle.checked;
@@ -2358,7 +2364,9 @@
   }
 
   function deviceVibrationState(deviceState) {
-    if (!deviceState) return { strength: 0, active: false };
+    if (!deviceState || deviceState.phase !== "connected") {
+      return { strength: 0, active: false };
+    }
     if (deviceState.sound_on) {
       const level = Math.max(0, Math.min(1, Number(deviceState.level) / 50));
       return { strength: level, active: Boolean(deviceState.sound_running) || level > 0 };
@@ -2385,18 +2393,39 @@
     return Number.isInteger(n) && n >= 1 && n <= 10 ? `模式 ${n}` : "待机";
   }
 
+  function controlSourceLabel(deviceState) {
+    if (deviceState && deviceState.ai_controlled) {
+      return { title: "AI 控制中", summaryPrefix: "AI " };
+    }
+    if (deviceState && deviceState.interface_controlled) {
+      return { title: "接口控制中", summaryPrefix: "接口" };
+    }
+    return null;
+  }
+
   function deriveControlDashboard(deviceState) {
+    const connected = Boolean(deviceState && deviceState.phase === "connected");
     const wave = (deviceState && deviceState.wave) || EMPTY_WAVE;
     const view = {
       tone: "idle",
       title: "设备待机",
-      summary: "已连接，等待控制指令",
+      summary: connected ? "已连接，等待控制指令" : "等待连接设备",
       mode: "待机",
       levelText: "--",
       durationText: "--",
       loopText: "关",
       countdown: "--",
     };
+    if (!connected) {
+      return {
+        ...view,
+        title: "设备未连接",
+        summary:
+          deviceState && deviceState.phase === "connecting"
+            ? "正在连接设备…"
+            : "连接设备后可开始控制",
+      };
+    }
     if (deviceState && deviceState.sound_on) {
       const level = Math.round((Number(deviceState.level) || 0) * 2);
       const active = Boolean(deviceState.sound_running) || level > 0;
@@ -2414,12 +2443,13 @@
     if (wave.active) {
       const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
       const strength = Math.round(Number(wave.strength) || 0);
+      const controller = controlSourceLabel(deviceState);
       return {
         ...view,
         tone: "ok",
-        title: "波形播放中",
+        title: controller ? controller.title : "波形播放中",
         summary: `第 ${wave.index}/${wave.total} 步 · 强度 ${strength}% · 剩余 ${remaining} 秒${wave.loop ? " · 循环" : ""}`,
-        mode: deviceState.ai_controlled ? "AI" : "序列",
+        mode: "序列",
         levelText: `${strength}%`,
         durationText: wave.loop
           ? `${Math.floor(Number(wave.elapsed) || 0)}/∞`
@@ -2443,26 +2473,29 @@
     if (deviceState && deviceState.running) {
       const intensity = Number(deviceState.intensity);
       const levelText = Number.isFinite(intensity) ? `${Math.round(intensity)} / 100` : "--";
-      if (deviceState.ai_controlled) {
+      const preset =
+        Number.isInteger(deviceState.mode) && deviceState.mode >= 1 && deviceState.mode <= 10;
+      const mode = preset ? presetModeLabel(deviceState.mode) : "恒定";
+      const controller = controlSourceLabel(deviceState);
+      if (controller) {
         return {
           ...view,
           tone: "ok",
-          title: "AI 控制中",
-          summary: `AI 正在控制设备 · 强度 ${levelText}`,
-          mode: "AI",
+          title: controller.title,
+          summary: `${controller.summaryPrefix}正在控制设备 · 强度 ${levelText}`,
+          mode,
           levelText,
           durationText: "∞",
           countdown: "∞",
         };
       }
-      if (Number.isInteger(deviceState.mode) && deviceState.mode >= 1 && deviceState.mode <= 10) {
-        const label = presetModeLabel(deviceState.mode);
+      if (preset) {
         return {
           ...view,
           tone: "ok",
           title: "预设模式中",
-          summary: `${label}输出中`,
-          mode: label,
+          summary: `${mode}输出中`,
+          mode,
           levelText,
           durationText: "∞",
           countdown: "∞",
@@ -2472,8 +2505,8 @@
         ...view,
         tone: "ok",
         title: "震动中",
-        summary: `手动强度输出中 · 强度 ${levelText}`,
-        mode: "手动",
+        summary: `恒定输出中 · 强度 ${levelText}`,
+        mode,
         levelText,
         durationText: "∞",
         countdown: "∞",
@@ -5604,6 +5637,7 @@
   function applyState(s) {
     state = s;
     const connectedNow = s.phase === "connected";
+    if (wasDeviceConnected && !connectedNow) resetWaveHistory();
     if (wasDeviceConnected && !connectedNow && s.error) {
       unexpectedDisconnectError = s.error;
       showToast("设备连接已断开，请重新连接");
@@ -5748,6 +5782,7 @@
     servicePort.disabled = serviceEnabled;
     setServiceListenDisabled(serviceEnabled);
     serviceKey.disabled = serviceEnabled;
+    serviceKeyCopyBtn.disabled = !(serviceKey.value || service.key);
     genKeyBtn.disabled = serviceEnabled;
     serviceLive.hidden = !serviceEnabled;
     if (serviceEnabled) {

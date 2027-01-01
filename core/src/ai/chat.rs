@@ -1,4 +1,5 @@
 use super::*;
+use crate::device::ControlSource;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GenerationDone {
@@ -306,6 +307,7 @@ impl AiService {
                     &call.function.name,
                     &args,
                     self.control_limits(),
+                    ControlSource::Ai,
                 )?;
                 if call.function.name != "stop" {
                     controls.push(value.clone());
@@ -323,6 +325,7 @@ impl AiService {
                     &call.function.name,
                     &args,
                     self.control_limits(),
+                    ControlSource::Ai,
                 )
             }
         });
@@ -753,6 +756,7 @@ impl AiService {
                 &action.name,
                 &action.args,
                 self.control_limits(),
+                ControlSource::Ai,
             );
             let value = match result {
                 Ok(value) => value,

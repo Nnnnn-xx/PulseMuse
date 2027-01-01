@@ -104,6 +104,7 @@ class DeviceControllerTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         assertTrue(controller.state.connected)
@@ -121,6 +122,14 @@ class DeviceControllerTest {
         assertEquals(50.0, controller.state.wave.strength, 0.0)
         assertEquals(12.5, controller.state.wave.elapsed, 0.0)
         assertEquals(15.0, controller.state.wave.duration, 0.0)
+
+        bridge.snapshotValue = bridge.snapshotValue.copy(
+            aiControlled = false,
+            interfaceControlled = true,
+        )
+        controller.refresh()
+        assertTrue(controller.state.interfaceControlled)
+        assertEquals(false, controller.state.aiControlled)
     }
 
     @Test
@@ -434,6 +443,7 @@ class DeviceControllerTest {
         soundDb = -120.0,
         soundRunning = false,
         aiControlled = false,
+        interfaceControlled = false,
     )
 
     @Test

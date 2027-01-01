@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::device::{Device, DeviceAction, DeviceCapabilities};
+use crate::device::{ControlSource, Device, DeviceAction, DeviceCapabilities};
 use crate::wave::{self, WaveStep};
 
 /// 没有注入设备时的占位实现（仅用于不触碰设备的构造路径）。
@@ -25,7 +25,7 @@ impl Device for UnavailableDevice {
         false
     }
 
-    fn execute(&self, action: DeviceAction) -> Result<(), String> {
+    fn execute(&self, _source: ControlSource, action: DeviceAction) -> Result<(), String> {
         match action {
             DeviceAction::Stop => Ok(()),
             _ => Err("设备未连接".into()),
@@ -271,15 +271,23 @@ fn parse_wave_args(args: &Value) -> Result<(Vec<WaveStep>, bool), String> {
     Ok((steps, loop_flag))
 }
 
-fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Result<Value, String> {
+fn tool_vibrate(
+    device: &dyn Device,
+    args: &Value,
+    limits: ControlLimits,
+    source: ControlSource,
+) -> Result<Value, String> {
     let (level, seconds) = parse_vibrate_args_with_limits(args, limits)?;
     require_connected(device, TOOL_VIBRATE)?;
     if let Some(seconds) = seconds {
         // 定时震动复用波形单步：level 0..100 直接作为 strength 百分比，结束后自动停止。
-        device.execute_ai(DeviceAction::Wave {
-            steps: vec![timed_vibrate_step(level, seconds)],
-            loop_: false,
-        })?;
+        device.execute(
+            source,
+            DeviceAction::Wave {
+                steps: vec![timed_vibrate_step(level, seconds)],
+                loop_: false,
+            },
+        )?;
         Ok(json!({
             "ok": true,
             "action": TOOL_VIBRATE,
@@ -287,20 +295,26 @@ fn tool_vibrate(device: &dyn Device, args: &Value, limits: ControlLimits) -> Res
             "seconds": seconds
         }))
     } else {
-        device.execute_ai(DeviceAction::Vibrate {
-            level: ((level as f64) * 50.0 / 100.0).round().clamp(0.0, 50.0) as u8,
-        })?;
+        device.execute(
+            source,
+            DeviceAction::Vibrate {
+                level: ((level as f64) * 50.0 / 100.0).round().clamp(0.0, 50.0) as u8,
+            },
+        )?;
         Ok(json!({"ok": true, "action": TOOL_VIBRATE, "level": level}))
     }
 }
 
-fn tool_wave(device: &dyn Device, args: &Value) -> Result<Value, String> {
+fn tool_wave(device: &dyn Device, args: &Value, source: ControlSource) -> Result<Value, String> {
     let (steps, loop_flag) = parse_wave_args(args)?;
     require_connected(device, TOOL_WAVE)?;
-    device.execute_ai(DeviceAction::Wave {
-        steps: steps.clone(),
-        loop_: loop_flag,
-    })?;
+    device.execute(
+        source,
+        DeviceAction::Wave {
+            steps: steps.clone(),
+            loop_: loop_flag,
+        },
+    )?;
     Ok(json!({
         "ok": true,
         "action": TOOL_WAVE,
@@ -313,10 +327,10 @@ fn tool_wave(device: &dyn Device, args: &Value) -> Result<Value, String> {
     }))
 }
 
-fn tool_stop(device: &dyn Device) -> Result<Value, String> {
+fn tool_stop(device: &dyn Device, source: ControlSource) -> Result<Value, String> {
     // stop 是幂等的安全操作：设备未连接时也调用控制器停止（控制器本身会安全处理），
     // 与“场景结束务必停止”的要求一致。
-    device.execute_ai(DeviceAction::Stop)?;
+    device.execute(source, DeviceAction::Stop)?;
     Ok(json!({"ok": true, "action": TOOL_STOP}))
 }
 
@@ -357,8 +371,9 @@ pub fn execute_toy_tool(
     device: &dyn Device,
     name: &str,
     args: &Value,
+    source: ControlSource,
 ) -> Result<Value, String> {
-    execute_toy_tool_with_limits(device, name, args, ControlLimits::default())
+    execute_toy_tool_with_limits(device, name, args, ControlLimits::default(), source)
 }
 
 pub fn execute_toy_tool_with_limits(
@@ -366,11 +381,12 @@ pub fn execute_toy_tool_with_limits(
     name: &str,
     args: &Value,
     limits: ControlLimits,
+    source: ControlSource,
 ) -> Result<Value, String> {
     match name {
-        TOOL_VIBRATE => tool_vibrate(device, args, limits),
-        TOOL_WAVE => tool_wave(device, args),
-        TOOL_STOP => tool_stop(device),
+        TOOL_VIBRATE => tool_vibrate(device, args, limits, source),
+        TOOL_WAVE => tool_wave(device, args, source),
+        TOOL_STOP => tool_stop(device, source),
         TOOL_GET_STATUS => tool_get_status(device),
         other => Err(format!("未知工具：{other}")),
     }
@@ -428,8 +444,9 @@ impl ToyToolRegistry {
         device: &dyn Device,
         name: &str,
         args: &Value,
+        source: ControlSource,
     ) -> Result<Value, String> {
-        execute_toy_tool(device, name, args)
+        execute_toy_tool(device, name, args, source)
     }
 }
 
@@ -454,6 +471,7 @@ pub mod test_support {
         calls: Mutex<Vec<DeviceCall>>,
         failure: Mutex<Option<String>>,
         status_value: Mutex<Value>,
+        last_source: Mutex<Option<ControlSource>>,
     }
 
     impl Default for RecordingDevice {
@@ -468,6 +486,7 @@ pub mod test_support {
                 connected: AtomicBool::new(true),
                 calls: Mutex::new(Vec::new()),
                 failure: Mutex::new(None),
+                last_source: Mutex::new(None),
                 status_value: Mutex::new(json!({
                     "connected": true,
                     "battery": 80,
@@ -492,6 +511,10 @@ pub mod test_support {
             self.calls.lock().unwrap().clone()
         }
 
+        pub fn last_source(&self) -> Option<ControlSource> {
+            *self.last_source.lock().unwrap()
+        }
+
         fn maybe_fail(&self) -> Result<(), String> {
             match self.failure.lock().unwrap().clone() {
                 Some(message) => Err(message),
@@ -513,7 +536,8 @@ pub mod test_support {
             self.connected.load(Ordering::SeqCst)
         }
 
-        fn execute(&self, action: DeviceAction) -> Result<(), String> {
+        fn execute(&self, source: ControlSource, action: DeviceAction) -> Result<(), String> {
+            *self.last_source.lock().unwrap() = Some(source);
             match action {
                 DeviceAction::Vibrate { level } => {
                     self.calls.lock().unwrap().push(DeviceCall::Vibrate(level as i64));
@@ -572,15 +596,18 @@ mod tests {
 
         let device = RecordingDevice::new();
         registry
-            .execute(&device, "vibrate", &json!({"level": 30}))
+            .execute(&device, "vibrate", &json!({"level": 30}), ControlSource::Ai)
             .unwrap();
-        registry.execute(&device, "stop", &json!({})).unwrap();
+        registry
+            .execute(&device, "stop", &json!({}), ControlSource::Ai)
+            .unwrap();
         assert_eq!(
             device.calls(),
             vec![            DeviceCall::Vibrate(15), DeviceCall::Stop]
         );
+        assert_eq!(device.last_source(), Some(ControlSource::Ai));
         let err = registry
-            .execute(&device, "table_read", &json!({}))
+            .execute(&device, "table_read", &json!({}), ControlSource::Ai)
             .unwrap_err();
         assert!(err.contains("未知工具"));
     }
@@ -628,7 +655,7 @@ mod tests {
     #[test]
     fn vibrate_validates_level_integer_range_and_connection() {
         let device = connected_device();
-        assert!(execute_toy_tool(&device, "vibrate", &json!({"level": 30})).is_ok());
+        assert!(execute_toy_tool(&device, "vibrate", &json!({"level": 30}), ControlSource::Ai).is_ok());
         assert_eq!(device.calls(), vec![DeviceCall::Vibrate(15)]);
 
         let device = connected_device();
@@ -640,14 +667,14 @@ mod tests {
             json!({"level": "10"}),
             json!({"level": true}),
         ] {
-            let err = execute_toy_tool(&device, "vibrate", &invalid).unwrap_err();
+            let err = execute_toy_tool(&device, "vibrate", &invalid, ControlSource::Ai).unwrap_err();
             assert!(err.contains("level") && err.contains("25..100"), "{err}");
         }
         assert!(device.calls().is_empty());
 
         let device = connected_device();
         device.set_connected(false);
-        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 30})).unwrap_err();
+        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 30}), ControlSource::Ai).unwrap_err();
         assert!(err.contains("设备未连接"), "{err}");
         assert!(device.calls().is_empty());
     }
@@ -659,6 +686,7 @@ mod tests {
             &device,
             "vibrate",
             &json!({"level": 30, "seconds": 30}),
+            ControlSource::Ai,
         )
         .unwrap();
         assert_eq!(result["ok"], true);
@@ -667,6 +695,7 @@ mod tests {
             device.calls(),
             vec![DeviceCall::Wave(vec![(30.0, 30.0)], false)]
         );
+        assert_eq!(device.last_source(), Some(ControlSource::Ai));
 
         for invalid in [
             json!({"level": 30, "seconds": 5}),
@@ -675,7 +704,7 @@ mod tests {
             json!({"level": 30, "seconds": -1}),
         ] {
             let device = connected_device();
-            let err = execute_toy_tool(&device, "vibrate", &invalid).unwrap_err();
+            let err = execute_toy_tool(&device, "vibrate", &invalid, ControlSource::Ai).unwrap_err();
             assert!(err.contains("seconds") && err.contains("30"), "{err}");
             assert!(device.calls().is_empty());
         }
@@ -695,6 +724,7 @@ mod tests {
             &device,
             "wave",
             &json!({"steps": [{"strength": 40, "seconds": 2}, {"strength": 80.5, "seconds": 0.5}], "loop": true}),
+            ControlSource::Ai,
         )
         .unwrap();
         assert_eq!(result["ok"], true);
@@ -704,9 +734,10 @@ mod tests {
             device.calls(),
             vec![DeviceCall::Wave(vec![(40.0, 2.0), (80.5, 0.5)], true)]
         );
+        assert_eq!(device.last_source(), Some(ControlSource::Ai));
 
         let device = connected_device();
-        execute_toy_tool(&device, "wave", &json!({"steps": [{"strength": 30, "seconds": 1}]}))
+        execute_toy_tool(&device, "wave", &json!({"steps": [{"strength": 30, "seconds": 1}]}), ControlSource::Ai)
             .unwrap();
         assert_eq!(
             device.calls(),
@@ -721,7 +752,7 @@ mod tests {
             (json!({"steps": [{"strength": 10, "seconds": 1}], "loop": "yes"}), "loop"),
         ] {
             let device = connected_device();
-            let err = execute_toy_tool(&device, "wave", &args).unwrap_err();
+            let err = execute_toy_tool(&device, "wave", &args, ControlSource::Ai).unwrap_err();
             assert!(err.contains(expected), "{expected} not in {err}");
             assert!(device.calls().is_empty());
         }
@@ -732,6 +763,7 @@ mod tests {
             &device,
             "wave",
             &json!({"steps": [{"strength": 10, "seconds": 1}], "loop": false}),
+            ControlSource::Ai,
         )
         .unwrap_err();
         assert!(err.contains("设备未连接"), "{err}");
@@ -741,13 +773,13 @@ mod tests {
     #[test]
     fn stop_is_idempotent_and_succeeds_when_disconnected() {
         let device = connected_device();
-        execute_toy_tool(&device, "stop", &json!({})).unwrap();
-        execute_toy_tool(&device, "stop", &json!({})).unwrap();
+        execute_toy_tool(&device, "stop", &json!({}), ControlSource::Ai).unwrap();
+        execute_toy_tool(&device, "stop", &json!({}), ControlSource::Ai).unwrap();
         assert_eq!(device.calls(), vec![DeviceCall::Stop, DeviceCall::Stop]);
 
         let device = connected_device();
         device.set_connected(false);
-        let result = execute_toy_tool(&device, "stop", &json!({})).unwrap();
+        let result = execute_toy_tool(&device, "stop", &json!({}), ControlSource::Ai).unwrap();
         assert_eq!(result["ok"], true);
         assert_eq!(device.calls(), vec![DeviceCall::Stop]);
     }
@@ -756,12 +788,12 @@ mod tests {
     fn get_status_reports_disconnected_without_error_and_connected_status_from_device() {
         let device = connected_device();
         device.set_connected(false);
-        let status = execute_toy_tool(&device, "get_status", &json!({})).unwrap();
+        let status = execute_toy_tool(&device, "get_status", &json!({}), ControlSource::Ai).unwrap();
         assert_eq!(status["connected"], false);
         assert!(device.calls().is_empty());
 
         let device = connected_device();
-        let status = execute_toy_tool(&device, "get_status", &json!({})).unwrap();
+        let status = execute_toy_tool(&device, "get_status", &json!({}), ControlSource::Ai).unwrap();
         assert_eq!(status["connected"], true);
         assert_eq!(status["battery"], 80);
         assert_eq!(device.calls(), vec![DeviceCall::Status]);
@@ -771,12 +803,12 @@ mod tests {
     fn device_failures_unknown_tools_and_bad_arguments_return_readable_errors() {
         let device = connected_device();
         device.set_failure(Some("BLE 写入失败：GATT 写入超时"));
-        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 30})).unwrap_err();
+        let err = execute_toy_tool(&device, "vibrate", &json!({"level": 30}), ControlSource::Ai).unwrap_err();
         assert!(err.contains("BLE 写入失败"), "{err}");
-        let err = execute_toy_tool(&device, "get_status", &json!({})).unwrap_err();
+        let err = execute_toy_tool(&device, "get_status", &json!({}), ControlSource::Ai).unwrap_err();
         assert!(err.contains("BLE 写入失败"), "{err}");
 
-        let err = execute_toy_tool(&connected_device(), "table_upsert", &json!({})).unwrap_err();
+        let err = execute_toy_tool(&connected_device(), "table_upsert", &json!({}), ControlSource::Ai).unwrap_err();
         assert!(err.contains("未知工具") && err.contains("table_upsert"), "{err}");
 
         let err = parse_tool_arguments("{not json").unwrap_err();
@@ -784,5 +816,27 @@ mod tests {
         let err = parse_tool_arguments("[1,2]").unwrap_err();
         assert!(err.contains("对象"), "{err}");
         assert_eq!(parse_tool_arguments("  ").unwrap(), json!({}));
+    }
+
+    #[test]
+    fn tools_forward_control_source_to_device() {
+        let device = connected_device();
+        execute_toy_tool(
+            &device,
+            "vibrate",
+            &json!({"level": 30, "seconds": 30}),
+            ControlSource::Ai,
+        )
+        .unwrap();
+        assert_eq!(device.last_source(), Some(ControlSource::Ai));
+
+        execute_toy_tool(
+            &device,
+            "wave",
+            &json!({"steps": [{"strength": 10, "seconds": 1}]}),
+            ControlSource::Interface,
+        )
+        .unwrap();
+        assert_eq!(device.last_source(), Some(ControlSource::Interface));
     }
 }

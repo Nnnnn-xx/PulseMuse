@@ -102,6 +102,7 @@ data class ControlUiState(
     val soundRunning: Boolean = false,
     val sensitivity: Int = 50,
     val aiControlled: Boolean = false,
+    val interfaceControlled: Boolean = false,
 )
 
 /** Compose state holder for BLE scan/select/connect, manual intensity and stop. */
@@ -237,6 +238,7 @@ class DeviceController(
                 soundDb = snapshot.soundDb,
                 soundRunning = snapshot.soundRunning,
                 aiControlled = snapshot.aiControlled,
+                interfaceControlled = snapshot.interfaceControlled,
             )
             if (wasConnected && !next.connected && next.error != null) {
                 disconnectNotice = "设备连接已断开，请重新连接"

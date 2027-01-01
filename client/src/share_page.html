@@ -352,7 +352,7 @@
 
   <section class="card" id="controlCard" hidden>
     <div class="mode-tabs" id="modeTabs" role="tablist" aria-label="控制模式">
-      <button type="button" class="mode-btn is-active" id="tabManual" data-mode="manual" role="tab" aria-selected="true" aria-controls="panelManual">手动强度</button>
+      <button type="button" class="mode-btn is-active" id="tabManual" data-mode="manual" role="tab" aria-selected="true" aria-controls="panelManual">恒定</button>
       <button type="button" class="mode-btn" id="tabWave" data-mode="wave" role="tab" aria-selected="false" aria-controls="panelWave" tabindex="-1">序列</button>
       <button type="button" class="mode-btn" id="tabSound" data-mode="sound" role="tab" aria-selected="false" aria-controls="panelSound" tabindex="-1">声音共鸣</button>
       <button type="button" class="mode-btn" id="tabDrag" data-mode="drag" role="tab" aria-selected="false" aria-controls="panelDrag" tabindex="-1">指滑遥控</button>
@@ -550,7 +550,7 @@
     } else if (data.wave && data.wave.active) {
       label = "序列";
     } else if (data.running) {
-      label = Number.isInteger(data.mode) && data.mode >= 1 && data.mode <= 10 ? guestPresetLabel(data.mode) : "手动";
+      label = Number.isInteger(data.mode) && data.mode >= 1 && data.mode <= 10 ? guestPresetLabel(data.mode) : "恒定";
     } else if (data.mode_label) {
       label = data.mode_label;
     }

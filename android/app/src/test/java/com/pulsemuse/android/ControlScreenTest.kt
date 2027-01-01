@@ -113,6 +113,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -167,6 +168,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -227,6 +229,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -272,6 +275,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -346,6 +350,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -405,6 +410,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {
@@ -502,6 +508,7 @@ class ControlScreenTest {
         soundDb = -120.0,
         soundRunning = false,
         aiControlled = false,
+        interfaceControlled = false,
     )
 
     @Test
@@ -536,6 +543,7 @@ class ControlScreenTest {
             soundDb = -120.0,
             soundRunning = false,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         val soundPermissions = FakeSoundPermissionUi()
@@ -584,6 +592,7 @@ class ControlScreenTest {
             soundDb = -12.0,
             soundRunning = true,
             aiControlled = false,
+            interfaceControlled = false,
         )
         controller.refresh()
         composeRule.setContent {

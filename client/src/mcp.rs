@@ -5,7 +5,7 @@
 
 use serde_json::{json, Value};
 
-use pulsemuse_core::device::Device;
+use pulsemuse_core::device::{ControlSource, Device};
 use pulsemuse_core::tools::toy_tool_registry;
 
 pub const SERVER_NAME: &str = "tfrock-control";
@@ -194,7 +194,8 @@ fn handle_tools_call(device: &dyn Device, params: &Value) -> Result<Value, RpcEr
             ))
         }
     };
-    let (text, is_error) = match registry.execute(device, name, &arguments) {
+    let (text, is_error) = match registry.execute(device, name, &arguments, ControlSource::Interface)
+    {
         Ok(value) => (
             serde_json::to_string(&value).unwrap_or_else(|_| "{\"ok\":true}".to_string()),
             false,

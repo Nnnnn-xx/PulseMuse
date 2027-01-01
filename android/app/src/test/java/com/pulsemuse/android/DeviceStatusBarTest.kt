@@ -44,7 +44,6 @@ class DeviceStatusBarTest {
         elapsed: Double = 17.5,
         duration: Double = 30.0,
         looping: Boolean = false,
-        aiControlled: Boolean = false,
     ) = ControlSnapshot(
         phase = if (connected) "connected" else "disconnected",
         error = null,
@@ -71,7 +70,8 @@ class DeviceStatusBarTest {
         soundLevel = 0,
         soundDb = -120.0,
         soundRunning = false,
-        aiControlled = aiControlled,
+        aiControlled = false,
+        interfaceControlled = false,
     )
 
     private fun setupState(
@@ -229,6 +229,14 @@ class DeviceStatusBarTest {
         assertFalse(idle.active)
         assertEquals("--", idle.countdown)
 
+        val running = deriveDeviceHudView(
+            ControlUiState(connected = true, running = true, intensity = 40),
+        )
+        assertEquals("恒定", running.mode)
+        assertEquals("震动中", running.title)
+        assertEquals("序列", active.mode)
+        assertEquals("波形播放中", active.title)
+
         val aiWave = deriveDeviceHudView(
             ControlUiState(
                 connected = true,
@@ -245,17 +253,64 @@ class DeviceStatusBarTest {
                 ),
             ),
         )
-        assertEquals("AI", aiWave.mode)
+        assertEquals("序列", aiWave.mode)
+        assertEquals("AI 控制中", aiWave.title)
 
-        val aiManual = deriveDeviceHudView(
+        val interfaceWave = deriveDeviceHudView(
+            ControlUiState(
+                connected = true,
+                running = true,
+                interfaceControlled = true,
+                wave = WaveProgress(
+                    active = true,
+                    index = 1,
+                    total = 2,
+                    strength = 30.0,
+                    remaining = 5.0,
+                    elapsed = 1.0,
+                    duration = 10.0,
+                ),
+            ),
+        )
+        assertEquals("序列", interfaceWave.mode)
+        assertEquals("接口控制中", interfaceWave.title)
+
+        val aiRunning = deriveDeviceHudView(
             ControlUiState(connected = true, running = true, intensity = 40, aiControlled = true),
         )
-        assertEquals("AI", aiManual.mode)
+        assertEquals("恒定", aiRunning.mode)
+        assertEquals("AI 控制中", aiRunning.title)
+        assertEquals("AI 正在控制设备 · 强度 40 / 100", aiRunning.summary)
 
-        val manual = deriveDeviceHudView(
-            ControlUiState(connected = true, running = true, intensity = 40),
+        val interfaceRunning = deriveDeviceHudView(
+            ControlUiState(
+                connected = true,
+                running = true,
+                intensity = 40,
+                interfaceControlled = true,
+            ),
         )
-        assertEquals("手动", manual.mode)
+        assertEquals("恒定", interfaceRunning.mode)
+        assertEquals("接口控制中", interfaceRunning.title)
+        assertEquals("接口正在控制设备 · 强度 40 / 100", interfaceRunning.summary)
+
+        val interfacePreset = deriveDeviceHudView(
+            ControlUiState(
+                connected = true,
+                running = true,
+                intensity = 40,
+                mode = 3,
+                interfaceControlled = true,
+            ),
+        )
+        assertEquals("模式 3", interfacePreset.mode)
+        assertEquals("接口控制中", interfacePreset.title)
+
+        val disconnected = deriveDeviceHudView(ControlUiState(connected = false))
+        assertEquals("设备未连接", disconnected.title)
+        assertEquals("等待连接设备", disconnected.summary)
+        assertEquals(false, disconnected.active)
+        assertEquals(0, disconnected.strength)
     }
 
     @Test

@@ -53,6 +53,7 @@ import com.pulsemuse.android.MemoryRow
 import com.pulsemuse.android.WaveProgress
 import com.pulsemuse.android.WaveStepSpec
 import kotlinx.coroutines.delay
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -87,6 +88,8 @@ data class DeviceHudView(
     val mode: String,
     val loop: String,
     val durationText: String,
+    val title: String,
+    val summary: String,
 )
 
 fun presetModeLabel(mode: Int?): String =
@@ -94,12 +97,11 @@ fun presetModeLabel(mode: Int?): String =
 
 fun currentControlModeLabel(state: ControlUiState, dragRunning: Boolean = false): String {
     if (state.soundOn) return "共鸣"
-    if (dragRunning) return "指滑"
-    if (state.aiControlled && (state.wave.active || state.running == true)) return "AI"
     if (state.wave.active) return "序列"
+    if (dragRunning) return "指滑"
     if (state.running == true) {
         val mode = state.mode
-        return if (mode != null && mode in 1..10) presetModeLabel(mode) else "手动"
+        return if (mode != null && mode in 1..10) presetModeLabel(mode) else "恒定"
     }
     return "待机"
 }
@@ -115,6 +117,8 @@ fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): De
             mode = "共鸣",
             loop = "关",
             durationText = if (active) "持续" else "--",
+            title = if (active) "声音共鸣中" else "声音共鸣",
+            summary = if (active) "按系统音量实时输出 · 强度 $level / 100" else "已开启，等待音频",
         )
     }
     if (state.wave.active) {
@@ -124,32 +128,85 @@ fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): De
         } else {
             "${state.wave.elapsed.toInt()}/${state.wave.duration.roundToInt()} 秒"
         }
+        val remaining = ceil(state.wave.remaining).toInt().coerceAtLeast(0)
+        val summary = buildString {
+            append("第 ${state.wave.index}/${state.wave.total} 步 · 强度 $strength% · 剩余 $remaining 秒")
+            if (state.wave.looping) append(" · 循环")
+        }
+        val title = when {
+            state.aiControlled -> "AI 控制中"
+            state.interfaceControlled -> "接口控制中"
+            else -> "波形播放中"
+        }
         return DeviceHudView(
             active = true,
             strength = strength,
             countdown = duration,
-            mode = if (state.aiControlled) "AI" else "序列",
+            mode = "序列",
             loop = if (state.wave.looping) "开" else "关",
             durationText = duration,
+            title = title,
+            summary = summary,
+        )
+    }
+    if (dragRunning) {
+        val level = state.intensity.coerceIn(0, 100)
+        return DeviceHudView(
+            active = true,
+            strength = level,
+            countdown = "∞",
+            mode = "指滑",
+            loop = "关",
+            durationText = "持续",
+            title = "指滑遥控中",
+            summary = "强度 $level / 100",
         )
     }
     if (state.running == true) {
+        val strength = state.intensity.coerceIn(0, 100)
+        val modeValue = state.mode
+        val preset = modeValue != null && modeValue in 1..10
+        val mode = if (preset) presetModeLabel(modeValue) else "恒定"
+        val title: String
+        val summary: String
+        when {
+            state.aiControlled -> {
+                title = "AI 控制中"
+                summary = "AI 正在控制设备 · 强度 $strength / 100"
+            }
+            state.interfaceControlled -> {
+                title = "接口控制中"
+                summary = "接口正在控制设备 · 强度 $strength / 100"
+            }
+            preset -> {
+                title = "预设模式中"
+                summary = "${mode}输出中"
+            }
+            else -> {
+                title = "震动中"
+                summary = "恒定输出中 · 强度 $strength / 100"
+            }
+        }
         return DeviceHudView(
             active = true,
-            strength = state.intensity.coerceIn(0, 100),
+            strength = strength,
             countdown = "∞",
-            mode = currentControlModeLabel(state, dragRunning),
+            mode = mode,
             loop = "关",
             durationText = "持续",
+            title = title,
+            summary = summary,
         )
     }
     return DeviceHudView(
         active = false,
         strength = state.intensity.coerceIn(0, 100),
         countdown = "--",
-        mode = if (dragRunning) "指滑" else "待机",
+        mode = "待机",
         loop = "关",
         durationText = "--",
+        title = if (state.connected) "设备待机" else "设备未连接",
+        summary = if (state.connected) "已连接，等待控制指令" else "等待连接设备",
     )
 }
 
@@ -246,28 +303,42 @@ fun MiniDeviceStatusBar(
                         .height(26.dp)
                         .testTag("device-status-waveform"),
                 )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    if (view.countdown != "--" && view.countdown.isNotBlank()) {
-                        Text(
-                            view.countdown,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.testTag("device-status-countdown"),
-                        )
-                    }
                     Text(
-                        "${view.mode} · 循环 ${view.loop}",
+                        view.title,
                         style = MaterialTheme.typography.labelSmall,
-                        color = colors.accent,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (view.active) colors.accent else colors.muted,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.testTag("device-status-mode"),
+                        modifier = Modifier.testTag("device-status-mini-title"),
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (view.countdown != "--" && view.countdown.isNotBlank()) {
+                            Text(
+                                view.countdown,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.testTag("device-status-countdown"),
+                            )
+                        }
+                        Text(
+                            "${view.mode} · 循环 ${view.loop}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.accent,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("device-status-mode"),
+                        )
+                    }
                 }
             }
             Row(
@@ -380,11 +451,23 @@ fun FullDeviceStatusBar(
                                 CircleShape,
                             ),
                     )
-                    Text(
-                        "设备状态",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            view.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("device-status-full-title"),
+                        )
+                        Text(
+                            view.summary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("device-status-summary"),
+                        )
+                    }
                 }
                 Surface(
                     modifier = Modifier

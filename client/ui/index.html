@@ -124,7 +124,7 @@
                   <circle cx="12" cy="16" r="2"/>
                   <circle cx="18" cy="8" r="2"/>
                 </svg>
-                强度
+                恒定
               </button>
               <button type="button" class="console-mode" data-control-pane="wave" aria-pressed="false" id="consoleModeWave">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -153,12 +153,12 @@
               <section class="pane-section" aria-labelledby="manualTitle">
                 <div class="hero-head">
                   <div>
-                    <h2 id="manualTitle">手动强度</h2>
+                    <h2 id="manualTitle">恒定强度</h2>
                     <p class="card-desc">拖动滑块调节强度。</p>
                   </div>
                   <output class="value hero-value" id="levelValue" for="levelSlider">40 / 100</output>
                 </div>
-                <label class="sr-only" for="levelSlider">手动强度（0–100）</label>
+                <label class="sr-only" for="levelSlider">恒定强度（0–100）</label>
                 <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
                 <div class="scale-ends"><span>0</span><span>100</span></div>
               </section>
@@ -331,6 +331,7 @@
               <span class="input-wrap input-wrap-key">
                 <input type="text" id="serviceKey" spellcheck="false" autocomplete="off" autocapitalize="off">
               </span>
+              <button type="button" class="btn btn-ghost" id="serviceKeyCopyBtn">复制密钥</button>
               <button type="button" class="btn btn-ghost" id="genKeyBtn">随机生成</button>
             </div>
           </div>
