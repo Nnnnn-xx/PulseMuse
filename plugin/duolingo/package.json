@@ -1,0 +1,8 @@
+{
+  "name": "pulsemuse-duolingo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/engine.test.mjs tests/service.test.mjs"
+  }
+}

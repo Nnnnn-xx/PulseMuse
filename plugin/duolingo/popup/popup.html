@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PulseMuse 多邻国激励</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="top">
+        <div class="brand">
+          <span class="dot" aria-hidden="true"></span>
+          <div>
+            <h1>多邻国激励</h1>
+            <p class="sub">PulseMuse 震动联动</p>
+          </div>
+        </div>
+        <label class="switch" title="总开关">
+          <input id="enabled" type="checkbox" aria-label="启用多邻国激励" />
+          <span class="slider"></span>
+        </label>
+      </header>
+
+      <div class="device-bar wait" id="deviceBar">
+        <span class="status-dot" aria-hidden="true"></span>
+        <span id="deviceText">设备状态：检测中…</span>
+      </div>
+
+      <section class="hud" id="hud">
+        <div class="hud-row">
+          <div class="metric">
+            <span class="label">当前强度</span>
+            <span class="value serif" id="hudStrength">0</span>
+          </div>
+          <div class="metric">
+            <span class="label">预计剩余</span>
+            <span class="value serif small" id="hudDuration">0.0s</span>
+          </div>
+        </div>
+        <div class="track"><div class="fill" id="hudBar"></div></div>
+      </section>
+
+      <div class="actions">
+        <button type="button" class="btn ghost" id="simulateBtn">模拟答对</button>
+        <button type="button" class="btn danger" id="stopBtn">急停</button>
+      </div>
+
+      <form id="configForm" class="config" novalidate>
+        <details class="advanced">
+          <summary>接口</summary>
+          <div class="advanced-body">
+            <label class="field">
+              <span>接口地址</span>
+              <input
+                id="apiBase"
+                type="url"
+                placeholder="http://127.0.0.1:8765"
+                spellcheck="false"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field">
+              <span>鉴权密钥</span>
+              <input
+                id="apiKey"
+                type="password"
+                placeholder="PulseMuse 接口页的鉴权密钥"
+                spellcheck="false"
+                autocomplete="off"
+              />
+            </label>
+            <div class="row">
+              <button type="button" class="btn ghost" id="testBtn">测试连接</button>
+              <span class="hint" id="testResult"></span>
+            </div>
+          </div>
+        </details>
+
+        <details class="advanced">
+          <summary>激励参数</summary>
+          <div class="advanced-body">
+            <div class="grid">
+              <label class="field">
+                <span>答对加强度</span>
+                <input id="gainStrength" type="number" min="0" max="100" step="1" />
+              </label>
+              <label class="field">
+                <span>每秒衰减强度</span>
+                <input id="decayPerSecond" type="number" min="0.1" max="100" step="0.1" />
+              </label>
+              <label class="field">
+                <span>强度上限</span>
+                <input id="maxStrength" type="number" min="1" max="100" step="1" />
+              </label>
+              <label class="field">
+                <span>曲线精细度（1–10）</span>
+                <input id="stepsPerSecond" type="number" min="1" max="10" step="1" />
+                <span class="field-hint">数值越大，强度下降越光滑</span>
+              </label>
+            </div>
+            <label class="check">
+              <input id="resetOnWrong" type="checkbox" />
+              <span>答错时归零并停止</span>
+            </label>
+          </div>
+        </details>
+
+        <div class="row save-row">
+          <span class="hint" id="formMsg" role="status"></span>
+          <button type="submit" class="btn primary" id="saveBtn">保存</button>
+        </div>
+      </form>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>
