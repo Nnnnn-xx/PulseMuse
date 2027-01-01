@@ -2,6 +2,8 @@
 
 PulseMuse 的浏览器扩展和外部脚本放在这里，点击插件名称查看安装方法、截图和使用说明。
 
+> 插件在项目的 `plugin` 目录中。下载整个项目（`git clone` 或 GitHub 页面「Code → Download ZIP」）后，从 `plugin` 目录里找到对应插件目录（例如 `plugin/duolingo`）加载即可。
+
 | 插件 | 说明 |
 |---|---|
 | [多邻国激励](#多邻国激励) | 浏览器扩展：答对多邻国题目时向 PulseMuse 发送衰减震动波形。 |
