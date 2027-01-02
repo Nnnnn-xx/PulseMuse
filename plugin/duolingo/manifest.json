@@ -35,6 +35,17 @@
       "matches": ["https://*.duolingo.com/*", "https://*.duolingo.cn/*"],
       "js": ["content/detect.js"],
       "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://*.duolingo.com/*", "https://*.duolingo.cn/*"],
+      "js": ["content/overlay.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["background/engine.js", "background/status.js", "icons/icon-48.png"],
+      "matches": ["https://*.duolingo.com/*", "https://*.duolingo.cn/*"]
     }
   ]
 }

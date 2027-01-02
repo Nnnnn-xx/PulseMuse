@@ -1,4 +1,5 @@
-import { DEFAULT_CONFIG, advance, remainingSeconds, sanitizeConfig } from "../background/engine.js";
+import { DEFAULT_CONFIG, sanitizeConfig } from "../background/engine.js";
+import { deriveDeviceStatus } from "../background/status.js";
 
 const $ = (id) => document.getElementById(id);
 const NUMBER_FIELDS = ["gainStrength", "decayPerSecond", "maxStrength", "stepsPerSecond"];
@@ -108,20 +109,6 @@ function readForm() {
   return sanitizeConfig({ ...DEFAULT_CONFIG, ...raw });
 }
 
-function renderHud() {
-  if (!snapshot) return;
-  const cfg = sanitizeConfig(snapshot.config);
-  const eff = advance(snapshot.state, Date.now(), cfg);
-  const active = eff.S > 0;
-
-  $("hudStrength").textContent = String(Math.round(eff.S));
-  $("hudDuration").textContent = `${remainingSeconds(eff, cfg).toFixed(1)}s`;
-  const pct = Math.max(0, Math.min(100, (eff.S / Math.max(1, cfg.maxStrength)) * 100));
-  $("hudBar").style.width = `${pct}%`;
-  $("hud").classList.toggle("active", active);
-  renderStatusBar();
-}
-
 /**
  * One single status place: live device/interface state plus runtime errors.
  * Runtime errors younger than the last status poll take priority until refreshed.
@@ -130,47 +117,14 @@ function renderStatusBar() {
   const bar = $("deviceBar");
   const text = $("deviceText");
   bar.classList.remove("ok", "err", "wait");
-  const rt = snapshot?.runtime || {};
-  const live = liveStatus;
-  const freshError =
-    rt.lastError && typeof rt.lastError.at === "number" && rt.lastError.at > liveStatusAt
-      ? rt.lastError
-      : null;
-  let tone = "wait";
-  let label = "设备状态：检测中…";
-
-  if (rt.authBlocked) {
-    tone = "err";
-    label = "鉴权失败：请检查接口密钥后重新保存";
-  } else if (live && live.ok && live.connected) {
-    if (rt.dirty) {
-      tone = "err";
-      label = "有波形待重试下发…";
-    } else if (freshError) {
-      tone = "err";
-      label =
-        freshError.status === 503
-          ? "设备未连接，答题不会增加强度"
-          : `下发失败：${freshError.message || "未知错误"}`;
-    } else {
-      tone = "ok";
-      label = "设备已连接";
-    }
-  } else if (live && live.ok && !live.connected) {
-    tone = "err";
-    label = "设备未连接，答题不会增加强度";
-  } else if (live && (live.auth || live.status === 401 || live.status === 429)) {
-    tone = "err";
-    label = "鉴权失败：检查接口密钥";
-  } else if (live && live.status === 0) {
-    tone = "err";
-    label = "接口服务未连接";
-  } else if (live) {
-    tone = "err";
-    label = live.error || "设备状态获取失败";
-  }
-  bar.classList.add(tone);
-  text.textContent = label;
+  const status = deriveDeviceStatus({
+    config: snapshot?.config,
+    runtime: snapshot?.runtime,
+    live: liveStatus,
+    liveAt: liveStatusAt,
+  });
+  bar.classList.add(status.tone);
+  text.textContent = status.label;
 }
 
 async function pollDeviceStatus(force = false) {
@@ -179,7 +133,7 @@ async function pollDeviceStatus(force = false) {
   if (pollBlocked && !force) return;
   const cfg = sanitizeConfig(snapshot.config);
   if (!cfg.apiKey) {
-    liveStatus = { ok: false, status: 401, auth: true };
+    liveStatus = null;
     liveStatusAt = Date.now();
     renderStatusBar();
     return;
@@ -201,7 +155,7 @@ async function refresh() {
   if (!res || !res.ok) return;
   snapshot = res;
   $("enabled").checked = sanitizeConfig(snapshot.config).enabled;
-  renderHud();
+  renderStatusBar();
 }
 
 function handleSave() {
@@ -251,7 +205,9 @@ function handleTest() {
         }
       } else if (res?.auth || res?.status === 401 || res?.status === 429) {
         pollBlocked = true;
-        renderDeviceStatus({ ok: false, status: res?.status || 401, auth: true });
+        liveStatus = { ok: false, status: res?.status || 401, auth: true };
+        liveStatusAt = Date.now();
+        renderStatusBar();
         setMsg("testResult", "鉴权失败：API Key 不对", "error");
       } else {
         setMsg("testResult", res?.error || "连接失败", "error");
@@ -259,32 +215,6 @@ function handleTest() {
     },
     () => setMsg("testResult", "未授权访问该接口地址", "error"),
   );
-}
-
-async function handleSimulate() {
-  const res = await send({ type: "answer", kind: "correct", via: "popup-test" });
-  if (res?.skipped === "disabled") {
-    flashFormMsg("请先打开右上角总开关", "error");
-  } else if (res?.skipped === "disconnected") {
-    flashFormMsg("设备未连接，未增加强度", "error");
-  } else if (res?.ok === false) {
-    flashFormMsg(res.error || "下发失败", "error");
-  } else {
-    flashFormMsg("已模拟一次答对", "ok");
-  }
-  await refresh();
-  pollDeviceStatus(true);
-}
-
-async function handleStop() {
-  const res = await send({ type: "stop" });
-  if (res?.ok === false) {
-    flashFormMsg(res.error ? `已清零，但停止请求失败：${res.error}` : "停止失败", "error");
-  } else {
-    flashFormMsg("已急停并清零", "ok");
-  }
-  await refresh();
-  pollDeviceStatus(true);
 }
 
 async function handleEnabledToggle() {
@@ -302,8 +232,6 @@ function bind() {
     handleSave();
   });
   $("testBtn").addEventListener("click", handleTest);
-  $("simulateBtn").addEventListener("click", handleSimulate);
-  $("stopBtn").addEventListener("click", handleStop);
   $("enabled").addEventListener("change", handleEnabledToggle);
 
   chrome.storage.onChanged.addListener((changes, area) => {
@@ -317,6 +245,5 @@ function bind() {
   await refresh();
   fillForm();
   pollDeviceStatus(true);
-  setInterval(renderHud, 250);
   setInterval(() => pollDeviceStatus(), 3000);
 })();

@@ -22,28 +22,11 @@
         </label>
       </header>
 
+      <p class="hint">仪表盘在多邻国页面右下角：点插件图标展开，可看震动曲线、强度与剩余时长。</p>
+
       <div class="device-bar wait" id="deviceBar">
         <span class="status-dot" aria-hidden="true"></span>
         <span id="deviceText">设备状态：检测中…</span>
-      </div>
-
-      <section class="hud" id="hud">
-        <div class="hud-row">
-          <div class="metric">
-            <span class="label">当前强度</span>
-            <span class="value serif" id="hudStrength">0</span>
-          </div>
-          <div class="metric">
-            <span class="label">预计剩余</span>
-            <span class="value serif small" id="hudDuration">0.0s</span>
-          </div>
-        </div>
-        <div class="track"><div class="fill" id="hudBar"></div></div>
-      </section>
-
-      <div class="actions">
-        <button type="button" class="btn ghost" id="simulateBtn">模拟答对</button>
-        <button type="button" class="btn danger" id="stopBtn">急停</button>
       </div>
 
       <form id="configForm" class="config" novalidate>

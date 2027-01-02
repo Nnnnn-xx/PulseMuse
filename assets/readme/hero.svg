@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="hero-title hero-desc">
   <title id="hero-title">PulseMuse — AI 角色扮演与 TF-ROCK 设备控制</title>
-  <desc id="hero-desc">深色玫瑰主题的标题横幅：左侧是 PulseMuse 标志、名称与标语“让 AI 的剧情，落在真实的震动上”，以及指滑遥控、声音共鸣、远程分享、AI 联动标签；右侧是 AI 对话触发设备控制的卡片与玫瑰色震动曲线。</desc>
+  <desc id="hero-desc">深色玫瑰主题的标题横幅：左侧是 PulseMuse 标志、名称与标语“让每一次震动都随心所欲”，以及指滑遥控、声音共鸣、远程分享、AI 联动标签；右侧是 AI 对话触发设备控制的卡片与玫瑰色震动曲线。</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0b0a0d"/>
@@ -29,7 +29,7 @@
 
   <!-- title block -->
   <text x="150" y="103" font-family="Georgia, 'Times New Roman', serif" font-size="58" font-weight="700" fill="#f6f2f8" letter-spacing="0.5">PulseMuse</text>
-  <text x="56" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="30" font-weight="600" fill="#e9dbe2">让 AI 的剧情，落在真实的震动上</text>
+  <text x="56" y="182" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="30" font-weight="600" fill="#e9dbe2">让每一次震动都随心所欲</text>
   <text x="56" y="224" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="21" fill="#a2939c">蓝牙设备控制 · AI 角色扮演 · Windows / Android</text>
 
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="20" fill="#d7c6d0">

@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="PulseMuse：让 AI 的剧情落在真实的震动上，支持 TF-ROCK 蓝牙设备控制与 AI 角色扮演">
+  <img src="./assets/readme/hero.svg" width="100%" alt="PulseMuse：让每一次震动都随心所欲，支持 TF-ROCK 蓝牙设备控制与 AI 角色扮演">
 </h1>
 
 PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows 与安卓。你可以直接掌控每一次震动，也可以接入 AI，让触感随故事而来。
@@ -42,7 +42,7 @@ PulseMuse 是一款简洁优雅的蓝牙互动设备控制器，支持 Windows �
 
 | 插件 | 说明 |
 |---|---|
-| [多邻国激励](docs/plugins.md#多邻国激励) | 浏览器扩展：答对多邻国题目时向 PulseMuse 下发衰减震动波形，答对提升强度并随时间衰减至停止；可在弹窗配置接口地址、鉴权密钥与激励参数，设备未连接时不会累计强度。 |
+| [多邻国激励](docs/plugins.md#多邻国激励) | 浏览器扩展：答对多邻国题目时向 PulseMuse 下发衰减震动波形，答对提升强度并随时间衰减至停止；页面右下角悬浮仪表盘显示震动曲线、强度与剩余时长，弹窗配置接口地址、鉴权密钥与激励参数，设备未连接时不会累计强度。 |
 
 插件在仓库的 `plugin` 目录中（多邻国激励为 `plugin/duolingo`）：下载整个项目后，按 [插件文档](docs/plugins.md) 从 `plugin` 目录加载对应扩展。
 
