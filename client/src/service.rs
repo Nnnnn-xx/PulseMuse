@@ -1125,6 +1125,10 @@ mod tests {
                 DeviceAction::Vibrate { level } => {
                     self.record(BackendCall::Vibrate(level as i64))
                 }
+                DeviceAction::SetLevels { levels } => {
+                    let max = *levels.iter().max().unwrap_or(&0);
+                    self.record(BackendCall::Vibrate((max / 2) as i64))
+                }
                 DeviceAction::Wave { steps, loop_ } => self.record(BackendCall::Wave(
                     steps.iter().map(|step| (step.strength, step.seconds)).collect(),
                     loop_,

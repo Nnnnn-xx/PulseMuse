@@ -113,10 +113,13 @@ fn ffi_sync_settings_and_prompt_settings_round_trip() {
     assert_eq!(prompts.skill, prompts.default_skill);
     assert_eq!(prompts.system_prompt, prompts.default_system_prompt);
     assert_eq!(prompts.active_device_kind, "tfrock");
-    assert_eq!(prompts.device_skills.len(), 1);
+    assert_eq!(prompts.device_skills.len(), 2);
     assert_eq!(prompts.device_skills[0].kind, "tfrock");
     assert!(prompts.device_skills[0].active);
     assert_eq!(prompts.device_skills[0].skill, prompts.device_skills[0].default_skill);
+    assert_eq!(prompts.device_skills[1].kind, "afterkiss");
+    assert!(!prompts.device_skills[1].active);
+    assert_eq!(prompts.device_skills[1].skill, prompts.device_skills[1].default_skill);
 
     save_skill(data_dir.clone(), "共享规则".to_string(), "设备规则".to_string()).unwrap();
     let prompts = read_prompt_settings(data_dir.clone());

@@ -8,9 +8,12 @@ import com.pulsemuse.android.sound.SoundCapturePlatform
 import com.pulsemuse.android.ui.BluetoothPermissionUi
 import com.pulsemuse.android.ui.SoundConsentResult
 import com.pulsemuse.android.ui.SoundPermissionUi
+import com.pulsemuse.core.BleCapabilities
 import com.pulsemuse.core.BleDevice
+import com.pulsemuse.core.ChannelLevels
 import com.pulsemuse.core.ControlException
 import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.DeviceSnapshot
 import com.pulsemuse.core.ServiceSnapshot
 import com.pulsemuse.core.WaveSnapshot
 import kotlinx.coroutines.CoroutineScope
@@ -49,9 +52,23 @@ class FakeDeviceControlBridge(
     ),
 ) : DeviceControlBridge {
     val intensities = mutableListOf<Int>()
+    val levelCalls = mutableListOf<Triple<Int, Int, Int>>()
+    var capabilitiesValue = BleCapabilities(
+        vibration = true,
+        stretch = false,
+        vibrationChannels = 1u,
+        presets = true,
+        heat = true,
+        wave = true,
+        soundMapping = true,
+    )
+    var levelsValue = ChannelLevels(stretch = 0u, vibrationA = 0u, vibrationB = 0u)
+    var waveLevelsValue = ChannelLevels(stretch = 0u, vibrationA = 0u, vibrationB = 0u)
+    var deviceKindValue = "tfrock"
     var stopCalls = 0
     val connectCalls = mutableListOf<Pair<String?, String>>()
     val connectKinds = mutableListOf<String>()
+    val deviceKinds = mutableListOf<String>()
     val modes = mutableListOf<Int>()
     val heats = mutableListOf<Boolean>()
     val waves = mutableListOf<Pair<List<WaveStepSpec>, Boolean>>()
@@ -83,24 +100,85 @@ class FakeDeviceControlBridge(
         )
     }
 
-    override fun snapshot(): ControlSnapshot = snapshotValue
+    override fun state(): DeviceSnapshot = DeviceSnapshot(
+        snapshot = snapshotValue,
+        capabilities = capabilitiesValue,
+        levels = levelsValue,
+        waveLevels = waveLevelsValue,
+        deviceKind = deviceKindValue,
+    )
 
     override fun setIntensity(percent: Int): Int {
         failWith?.let { throw it }
         val clamped = percent.coerceIn(0, 100)
         intensities += clamped
+        if (snapshotValue.connected) {
+            levelsValue = if (capabilitiesValue.stretch) {
+                ChannelLevels(
+                    stretch = clamped.toUByte(),
+                    vibrationA = clamped.toUByte(),
+                    vibrationB = clamped.toUByte(),
+                )
+            } else {
+                ChannelLevels(
+                    stretch = 0u,
+                    vibrationA = clamped.toUByte(),
+                    vibrationB = 0u,
+                )
+            }
+        }
         return clamped
+    }
+
+    override fun setLevels(stretch: Int, vibrationA: Int, vibrationB: Int) {
+        failWith?.let { throw it }
+        val s = stretch.coerceIn(0, 100)
+        val a = vibrationA.coerceIn(0, 100)
+        val b = vibrationB.coerceIn(0, 100)
+        levelCalls += Triple(s, a, b)
+        levelsValue = ChannelLevels(s.toUByte(), a.toUByte(), b.toUByte())
     }
 
     override fun stop() {
         failWith?.let { throw it }
         stopCalls++
+        if (snapshotValue.connected) {
+            levelsValue = ChannelLevels(stretch = 0u, vibrationA = 0u, vibrationB = 0u)
+        }
     }
 
     override fun connectDevice(address: String?, name: String, kind: String) {
         failWith?.let { throw it }
         connectCalls += address to name
         connectKinds += kind
+    }
+
+    override fun setDeviceKind(kind: String) {
+        failWith?.let { throw it }
+        deviceKinds += kind
+        deviceKindValue = kind
+        levelsValue = ChannelLevels(stretch = 0u, vibrationA = 0u, vibrationB = 0u)
+        capabilitiesValue = if (kind == "afterkiss") {
+            BleCapabilities(
+                vibration = true,
+                stretch = true,
+                vibrationChannels = 2u,
+                presets = false,
+                heat = false,
+                wave = true,
+                soundMapping = true,
+            )
+        } else {
+            BleCapabilities(
+                vibration = true,
+                stretch = false,
+                vibrationChannels = 1u,
+                presets = true,
+                heat = true,
+                wave = true,
+                soundMapping = true,
+            )
+        }
     }
 
     override fun reconnect() {}
@@ -110,6 +188,9 @@ class FakeDeviceControlBridge(
     override fun disconnect() {
         failWith?.let { throw it }
         disconnectCalls++
+        if (snapshotValue.connected) {
+            levelsValue = ChannelLevels(stretch = 0u, vibrationA = 0u, vibrationB = 0u)
+        }
     }
 
     override fun setMode(mode: Int) {

@@ -114,7 +114,7 @@ fun phaseLabel(phase: String): String = when (phase) {
 }
 
 private enum class ControlTab(val label: String, val tag: String) {
-    Intensity("强度", "control-tab-intensity"),
+    Intensity("恒定", "control-tab-intensity"),
     Wave("序列", "control-tab-wave"),
     Sound("声音共鸣", "control-tab-sound"),
     Drag("指滑遥控", "control-tab-drag"),
@@ -179,30 +179,6 @@ private fun ControlModeTabs(
 }
 
 @Composable
-private fun ControlDashboardStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    accent: Boolean = false,
-) {
-    val colors = pulseColors
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = colors.muted)
-        Text(
-            value,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = if (accent) FontFamily.Serif else FontFamily.Default,
-            color = if (accent) colors.accent else colors.fg,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun ControlDashboardCard(
     controller: DeviceController,
     history: WaveHistory,
@@ -225,28 +201,14 @@ private fun ControlDashboardCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(if (view.active) colors.accent else colors.ok, CircleShape),
+                DeviceHudHeading(
+                    view = view,
+                    modifier = Modifier.weight(1f),
+                    titleStyle = MaterialTheme.typography.titleMedium,
+                    titleTag = "dashboard-title",
+                    summaryTag = "dashboard-summary",
+                    idleDotColor = colors.ok,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        view.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        modifier = Modifier.testTag("dashboard-title"),
-                    )
-                    Text(
-                        view.summary,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("dashboard-summary"),
-                    )
-                }
                 Surface(
                     shape = RoundedCornerShape(999.dp),
                     color = colors.surface2,
@@ -284,68 +246,43 @@ private fun ControlDashboardCard(
                         modifier = Modifier.testTag("dashboard-address"),
                     )
                 }
-                Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
-                Switch(
-                    checked = device.heating == true,
-                    onCheckedChange = { controller.setHeat(it) },
-                    enabled = device.connected,
-                    modifier = Modifier.testTag("heat-switch"),
-                )
-                Text(
-                    if (device.heating == true) "开" else "关",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.muted,
-                    modifier = Modifier.testTag("heat-value"),
-                )
+                if (device.caps.heat) {
+                    Text("加热", style = MaterialTheme.typography.labelSmall, color = colors.muted)
+                    Switch(
+                        checked = device.heating == true,
+                        onCheckedChange = { controller.setHeat(it) },
+                        enabled = device.connected,
+                        modifier = Modifier.testTag("heat-switch"),
+                    )
+                    Text(
+                        if (device.heating == true) "开" else "关",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                        modifier = Modifier.testTag("heat-value"),
+                    )
+                }
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                color = colors.surface2,
-                border = BorderStroke(1.dp, colors.borderSoft),
-            ) {
-                DeviceWaveform(
-                    wave = device.wave,
-                    steps = device.waveSteps,
-                    strength = view.strength / 100.0,
-                    active = view.active,
-                    showGrid = true,
-                    showFrame = false,
-                    dynamic = true,
-                    history = history,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(96.dp)
-                        .padding(8.dp)
-                        .testTag("dashboard-waveform"),
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                ControlDashboardStat(
-                    "强度",
-                    "${view.strength} / 100",
-                    Modifier.weight(1.2f).testTag("dashboard-strength"),
-                    accent = true,
-                )
-                ControlDashboardStat(
-                    "进度",
-                    view.countdown,
-                    Modifier.weight(1f).testTag("dashboard-countdown"),
-                )
-                ControlDashboardStat(
-                    "模式",
-                    view.mode,
-                    Modifier.weight(1f).testTag("dashboard-mode"),
-                )
-                ControlDashboardStat(
-                    "循环",
-                    view.loop,
-                    Modifier.weight(0.8f).testTag("dashboard-loop"),
-                )
-            }
+            DeviceHudWaveform(
+                device = device,
+                view = view,
+                history = history,
+                levels = waveformLevels(device, dragRunning),
+                testTag = "dashboard-waveform",
+                height = 96.dp,
+                showGrid = true,
+                showFrame = false,
+                contentPadding = 8.dp,
+                containerShape = RoundedCornerShape(16.dp),
+            )
+            DeviceHudStatsRow(
+                view = view,
+                tags = HudStatTags(
+                    strength = "dashboard-strength",
+                    countdown = "dashboard-countdown",
+                    mode = "dashboard-mode",
+                    loop = "dashboard-loop",
+                ),
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -376,11 +313,13 @@ private fun LampSlider(
     onValueChange: (Float) -> Unit,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    onValueChangeFinished: (() -> Unit)? = null,
 ) {
     val colors = pulseColors
     Slider(
         value = value,
         onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
         valueRange = 0f..100f,
         enabled = enabled,
         modifier = modifier,
@@ -444,6 +383,46 @@ private fun LampSlider(
 }
 
 @Composable
+private fun ChannelLevelSlider(
+    label: String,
+    value: Float,
+    enabled: Boolean,
+    testTag: String,
+    onChange: (Float) -> Unit,
+    onEditFinished: () -> Unit = {},
+) {
+    val colors = pulseColors
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${value.roundToInt()} / 100",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.accent,
+                modifier = Modifier.testTag("$testTag-value"),
+            )
+        }
+        LampSlider(
+            value = value,
+            onValueChange = onChange,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().testTag("$testTag-slider"),
+            onValueChangeFinished = onEditFinished,
+        )
+    }
+}
+
+@Composable
 fun ControlScreen(
     controller: DeviceController,
     permissions: BluetoothPermissionUi,
@@ -453,13 +432,7 @@ fun ControlScreen(
 ) {
     val state = controller.state
     val colors = pulseColors
-    val waveHistory = remember { WaveHistory() }
-    val hudView = deriveDeviceHudView(state)
-    RecordWaveHistory(
-        active = hudView.active,
-        strength = hudView.strength / 100f,
-        history = waveHistory,
-    )
+    val waveHistory = controller.waveHistory
     var activeTab by remember { mutableStateOf(ControlTab.Intensity) }
     if (polling) {
         LaunchedEffect(controller) {
@@ -481,10 +454,16 @@ fun ControlScreen(
 
         val scope = rememberCoroutineScope()
         var pendingIntensity by remember { mutableFloatStateOf(state.intensity.toFloat()) }
+        var pendingStretch by remember { mutableFloatStateOf(state.stretchLevel.toFloat()) }
+        var pendingVibrationA by remember { mutableFloatStateOf(state.vibrationALevel.toFloat()) }
+        var pendingVibrationB by remember { mutableFloatStateOf(state.vibrationBLevel.toFloat()) }
+        var channelEditing by remember { mutableStateOf(false) }
         var liveSync by remember { mutableStateOf(false) }
         var sliderJob by remember { mutableStateOf<Job?>(null) }
         var dragRunning by remember { mutableStateOf(false) }
         var strengthText by remember { mutableStateOf("30") }
+        var stretchText by remember { mutableStateOf("0") }
+        var secondVibrationText by remember { mutableStateOf("0") }
         var secondsText by remember { mutableStateOf("5") }
         val active = state.running == true || state.wave.active || state.soundOn || dragRunning
         fun cancelSliderSync() {
@@ -497,13 +476,73 @@ fun ControlScreen(
             dragRunning = false
             onStop()
         }
+        fun pushPendingLevels() {
+            if (state.caps.stretch) {
+                controller.setLevels(
+                    pendingStretch.roundToInt(),
+                    pendingVibrationA.roundToInt(),
+                    pendingVibrationB.roundToInt(),
+                )
+            } else {
+                controller.setIntensity(pendingIntensity.roundToInt())
+            }
+        }
+        fun scheduleLivePush(delayMs: Long = 80) {
+            if (liveSync && state.connected) {
+                cancelSliderSync()
+                sliderJob = scope.launch {
+                    delay(delayMs)
+                    if (liveSync && state.connected) pushPendingLevels()
+                }
+            }
+        }
+        fun scheduleChannelPush() {
+            if (!state.connected || state.soundOn || state.wave.active || dragRunning) return
+            cancelSliderSync()
+            // 在发起时捕获目标值，避免轮询回写把拖到 0 的目标覆盖成旧值。
+            val targetStretch = pendingStretch.roundToInt()
+            val targetA = pendingVibrationA.roundToInt()
+            val targetB = pendingVibrationB.roundToInt()
+            sliderJob = scope.launch {
+                delay(80)
+                controller.setLevels(targetStretch, targetA, targetB)
+            }
+        }
         LaunchedEffect(state.intensity) { pendingIntensity = state.intensity.toFloat() }
+        // 仅在用户正在拖动该通道滑块时跳过回写，松手后状态变化仍会正常同步。
+        LaunchedEffect(state.stretchLevel) {
+            if (!channelEditing) pendingStretch = state.stretchLevel.toFloat()
+        }
+        LaunchedEffect(state.vibrationALevel) {
+            if (!channelEditing) pendingVibrationA = state.vibrationALevel.toFloat()
+        }
+        LaunchedEffect(state.vibrationBLevel) {
+            if (!channelEditing) pendingVibrationB = state.vibrationBLevel.toFloat()
+        }
+        LaunchedEffect(state.connected) {
+            if (state.connected) {
+                pendingIntensity = state.intensity.toFloat()
+                pendingStretch = state.stretchLevel.toFloat()
+                pendingVibrationA = state.vibrationALevel.toFloat()
+                pendingVibrationB = state.vibrationBLevel.toFloat()
+                channelEditing = false
+            }
+        }
         LaunchedEffect(active, state.connected) {
             if (!active || !state.connected) {
                 cancelSliderSync()
                 liveSync = false
             }
         }
+        val hudView = deriveDeviceHudView(state, dragRunning)
+        val waveLevels = currentWaveLevels(state, dragRunning)
+        RecordWaveHistory(
+            active = hudView.active,
+            stretch = waveLevels.first,
+            vibeA = waveLevels.second,
+            vibeB = waveLevels.third,
+            history = waveHistory,
+        )
 
         if (!permissions.granted) {
             PulseCard(modifier = Modifier.fillMaxWidth().testTag("permission-explanation")) {
@@ -551,7 +590,7 @@ fun ControlScreen(
                 onStart = {
                     cancelSliderSync()
                     liveSync = true
-                    controller.setIntensity(pendingIntensity.roundToInt())
+                    pushPendingLevels()
                 },
                 onDisconnect = { controller.disconnect() },
                 onStop = { stopOutput() },
@@ -654,11 +693,20 @@ fun ControlScreen(
                 }
                 Text("设备类型", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val kindChipsEnabled = !state.connected && state.phase != "connecting"
                     FilterChip(
                         selected = state.deviceKind == "tfrock",
                         onClick = { controller.selectDeviceKind("tfrock") },
+                        enabled = kindChipsEnabled,
                         label = { Text("TF-ROCK") },
                         modifier = Modifier.testTag("device-kind-tfrock"),
+                    )
+                    FilterChip(
+                        selected = state.deviceKind == "afterkiss",
+                        onClick = { controller.selectDeviceKind("afterkiss") },
+                        enabled = kindChipsEnabled,
+                        label = { Text("AfterKiss") },
+                        modifier = Modifier.testTag("device-kind-afterkiss"),
                     )
                 }
             }
@@ -687,6 +735,62 @@ fun ControlScreen(
         }
 
         if (activeTab == ControlTab.Intensity) {
+        if (state.caps.stretch) {
+            val slidersEnabled = state.connected && !state.soundOn && !state.wave.active && !dragRunning
+            PulseCard(modifier = Modifier.fillMaxWidth().testTag("multi-channel-card")) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("三通道强度", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "伸缩 / 震动 1 / 震动 2 分别调节（0–100）",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.muted,
+                    )
+                    val finishEdit = {
+                        channelEditing = false
+                        scheduleChannelPush()
+                    }
+                    ChannelLevelSlider(
+                        label = "伸缩",
+                        value = pendingStretch,
+                        enabled = slidersEnabled,
+                        testTag = "stretch",
+                        onChange = {
+                            channelEditing = true
+                            pendingStretch = it
+                            scheduleChannelPush()
+                        },
+                        onEditFinished = finishEdit,
+                    )
+                    ChannelLevelSlider(
+                        label = "震动 1",
+                        value = pendingVibrationA,
+                        enabled = slidersEnabled,
+                        testTag = "vibration-a",
+                        onChange = {
+                            channelEditing = true
+                            pendingVibrationA = it
+                            scheduleChannelPush()
+                        },
+                        onEditFinished = finishEdit,
+                    )
+                    ChannelLevelSlider(
+                        label = "震动 2",
+                        value = pendingVibrationB,
+                        enabled = slidersEnabled,
+                        testTag = "vibration-b",
+                        onChange = {
+                            channelEditing = true
+                            pendingVibrationB = it
+                            scheduleChannelPush()
+                        },
+                        onEditFinished = finishEdit,
+                    )
+                }
+            }
+        } else {
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
@@ -736,7 +840,9 @@ fun ControlScreen(
                 }
             }
         }
+        }
 
+        if (state.caps.presets) {
         PulseCard(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -772,6 +878,7 @@ fun ControlScreen(
             }
         }
         }
+        }
 
         if (activeTab == ControlTab.Wave) {
         PulseCard(modifier = Modifier.fillMaxWidth()) {
@@ -780,36 +887,81 @@ fun ControlScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("波形序列", style = MaterialTheme.typography.titleMedium)
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    OutlinedTextField(
-                        value = strengthText,
-                        onValueChange = { strengthText = it },
-                        label = { Text("强度") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("wave-strength-input"),
-                    )
-                    OutlinedTextField(
-                        value = secondsText,
-                        onValueChange = { secondsText = it },
-                        label = { Text("秒") },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("wave-seconds-input"),
-                    )
+                if (state.caps.stretch) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = stretchText,
+                            onValueChange = { stretchText = it },
+                            label = { Text("伸缩") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("wave-stretch-input"),
+                        )
+                        OutlinedTextField(
+                            value = strengthText,
+                            onValueChange = { strengthText = it },
+                            label = { Text("震动1") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("wave-strength-input"),
+                        )
+                        OutlinedTextField(
+                            value = secondVibrationText,
+                            onValueChange = { secondVibrationText = it },
+                            label = { Text("震动2") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f).testTag("wave-vibration-b-input"),
+                        )
+                        OutlinedTextField(
+                            value = secondsText,
+                            onValueChange = { secondsText = it },
+                            label = { Text("秒") },
+                            singleLine = true,
+                            modifier = Modifier.weight(0.9f).testTag("wave-seconds-input"),
+                        )
+                    }
+                } else {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = strengthText,
+                            onValueChange = { strengthText = it },
+                            label = { Text("强度") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("wave-strength-input"),
+                        )
+                        OutlinedTextField(
+                            value = secondsText,
+                            onValueChange = { secondsText = it },
+                            label = { Text("秒") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("wave-seconds-input"),
+                        )
+                    }
                 }
                 PulseButton(
                     modifier = Modifier.testTag("wave-add-step"),
                     onClick = {
-                        controller.addWaveStep(
-                            strengthText.toDoubleOrNull() ?: Double.NaN,
-                            secondsText.toDoubleOrNull() ?: Double.NaN,
-                        )
+                        if (state.caps.stretch) {
+                            controller.addWaveStep(
+                                strength = strengthText.toDoubleOrNull() ?: Double.NaN,
+                                seconds = secondsText.toDoubleOrNull() ?: Double.NaN,
+                                stretch = stretchText.toDoubleOrNull() ?: Double.NaN,
+                                vibrationB = secondVibrationText.toDoubleOrNull() ?: Double.NaN,
+                            )
+                        } else {
+                            controller.addWaveStep(
+                                strengthText.toDoubleOrNull() ?: Double.NaN,
+                                secondsText.toDoubleOrNull() ?: Double.NaN,
+                            )
+                        }
                     },
                 ) {
                     Text("添加步骤")
@@ -852,7 +1004,11 @@ fun ControlScreen(
                                 )
                             }
                             Text(
-                                "强度 ${step.strength.roundToInt()} · ${formatWaveSeconds(step.seconds)}s",
+                                if (state.caps.stretch) {
+                                    "伸缩 ${step.stretch.roundToInt()} · 震动 ${step.strength.roundToInt()}/${step.vibrationB.roundToInt()} · ${formatWaveSeconds(step.seconds)}s"
+                                } else {
+                                    "强度 ${step.strength.roundToInt()} · ${formatWaveSeconds(step.seconds)}s"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (playing) colors.accent else colors.fg,
                                 fontWeight = if (playing) FontWeight.SemiBold else FontWeight.Normal,

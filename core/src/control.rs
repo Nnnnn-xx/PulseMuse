@@ -12,13 +12,12 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
 use crate::device::{
     ControlSource, Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceLink,
-    DeviceSelection, DeviceStatus, DeviceTransport,
+    DeviceSelection, DeviceStatus, DeviceTransport, Levels, CHANNEL_COUNT,
 };
 use crate::platform::PlatformCapabilities;
 use crate::sound::{SoundCapture, SoundSnapshot};
 use crate::wave::{self, WaveInfo, WaveSequencer, WaveStep};
 
-const RECONNECT_DELAY: Duration = Duration::from_secs(2);
 const SCAN_TIMEOUT_SECS: u64 = 20;
 
 pub fn preset_mode_name(mode: u8) -> String {
@@ -96,6 +95,7 @@ struct ControlState {
     battery: Option<u8>,
     running: Option<bool>,
     intensity: Option<u8>,
+    levels: Levels,
     mode: Option<u8>,
     heating: Option<bool>,
     wave: WaveInfo,
@@ -111,9 +111,12 @@ pub struct ControlSnapshotData {
     pub battery: Option<u8>,
     pub running: Option<bool>,
     pub intensity: Option<u8>,
+    pub levels: Levels,
     pub connected: bool,
     pub selected_address: Option<String>,
     pub selected_name: String,
+    pub kind: DeviceKind,
+    pub capabilities: DeviceCapabilities,
     pub mode: Option<u8>,
     pub heating: Option<bool>,
     pub wave: WaveInfo,
@@ -137,7 +140,7 @@ pub enum ControlCommand {
     Connect,
     Reconnect,
     Disconnect,
-    Vibrate(u8),
+    SetLevels(Levels, bool),
     Stop,
     SetMode(u8),
     SetHeat(bool),
@@ -167,18 +170,17 @@ impl ControlCore {
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
     ) -> Self {
-        Self::with_worker(transport, sound, platform, selection, true, true)
+        Self::with_worker(transport, sound, platform, selection, true)
     }
 
     /// 启动控制线程但不自动连接，等待宿主显式调用 [`Self::connect_device`]。
-    /// 移动端在用户授权并选择设备前不发起 BLE 扫描/连接。
     pub fn new_idle(
         transport: Arc<dyn DeviceTransport>,
         sound: Arc<dyn SoundCapture>,
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
     ) -> Self {
-        Self::with_worker(transport, sound, platform, selection, true, false)
+        Self::with_worker(transport, sound, platform, selection, true)
     }
 
     /// 不启动控制线程的构造，供只查询/配置状态的测试与宿主使用。
@@ -188,7 +190,7 @@ impl ControlCore {
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
     ) -> Self {
-        Self::with_worker(transport, sound, platform, selection, false, false)
+        Self::with_worker(transport, sound, platform, selection, false)
     }
 
     fn with_worker(
@@ -197,16 +199,16 @@ impl ControlCore {
         platform: Arc<dyn PlatformCapabilities>,
         selection: DeviceSelection,
         spawn_worker: bool,
-        auto_connect: bool,
     ) -> Self {
         let (tx, rx) = unbounded_channel();
         let shared = Arc::new(ControlShared {
             state: Mutex::new(ControlState {
-                phase: if auto_connect { "connecting" } else { "disconnected" }.into(),
+                phase: "disconnected".into(),
                 error: None,
                 battery: None,
                 running: None,
                 intensity: None,
+                levels: [0; CHANNEL_COUNT],
                 mode: None,
                 heating: None,
                 wave: WaveInfo::default(),
@@ -243,7 +245,6 @@ impl ControlCore {
                         worker_sound,
                         platform,
                         rx,
-                        auto_connect,
                     ));
                 })
                 .ok();
@@ -255,7 +256,7 @@ impl ControlCore {
     // ------------------------------------------------------------ 状态与 API
 
     pub fn snapshot(&self) -> ControlSnapshotData {
-        let (phase, error, battery, running, intensity, mode, heating, wave, control_source) = {
+        let (phase, error, battery, running, intensity, levels, mode, heating, wave, control_source) = {
             let st = self.inner.shared.state.lock().unwrap();
             (
                 st.phase.clone(),
@@ -263,6 +264,7 @@ impl ControlCore {
                 st.battery,
                 st.running,
                 st.intensity,
+                st.levels,
                 st.mode,
                 st.heating,
                 st.wave.clone(),
@@ -273,15 +275,19 @@ impl ControlCore {
         let interface_controlled = control_source == ControlSource::Interface;
         let sound = self.inner.sound.snapshot();
         let selected = self.selected_device();
+        let capabilities = DeviceCapabilities::for_kind(selected.kind);
         ControlSnapshotData {
             phase,
             error,
             battery,
             running,
             intensity,
+            levels,
             connected: self.is_connected(),
             selected_address: selected.address,
             selected_name: selected.name,
+            kind: selected.kind,
+            capabilities,
             mode,
             heating,
             wave,
@@ -310,6 +316,7 @@ impl ControlCore {
             "battery": snap.battery,
             "running": snap.running,
             "intensity": snap.intensity,
+            "levels": snap.levels,
             "mode": snap.mode,
             "mode_label": mode_label,
             "ai_controlled": snap.ai_controlled,
@@ -332,7 +339,7 @@ impl ControlCore {
     }
 
     pub fn capabilities(&self) -> DeviceCapabilities {
-        DeviceCapabilities::tfrock()
+        DeviceCapabilities::for_kind(self.selected_device().kind)
     }
 
     pub fn selected_device(&self) -> DeviceSelection {
@@ -355,15 +362,71 @@ impl ControlCore {
             if self.inner.shared.sound_on.load(Ordering::SeqCst) {
                 self.set_sound(false);
             }
+            let caps = self.capabilities();
+            let pct = (level as u16 * 2).min(100) as u8;
+            let levels = caps.uniform_levels(pct);
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
-                st.intensity = Some((level as u16 * 2).min(100) as u8);
-                st.running = Some(level > 0);
+                st.intensity = Some(pct);
+                st.levels = levels;
+                st.running = Some(pct > 0);
                 st.mode = None;
                 st.suppress_preset_mode = true;
                 st.control_source = source;
             }
-            self.send(ControlCommand::Vibrate(level as u8));
+            self.send(ControlCommand::SetLevels(levels, false));
+        }
+        Ok(self.get_state())
+    }
+
+    /// 三通道百分比强度（0..=100）。未启用通道忽略并按 0 处理。
+    pub fn set_levels(
+        &self,
+        stretch: i64,
+        vibration_a: i64,
+        vibration_b: i64,
+    ) -> Result<Value, String> {
+        self.set_levels_inner(stretch, vibration_a, vibration_b, ControlSource::User, false)
+    }
+
+    fn set_levels_inner(
+        &self,
+        stretch: i64,
+        vibration_a: i64,
+        vibration_b: i64,
+        source: ControlSource,
+        fast: bool,
+    ) -> Result<Value, String> {
+        for (name, value) in [
+            ("伸缩", stretch),
+            ("震动 1", vibration_a),
+            ("震动 2", vibration_b),
+        ] {
+            if !(0..=100).contains(&value) {
+                return Err(format!("{name}强度必须是 0..100 的整数"));
+            }
+        }
+        if self.is_connected() {
+            if self.inner.shared.sound_on.load(Ordering::SeqCst) {
+                self.set_sound(false);
+            }
+            let caps = self.capabilities();
+            let raw = [stretch as u8, vibration_a as u8, vibration_b as u8];
+            let mut levels = [0u8; CHANNEL_COUNT];
+            for idx in caps.channel_indices() {
+                levels[idx] = raw[idx];
+            }
+            let max = caps.max_level(levels);
+            {
+                let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some(max);
+                st.levels = levels;
+                st.running = Some(max > 0);
+                st.mode = None;
+                st.suppress_preset_mode = true;
+                st.control_source = source;
+            }
+            self.send(ControlCommand::SetLevels(levels, fast));
         }
         Ok(self.get_state())
     }
@@ -375,6 +438,7 @@ impl ControlCore {
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
                 st.intensity = Some(0);
+                st.levels = [0; CHANNEL_COUNT];
                 st.running = Some(false);
                 st.mode = None;
                 st.suppress_preset_mode = false;
@@ -390,6 +454,9 @@ impl ControlCore {
     }
 
     fn set_mode_inner(&self, mode: i64, source: ControlSource) -> Result<Value, String> {
+        if !self.capabilities().presets {
+            return Err("当前设备不支持预设模式".into());
+        }
         if !(1..=10).contains(&mode) {
             return Err("模式必须是 1..10 的整数".into());
         }
@@ -399,6 +466,9 @@ impl ControlCore {
             }
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
+                st.intensity = Some(0);
+                st.running = Some(true);
+                st.levels = [0; CHANNEL_COUNT];
                 st.mode = Some(mode as u8);
                 st.suppress_preset_mode = false;
                 st.control_source = source;
@@ -409,6 +479,9 @@ impl ControlCore {
     }
 
     pub fn set_heat(&self, on: bool) -> Result<Value, String> {
+        if !self.capabilities().heat {
+            return Err("当前设备不支持加热".into());
+        }
         if self.is_connected() {
             self.inner.shared.state.lock().unwrap().heating = Some(on);
             self.send(ControlCommand::SetHeat(on));
@@ -446,6 +519,27 @@ impl ControlCore {
         self.get_state()
     }
 
+    /// 只切换当前选择的设备类型（用于未连接时预览控制界面），不发起连接/扫描。
+    /// 连接中或已连接时拒绝切换，避免能力描述与实时链路不一致。
+    pub fn set_device_kind(&self, kind: &str) -> Result<Value, String> {
+        let parsed = DeviceKind::parse(kind)?;
+        {
+            let phase = self.inner.shared.state.lock().unwrap().phase.clone();
+            if phase != "disconnected" {
+                return Err("请先断开设备再切换设备类型".into());
+            }
+        }
+        {
+            let mut selection = self.inner.shared.selection.lock().unwrap();
+            if selection.kind != parsed {
+                selection.kind = parsed;
+                selection.address = None;
+                selection.name = parsed.label().to_string();
+            }
+        }
+        Ok(self.get_state())
+    }
+
     /// 主动断开当前设备：停止输出与声音共鸣，并保持断开直到宿主再次连接。
     pub fn disconnect(&self) -> Value {
         self.set_sound(false);
@@ -455,6 +549,7 @@ impl ControlCore {
             st.error = None;
             st.running = Some(false);
             st.intensity = Some(0);
+            st.levels = [0; CHANNEL_COUNT];
             st.mode = None;
             st.suppress_preset_mode = false;
             st.control_source = ControlSource::User;
@@ -478,6 +573,7 @@ impl ControlCore {
             if was_on {
                 let mut st = self.inner.shared.state.lock().unwrap();
                 st.intensity = Some(0);
+                st.levels = [0; CHANNEL_COUNT];
                 st.running = Some(false);
                 st.mode = None;
                 st.suppress_preset_mode = false;
@@ -523,6 +619,7 @@ impl ControlCore {
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
                 st.intensity = Some(0);
+                st.levels = [0; CHANNEL_COUNT];
                 st.running = Some(true);
                 st.mode = None;
                 st.suppress_preset_mode = true;
@@ -538,6 +635,7 @@ impl ControlCore {
             {
                 let mut st = self.inner.shared.state.lock().unwrap();
                 st.intensity = Some(0);
+                st.levels = [0; CHANNEL_COUNT];
                 st.running = Some(false);
                 st.mode = None;
                 st.suppress_preset_mode = false;
@@ -564,6 +662,8 @@ impl ControlCore {
             "connected": true,
             "battery": st.battery,
             "running": st.running,
+            "intensity": st.intensity,
+            "levels": st.levels,
             "mode": st.mode,
             "mode_label": mode_label,
             "ai_controlled": st.control_source == ControlSource::Ai,
@@ -624,6 +724,15 @@ impl Device for ControlCore {
             DeviceAction::Vibrate { level } => {
                 self.vibrate_inner(level as i64, source).map(|_| ())
             }
+            DeviceAction::SetLevels { levels } => self
+                .set_levels_inner(
+                    levels[0] as i64,
+                    levels[1] as i64,
+                    levels[2] as i64,
+                    source,
+                    true,
+                )
+                .map(|_| ()),
             DeviceAction::Wave { steps, loop_ } => {
                 self.start_wave_steps_inner(steps, loop_, source).map(|_| ())
             }
@@ -646,19 +755,8 @@ async fn worker_loop(
     sound: Arc<dyn SoundCapture>,
     platform: Arc<dyn PlatformCapabilities>,
     mut rx: UnboundedReceiver<ControlCommand>,
-    auto_connect: bool,
 ) {
     let mut worker = ControlMachine::new(shared, transport, sound, platform);
-    if auto_connect {
-        let ok = worker.connect().await;
-        worker.retry_after = if ok {
-            Instant::now()
-        } else {
-            Instant::now() + RECONNECT_DELAY
-        };
-    } else {
-        worker.retry_after = Instant::now() + RECONNECT_DELAY;
-    }
     let mut ticker = tokio::time::interval(Duration::from_millis(50));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -686,11 +784,9 @@ struct ControlMachine {
     last_sent: Option<i32>,
     prev_sound: bool,
     wave: WaveSequencer,
-    retry_after: Instant,
     disconnect_strikes: u32,
     last_connection_check: Instant,
     foreground_active: bool,
-    want_connected: bool,
 }
 
 impl ControlMachine {
@@ -710,11 +806,34 @@ impl ControlMachine {
             last_sent: None,
             prev_sound: false,
             wave: WaveSequencer::default(),
-            retry_after: Instant::now(),
             disconnect_strikes: 0,
             last_connection_check: Instant::now(),
             foreground_active: false,
-            want_connected: false,
+        }
+    }
+
+    fn capabilities(&self) -> DeviceCapabilities {
+        DeviceCapabilities::for_kind(self.shared.selection.lock().unwrap().kind)
+    }
+
+    /// 波形步骤发送给设备的百分比级别。
+    /// 单震动设备（TF-ROCK）沿用旧版 0..=50 档位的一次取整，避免小数百分比经整数百分比
+    /// 二次取整产生 1 档偏差；多通道设备仍按百分比四舍五入。
+    fn wave_step_levels(&self, step: &WaveStep) -> Levels {
+        let caps = self.capabilities();
+        if caps.stretch {
+            step.levels()
+        } else {
+            // 逐个通道先取旧版 0..=50 档位再还原为偶数百分比，保证均匀步骤的
+            // 三通道负载形状与旧版一致，同时主震动通道映射结果不变。
+            let conv = |v: f64| {
+                (((v * 50.0 / 100.0).round().clamp(0.0, 50.0) as u16) * 2).min(100) as u8
+            };
+            [
+                conv(step.stretch),
+                conv(step.vibration_a),
+                conv(step.vibration_b),
+            ]
         }
     }
 
@@ -780,6 +899,7 @@ impl ControlMachine {
                     st.error = None;
                     st.running = Some(false);
                     st.intensity = Some(0);
+                    st.levels = [0; CHANNEL_COUNT];
                     st.mode = None;
                     st.suppress_preset_mode = false;
                     st.control_source = ControlSource::User;
@@ -810,10 +930,12 @@ impl ControlMachine {
         self.last_sent = None;
         self.disconnect_strikes = 0;
         self.last_connection_check = Instant::now();
-        self.retry_after = Instant::now() + RECONNECT_DELAY;
         self.update_state(|st| {
             st.phase = "disconnected".into();
             st.error = Some(msg);
+            st.intensity = Some(0);
+            st.levels = [0; CHANNEL_COUNT];
+            st.running = Some(false);
             st.control_source = ControlSource::User;
         });
         self.sync_foreground_service();
@@ -845,6 +967,7 @@ impl ControlMachine {
             }
             self.update_state(|st| {
                 st.intensity = Some(0);
+                st.levels = [0; CHANNEL_COUNT];
                 st.running = Some(false);
                 st.mode = None;
                 st.suppress_preset_mode = false;
@@ -856,6 +979,7 @@ impl ControlMachine {
     fn mark_stopped(&self) {
         self.update_state(|st| {
             st.intensity = Some(0);
+            st.levels = [0; CHANNEL_COUNT];
             st.running = Some(false);
             st.mode = None;
             st.suppress_preset_mode = false;
@@ -909,14 +1033,6 @@ impl ControlMachine {
         }
 
         if !self.connected {
-            if (sound_on || self.want_connected) && now >= self.retry_after {
-                let ok = self.connect().await;
-                self.retry_after = if ok {
-                    Instant::now()
-                } else {
-                    Instant::now() + RECONNECT_DELAY
-                };
-            }
             self.prev_sound = false;
             self.publish_wave(now);
             self.sync_foreground_service();
@@ -938,12 +1054,13 @@ impl ControlMachine {
                 self.mark_stopped();
             } else {
                 let (step, alive) = self.wave.tick(now);
+                let levels = step.as_ref().map(|step| self.wave_step_levels(step));
                 let res = if let Some(link) = self.link.as_mut() {
                     if !alive {
                         self.wave.stop();
                         link.stop().await
-                    } else if let Some(step) = step {
-                        link.vibrate(step.level(), true).await
+                    } else if let Some(levels) = levels {
+                        link.set_levels(levels, true).await
                     } else {
                         Ok(())
                     }
@@ -958,12 +1075,14 @@ impl ControlMachine {
             }
         }
 
-        // 声音共鸣：强度变化时走无响应通道
+        // 声音共鸣：三个启用通道按同一档位输出（无响应通道）
         if self.connected && sound_on {
             let level = self.sound.snapshot().level.clamp(0, 50) as u8;
             if self.last_sent != Some(level as i32) {
+                let pct = (level as u16 * 2).min(100) as u8;
+                let levels = self.capabilities().uniform_levels(pct);
                 let res = match self.link.as_mut() {
-                    Some(link) => link.vibrate(level, true).await,
+                    Some(link) => link.set_levels(levels, true).await,
                     None => Ok(()),
                 };
                 if self.guard(res).await {
@@ -981,18 +1100,11 @@ impl ControlMachine {
         self.sync_sound_transition().await;
         match cmd {
             ControlCommand::Connect => {
-                self.want_connected = true;
                 if !self.connected {
-                    let ok = self.connect().await;
-                    self.retry_after = if ok {
-                        Instant::now()
-                    } else {
-                        Instant::now() + RECONNECT_DELAY
-                    };
+                    self.connect().await;
                 }
             }
             ControlCommand::Reconnect => {
-                self.want_connected = true;
                 self.wave.stop();
                 let was_connected = self.connected;
                 if let Some(link) = self.link.as_mut() {
@@ -1004,15 +1116,9 @@ impl ControlMachine {
                 self.link = None;
                 self.connected = false;
                 self.last_sent = None;
-                let ok = self.connect().await;
-                self.retry_after = if ok {
-                    Instant::now()
-                } else {
-                    Instant::now() + RECONNECT_DELAY
-                };
+                self.connect().await;
             }
             ControlCommand::Disconnect => {
-                self.want_connected = false;
                 self.wave.stop();
                 if self.connected {
                     if let Some(link) = self.link.as_mut() {
@@ -1024,13 +1130,13 @@ impl ControlMachine {
                 self.connected = false;
                 self.last_sent = None;
                 self.disconnect_strikes = 0;
-                self.retry_after = Instant::now() + RECONNECT_DELAY;
                 self.sync_foreground_service();
                 self.update_state(|st| {
                     st.phase = "disconnected".into();
                     st.error = None;
                     st.running = Some(false);
                     st.intensity = Some(0);
+                    st.levels = [0; CHANNEL_COUNT];
                     st.mode = None;
                     st.suppress_preset_mode = false;
                     st.control_source = ControlSource::User;
@@ -1038,18 +1144,20 @@ impl ControlMachine {
                 self.publish_wave(Instant::now());
                 self.sync_foreground_service();
             }
-            ControlCommand::Vibrate(level) => {
+            ControlCommand::SetLevels(levels, fast) => {
                 if self.connected {
                     self.wave.stop();
                     {
                         let mut st = self.shared.state.lock().unwrap();
-                        st.intensity = Some((level as u16 * 2).min(100) as u8);
-                        st.running = Some(level > 0);
+                        let max = self.capabilities().max_level(levels);
+                        st.levels = levels;
+                        st.intensity = Some(max);
+                        st.running = Some(max > 0);
                         st.mode = None;
                         st.suppress_preset_mode = true;
                     }
                     let res = match self.link.as_mut() {
-                        Some(link) => link.vibrate(level, false).await,
+                        Some(link) => link.set_levels(levels, fast).await,
                         None => Ok(()),
                     };
                     self.guard(res).await;
@@ -1062,6 +1170,7 @@ impl ControlMachine {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
                         st.running = Some(true);
+                        st.levels = [0; CHANNEL_COUNT];
                         st.mode = Some(mode);
                         st.suppress_preset_mode = false;
                     }
@@ -1092,8 +1201,9 @@ impl ControlMachine {
                         st.suppress_preset_mode = true;
                     }
                     let first = self.wave.start(steps, loop_flag, Instant::now());
+                    let levels = self.wave_step_levels(&first);
                     let res = match self.link.as_mut() {
-                        Some(link) => link.vibrate(first.level(), true).await,
+                        Some(link) => link.set_levels(levels, true).await,
                         None => Ok(()),
                     };
                     self.guard(res).await;
@@ -1105,6 +1215,7 @@ impl ControlMachine {
                     {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
+                        st.levels = [0; CHANNEL_COUNT];
                         st.running = Some(false);
                         st.mode = None;
                         st.suppress_preset_mode = false;
@@ -1123,6 +1234,7 @@ impl ControlMachine {
                     {
                         let mut st = self.shared.state.lock().unwrap();
                         st.intensity = Some(0);
+                        st.levels = [0; CHANNEL_COUNT];
                         st.running = Some(false);
                         st.mode = None;
                         st.suppress_preset_mode = false;
@@ -1142,7 +1254,6 @@ impl ControlMachine {
     }
 
     async fn shutdown(&mut self, ack: Option<std_mpsc::SyncSender<()>>) {
-        self.want_connected = false;
         self.wave.stop();
         let was_connected = self.connected;
         if let Some(link) = self.link.as_mut() {

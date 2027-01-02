@@ -14,6 +14,8 @@ impl Device for UnavailableDevice {
     fn capabilities(&self) -> DeviceCapabilities {
         DeviceCapabilities {
             vibration: false,
+            stretch: false,
+            vibration_channels: 0,
             presets: false,
             heat: false,
             wave: false,
@@ -250,10 +252,7 @@ pub fn parse_vibrate_args_with_limits(
 }
 
 pub fn timed_vibrate_step(level: i64, seconds: f64) -> WaveStep {
-    WaveStep {
-        strength: level as f64,
-        seconds,
-    }
+    WaveStep::uniform(level as f64, seconds)
 }
 
 fn parse_wave_args(args: &Value) -> Result<(Vec<WaveStep>, bool), String> {
@@ -541,6 +540,11 @@ pub mod test_support {
             match action {
                 DeviceAction::Vibrate { level } => {
                     self.calls.lock().unwrap().push(DeviceCall::Vibrate(level as i64));
+                }
+                DeviceAction::SetLevels { levels } => {
+                    // 与单通道 TF-ROCK 的映射保持一致：取震动槽位并四舍五入到 0..=50。
+                    let level = ((levels[crate::device::CH_VIBE_A] as f64) * 50.0 / 100.0).round() as i64;
+                    self.calls.lock().unwrap().push(DeviceCall::Vibrate(level));
                 }
                 DeviceAction::Wave { steps, loop_ } => {
                     self.calls.lock().unwrap().push(DeviceCall::Wave(

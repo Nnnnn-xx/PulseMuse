@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use futures::future::BoxFuture;
 use serde_json::Value;
 
-use crate::control::ControlCore;
+use crate::control::{ControlCore, ControlSnapshotData};
 use crate::device::{
     Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceLink, DeviceSelection,
     DeviceStatus, DeviceTransport,
@@ -86,10 +86,19 @@ impl From<BleStatus> for DeviceStatus {
 pub trait BleTransport: Send + Sync {
     fn connect(
         &self,
+        kind: String,
         address: Option<String>,
         name: String,
         timeout_secs: u64,
     ) -> Result<Option<BleStatus>, BleError>;
+    /// 三通道百分比强度（0..=100），设备按自身协议映射。
+    fn set_levels(
+        &self,
+        stretch: u8,
+        vibration_a: u8,
+        vibration_b: u8,
+        fast: bool,
+    ) -> Result<(), BleError>;
     fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError>;
     fn set_mode(&self, mode: u8) -> Result<(), BleError>;
     fn heat(&self, on: bool) -> Result<(), BleError>;
@@ -145,6 +154,23 @@ pub fn tfrock_parse_status(data: Vec<u8>) -> Option<BleStatus> {
     })
 }
 
+/// 构建 AfterKiss 6 字节控制帧：A0 A0 03 [伸缩%] [震动1%] [震动2%]。
+#[uniffi::export]
+pub fn afterkiss_build_levels(stretch: u8, vibration_a: u8, vibration_b: u8) -> Vec<u8> {
+    crate::afterkiss::build_levels_frame(stretch, vibration_a, vibration_b).to_vec()
+}
+
+/// 解析 AfterKiss 0x9001 通知（14 88 xx → 电量）。
+#[uniffi::export]
+pub fn afterkiss_parse_status(data: Vec<u8>) -> Option<BleStatus> {
+    crate::afterkiss::parse_notification(&data).map(|status| BleStatus {
+        battery: status.battery,
+        state: None,
+        mode: None,
+        heating: None,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Error)]
 pub enum ControlError {
     InvalidInput(String),
@@ -163,7 +189,9 @@ impl std::error::Error for ControlError {}
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct WaveStepInput {
-    pub strength: f64,
+    pub stretch: f64,
+    pub vibration_a: f64,
+    pub vibration_b: f64,
     pub seconds: f64,
 }
 
@@ -194,6 +222,48 @@ impl From<WaveInfo> for WaveSnapshot {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct BleCapabilities {
+    pub vibration: bool,
+    pub stretch: bool,
+    pub vibration_channels: u8,
+    pub presets: bool,
+    pub heat: bool,
+    pub wave: bool,
+    pub sound_mapping: bool,
+}
+
+impl From<DeviceCapabilities> for BleCapabilities {
+    fn from(caps: DeviceCapabilities) -> Self {
+        BleCapabilities {
+            vibration: caps.vibration,
+            stretch: caps.stretch,
+            vibration_channels: caps.vibration_channels,
+            presets: caps.presets,
+            heat: caps.heat,
+            wave: caps.wave,
+            sound_mapping: caps.sound_mapping,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, uniffi::Record)]
+pub struct ChannelLevels {
+    pub stretch: u8,
+    pub vibration_a: u8,
+    pub vibration_b: u8,
+}
+
+/// 一次取出的完整 Android 控制状态，避免多次 FFI 调用拼出跨时刻的数据。
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct DeviceSnapshot {
+    pub snapshot: ControlSnapshot,
+    pub capabilities: BleCapabilities,
+    pub levels: ChannelLevels,
+    pub wave_levels: ChannelLevels,
+    pub device_kind: String,
+}
+
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ControlSnapshot {
     pub phase: String,
@@ -216,6 +286,46 @@ pub struct ControlSnapshot {
     pub interface_controlled: bool,
 }
 
+fn channel_levels(levels: crate::device::Levels) -> ChannelLevels {
+    ChannelLevels {
+        stretch: levels[0],
+        vibration_a: levels[1],
+        vibration_b: levels[2],
+    }
+}
+
+fn wave_channel_levels(wave: &WaveInfo) -> ChannelLevels {
+    let conv = |value: f64| value.round().clamp(0.0, 100.0) as u8;
+    ChannelLevels {
+        stretch: conv(wave.stretch),
+        vibration_a: conv(wave.vibration_a),
+        vibration_b: conv(wave.vibration_b),
+    }
+}
+
+fn control_snapshot_to_ffi(snap: ControlSnapshotData) -> ControlSnapshot {
+    ControlSnapshot {
+        phase: snap.phase,
+        error: snap.error,
+        battery: snap.battery,
+        running: snap.running,
+        intensity: snap.intensity,
+        connected: snap.connected,
+        selected_address: snap.selected_address,
+        selected_name: snap.selected_name,
+        mode: snap.mode,
+        heating: snap.heating,
+        wave: WaveSnapshot::from(snap.wave),
+        sound_on: snap.sound_on,
+        sound_error: snap.sound_error,
+        sound_level: snap.sound_level,
+        sound_db: snap.sound_db,
+        sound_running: snap.sound_running,
+        ai_controlled: snap.ai_controlled,
+        interface_controlled: snap.interface_controlled,
+    }
+}
+
 struct AndroidTransport(Arc<dyn BleTransport>);
 
 impl DeviceTransport for AndroidTransport {
@@ -228,6 +338,7 @@ impl DeviceTransport for AndroidTransport {
             let status = self
                 .0
                 .connect(
+                    selection.kind.as_str().to_string(),
                     selection.address.clone(),
                     selection.name.clone(),
                     timeout_secs,
@@ -242,6 +353,18 @@ impl DeviceTransport for AndroidTransport {
 struct AndroidLink(Arc<dyn BleTransport>);
 
 impl DeviceLink for AndroidLink {
+    fn set_levels<'a>(
+        &'a mut self,
+        levels: crate::device::Levels,
+        fast: bool,
+    ) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            self.0
+                .set_levels(levels[0], levels[1], levels[2], fast)
+                .map_err(|e| e.to_string())
+        })
+    }
+
     fn vibrate<'a>(&'a mut self, level: u8, fast: bool) -> BoxFuture<'a, Result<(), String>> {
         Box::pin(async move { self.0.vibrate(level, fast).map_err(|e| e.to_string()) })
     }
@@ -451,26 +574,22 @@ impl AndroidControl {
     }
 
     pub fn snapshot(&self) -> ControlSnapshot {
+        control_snapshot_to_ffi(self.core.snapshot())
+    }
+
+    /// 原子地取出当前控制状态、能力、三通道级别与设备类型。
+    pub fn state(&self) -> DeviceSnapshot {
         let snap = self.core.snapshot();
-        ControlSnapshot {
-            phase: snap.phase,
-            error: snap.error,
-            battery: snap.battery,
-            running: snap.running,
-            intensity: snap.intensity,
-            connected: snap.connected,
-            selected_address: snap.selected_address,
-            selected_name: snap.selected_name,
-            mode: snap.mode,
-            heating: snap.heating,
-            wave: WaveSnapshot::from(snap.wave),
-            sound_on: snap.sound_on,
-            sound_error: snap.sound_error,
-            sound_level: snap.sound_level,
-            sound_db: snap.sound_db,
-            sound_running: snap.sound_running,
-            ai_controlled: snap.ai_controlled,
-            interface_controlled: snap.interface_controlled,
+        let capabilities = BleCapabilities::from(snap.capabilities);
+        let levels = channel_levels(snap.levels);
+        let wave_levels = wave_channel_levels(&snap.wave);
+        let device_kind = snap.kind.as_str().to_string();
+        DeviceSnapshot {
+            snapshot: control_snapshot_to_ffi(snap),
+            capabilities,
+            levels,
+            wave_levels,
+            device_kind,
         }
     }
 
@@ -483,6 +602,20 @@ impl AndroidControl {
             .vibrate(level as i64)
             .map(|_| (level * 2).min(100))
             .map_err(ControlError::Failed)
+    }
+
+
+    /// 三通道百分比强度（0..=100），用于多通道设备的恒定控制。
+    pub fn set_levels(
+        &self,
+        stretch: i64,
+        vibration_a: i64,
+        vibration_b: i64,
+    ) -> Result<(), ControlError> {
+        self.core
+            .set_levels(stretch, vibration_a, vibration_b)
+            .map(|_| ())
+            .map_err(ControlError::InvalidInput)
     }
 
     pub fn stop(&self) -> Result<(), ControlError> {
@@ -507,11 +640,16 @@ impl AndroidControl {
         let mut parsed = Vec::with_capacity(steps.len());
         for (i, step) in steps.into_iter().enumerate() {
             let idx = i + 1;
-            if !step.strength.is_finite() || !(0.0..=100.0).contains(&step.strength) {
-                return Err(ControlError::InvalidInput(format!(
-                    "第 {idx} 步的 strength 超出范围 0..100（收到 {}）",
-                    step.strength
-                )));
+            for (name, value) in [
+                ("stretch", step.stretch),
+                ("vibration_a", step.vibration_a),
+                ("vibration_b", step.vibration_b),
+            ] {
+                if !value.is_finite() || !(0.0..=100.0).contains(&value) {
+                    return Err(ControlError::InvalidInput(format!(
+                        "第 {idx} 步的 {name} 超出范围 0..100（收到 {value}）"
+                    )));
+                }
             }
             if !step.seconds.is_finite() || step.seconds <= 0.0 {
                 return Err(ControlError::InvalidInput(format!(
@@ -519,10 +657,12 @@ impl AndroidControl {
                     step.seconds
                 )));
             }
-            parsed.push(WaveStep {
-                strength: step.strength,
-                seconds: step.seconds,
-            });
+            parsed.push(WaveStep::from_channels(
+                step.stretch,
+                step.vibration_a,
+                step.vibration_b,
+                step.seconds,
+            ));
         }
         self.core
             .start_wave_steps(parsed, loop_flag)
@@ -560,6 +700,14 @@ impl AndroidControl {
 
     pub fn reconnect(&self) {
         let _ = self.core.reconnect();
+    }
+
+    /// 只切换选择的设备类型（未连接时预览控制界面），不发起连接。
+    pub fn set_device_kind(&self, kind: String) -> Result<(), ControlError> {
+        self.core
+            .set_device_kind(&kind)
+            .map(|_| ())
+            .map_err(ControlError::InvalidInput)
     }
 
     pub fn disconnect(&self) {

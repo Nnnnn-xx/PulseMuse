@@ -88,11 +88,14 @@ fun AiScreen(state: AppState) {
     var visibleMessageCount by rememberSaveable(ai.activeSessionId) { mutableStateOf(10) }
     val visibleMessageStart = (ai.messages.size - visibleMessageCount).coerceAtLeast(0)
     val visibleMessages = ai.messages.subList(visibleMessageStart, ai.messages.size)
-    val waveHistory = remember { WaveHistory() }
+    val waveHistory = state.device.waveHistory
     val hudView = deriveDeviceHudView(state.device.state)
+    val waveLevels = currentWaveLevels(state.device.state)
     RecordWaveHistory(
         active = hudView.active,
-        strength = hudView.strength / 100f,
+        stretch = waveLevels.first,
+        vibeA = waveLevels.second,
+        vibeB = waveLevels.third,
         history = waveHistory,
     )
 

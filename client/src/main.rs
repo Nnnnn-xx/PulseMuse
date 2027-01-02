@@ -43,6 +43,16 @@ fn vibrate(controller: State<'_, Controller>, level: i64) -> Result<Value, Strin
 }
 
 #[tauri::command]
+fn set_levels(
+    controller: State<'_, Controller>,
+    stretch: i64,
+    vibration_a: i64,
+    vibration_b: i64,
+) -> Result<Value, String> {
+    controller.set_levels(stretch, vibration_a, vibration_b)
+}
+
+#[tauri::command]
 fn stop(controller: State<'_, Controller>) -> Result<Value, String> {
     controller.stop()
 }
@@ -60,6 +70,11 @@ fn set_heat(controller: State<'_, Controller>, on: bool) -> Result<Value, String
 #[tauri::command]
 fn reconnect(controller: State<'_, Controller>) -> Value {
     controller.reconnect()
+}
+
+#[tauri::command]
+fn set_device_kind(controller: State<'_, Controller>, kind: String) -> Result<Value, String> {
+    controller.set_device_kind(kind)
 }
 
 #[tauri::command]
@@ -818,11 +833,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_state,
             vibrate,
+            set_levels,
             stop,
             set_mode,
             set_heat,
             reconnect,
             disconnect,
+            set_device_kind,
             scan_devices,
             connect_device,
             set_sound,

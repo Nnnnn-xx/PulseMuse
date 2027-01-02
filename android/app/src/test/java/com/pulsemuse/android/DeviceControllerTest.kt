@@ -1,6 +1,8 @@
 package com.pulsemuse.android
 
+import com.pulsemuse.core.BleCapabilities
 import com.pulsemuse.core.BleDevice
+import com.pulsemuse.core.ChannelLevels
 import com.pulsemuse.core.ControlSnapshot
 import com.pulsemuse.core.SavedDevice
 import com.pulsemuse.core.WaveSnapshot
@@ -455,5 +457,148 @@ class DeviceControllerTest {
         controller.select(BleDevice("AA:BB", "TF-ROCK", -40))
         controller.connectSelected()
         assertEquals("连接失败", controller.state.actionError)
+    }
+
+    @Test
+    fun selectDeviceKindPreviewsCapabilitiesWithoutConnecting() {
+        val bridge = FakeDeviceControlBridge()
+        val scanner = FakeBleScanner(listOf(BleDevice("CC:DD", "AfterKiss", -35)))
+        val controller = testDeviceController(bridge = bridge, scanner = scanner)
+        controller.select(BleDevice("CC:DD", "AfterKiss", -35))
+        assertTrue(controller.state.deviceChosen)
+
+        controller.selectDeviceKind("afterkiss")
+        assertEquals(listOf("afterkiss"), bridge.deviceKinds)
+        assertTrue(controller.state.caps.stretch)
+        assertFalse(controller.state.caps.presets)
+        assertFalse(controller.state.caps.heat)
+        assertFalse(controller.state.connected)
+        assertNull(controller.state.selectedAddress)
+        assertFalse(controller.state.deviceChosen)
+
+        controller.selectDeviceKind("tfrock")
+        assertFalse(controller.state.caps.stretch)
+        assertTrue(controller.state.caps.presets)
+    }
+
+    @Test
+    fun afterKissExposesThreeChannelsWithoutPresetsOrHeat() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.capabilitiesValue = BleCapabilities(
+            vibration = true,
+            stretch = true,
+            vibrationChannels = 2u,
+            presets = false,
+            heat = false,
+            wave = true,
+            soundMapping = true,
+        )
+        bridge.snapshotValue = connectedSnapshot().copy(
+            selectedName = "AfterKiss",
+            running = false,
+            intensity = 0u,
+        )
+        controller.refresh()
+        assertTrue(controller.state.caps.stretch)
+        assertEquals(2, controller.state.caps.vibrationChannels)
+        assertFalse(controller.state.caps.presets)
+        assertFalse(controller.state.caps.heat)
+
+        controller.setLevels(10, 50, 80)
+        assertEquals(listOf(Triple(10, 50, 80)), bridge.levelCalls)
+        assertEquals(10, controller.state.stretchLevel)
+        assertEquals(50, controller.state.vibrationALevel)
+        assertEquals(80, controller.state.vibrationBLevel)
+        assertEquals(80, controller.state.intensity)
+        assertTrue(controller.state.running == true)
+
+        // 指滑遥控/声音共鸣走 setIntensity：三通道同一档位。
+        controller.setIntensity(50)
+        assertEquals(50, controller.state.stretchLevel)
+        assertEquals(50, controller.state.vibrationALevel)
+        assertEquals(50, controller.state.vibrationBLevel)
+
+        controller.addWaveStep(strength = 50.0, seconds = 2.0, stretch = 10.0, vibrationB = 80.0)
+        assertEquals(
+            listOf(WaveStepSpec(50.0, 2.0, 10.0, 80.0)),
+            controller.state.waveSteps,
+        )
+        controller.addWaveStep(strength = 50.0, seconds = 2.0, stretch = 101.0)
+        assertNotNull(controller.state.actionError)
+        assertEquals(1, controller.state.waveSteps.size)
+        controller.setLevels(-5, 150, 30)
+        assertEquals(Triple(0, 100, 30), bridge.levelCalls.last())
+    }
+
+    @Test
+    fun initializesDeviceKindFromCoreSelection() {
+        val bridge = FakeDeviceControlBridge().apply {
+            deviceKindValue = "afterkiss"
+            capabilitiesValue = BleCapabilities(
+                vibration = true,
+                stretch = true,
+                vibrationChannels = 2u,
+                presets = false,
+                heat = false,
+                wave = true,
+                soundMapping = true,
+            )
+        }
+        val controller = testDeviceController(bridge = bridge)
+        assertEquals("afterkiss", controller.state.deviceKind)
+        assertEquals("AfterKiss", controller.state.selectedName)
+        assertTrue(controller.state.caps.stretch)
+    }
+
+    @Test
+    fun selectingSameKindStillReconcilesCoreAndConnectedSwitchIsRejected() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        assertEquals("tfrock", controller.state.deviceKind)
+
+        // 已是同一类型时也会调用核心，纠正潜在不一致。
+        controller.selectDeviceKind("tfrock")
+        assertEquals(listOf("tfrock"), bridge.deviceKinds)
+
+        // 连接中/已连接时拒绝切换。
+        bridge.snapshotValue = connectedSnapshot()
+        controller.refresh()
+        assertTrue(controller.state.connected)
+        controller.selectDeviceKind("afterkiss")
+        assertTrue(controller.state.actionError?.contains("断开") == true)
+        assertEquals("tfrock", controller.state.deviceKind)
+        assertEquals(listOf("tfrock"), bridge.deviceKinds)
+    }
+
+    @Test
+    fun refreshMapsWaveChannelLevelsAndSetModeClearsThem() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.capabilitiesValue = BleCapabilities(
+            vibration = true,
+            stretch = true,
+            vibrationChannels = 2u,
+            presets = false,
+            heat = false,
+            wave = true,
+            soundMapping = true,
+        )
+        bridge.waveLevelsValue = ChannelLevels(stretch = 5u, vibrationA = 6u, vibrationB = 7u)
+        bridge.snapshotValue = connectedSnapshot().copy(
+            wave = connectedSnapshot().wave.copy(active = true, strength = 7.0, index = 1u, total = 1u),
+        )
+        controller.refresh()
+        assertTrue(controller.state.wave.active)
+        assertEquals(5.0, controller.state.wave.stretch, 0.001)
+        assertEquals(6.0, controller.state.wave.vibrationA, 0.001)
+        assertEquals(7.0, controller.state.wave.vibrationB, 0.001)
+
+        controller.setLevels(10, 20, 30)
+        controller.setMode(2)
+        assertEquals(0, controller.state.intensity)
+        assertEquals(0, controller.state.stretchLevel)
+        assertEquals(0, controller.state.vibrationALevel)
+        assertEquals(0, controller.state.vibrationBLevel)
     }
 }

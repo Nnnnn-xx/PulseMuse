@@ -213,12 +213,15 @@ fn start_core(
     sound: Arc<FakeSound>,
     platform: Arc<FakePlatform>,
 ) -> ControlCore {
-    ControlCore::new(
+    let core = ControlCore::new(
         transport,
         sound,
         platform,
         DeviceSelection::default(),
-    )
+    );
+    // 不再自动重连上次设备，测试显式发起一次连接。
+    core.reconnect();
+    core
 }
 
 #[test]
@@ -291,6 +294,23 @@ fn control_core_wave_advances_and_finishes() {
     let state = core.get_state();
     assert_eq!(state["intensity"], 0);
     assert_eq!(state["mode"], serde_json::Value::Null);
+    core.shutdown();
+}
+
+#[test]
+fn control_core_fractional_wave_strength_matches_legacy_level_rounding() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport.clone(), sound, platform);
+    wait_until(|| core.is_connected());
+
+    // 旧实现：round(80.5 * 50 / 100) = 40；不能因 80.5 -> 81% -> 41 档而偏移。
+    core.start_wave(json!([{"strength": 80.5, "seconds": 1.0}]), false)
+        .unwrap();
+    wait_until(|| transport.calls().iter().any(|call| call == "vibrate:40:true"));
+    assert!(!transport.calls().iter().any(|call| call == "vibrate:41:true"));
+    core.stop_wave();
     core.shutdown();
 }
 
@@ -408,10 +428,7 @@ fn control_core_ai_and_interface_actions_keep_actual_mode_and_mark_source() {
     core.execute(
         ControlSource::Ai,
         DeviceAction::Wave {
-            steps: vec![pulsemuse_core::wave::WaveStep {
-                strength: 20.0,
-                seconds: 0.2,
-            }],
+            steps: vec![pulsemuse_core::wave::WaveStep::uniform(20.0, 0.2)],
             loop_: true,
         },
     )
@@ -440,10 +457,7 @@ fn control_core_wave_steps_reject_overflowing_seconds() {
     let core = start_core(transport, sound, platform);
     wait_until(|| core.is_connected());
 
-    let steps = vec![pulsemuse_core::wave::WaveStep {
-        strength: 10.0,
-        seconds: 1e20,
-    }];
+    let steps = vec![pulsemuse_core::wave::WaveStep::uniform(10.0, 1e20)];
     assert!(core.start_wave_steps(steps, false).is_err());
     assert!(core.is_connected());
     core.shutdown();
@@ -482,10 +496,15 @@ fn control_core_disconnect_on_link_error_and_reconnects() {
         .unwrap()
         .contains("连接断开"));
 
+    // 断线后不会自动重连，直到用户显式发起连接。
+    let connects_after_drop = transport.connects.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2300));
+    assert_eq!(transport.connects.load(Ordering::SeqCst), connects_after_drop);
+
     transport.fail_vibrate.store(false, Ordering::SeqCst);
     core.reconnect();
     wait_until(|| core.is_connected());
-    assert!(transport.connects.load(Ordering::SeqCst) >= 2);
+    assert!(transport.connects.load(Ordering::SeqCst) > connects_after_drop);
     core.shutdown();
 }
 
@@ -550,5 +569,54 @@ fn control_core_connect_device_updates_selection_and_reconnects() {
     assert!(core
         .connect_device(None, "x".into(), "bad".into())
         .is_err());
+    core.shutdown();
+}
+
+#[test]
+fn control_core_preset_mode_clears_manual_levels() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport.clone(), sound, platform);
+    wait_until(|| core.is_connected());
+
+    core.vibrate(30).unwrap();
+    wait_until(|| core.get_state()["intensity"] == 60);
+    assert_eq!(core.get_state()["levels"], json!([0, 60, 0]));
+    wait_until(|| {
+        transport
+            .calls()
+            .iter()
+            .any(|call| call == "vibrate:30:false")
+    });
+
+    core.set_mode(2).unwrap();
+    let state = core.get_state();
+    assert_eq!(state["mode"], 2);
+    assert_eq!(state["intensity"], 0);
+    assert_eq!(state["levels"], json!([0, 0, 0]));
+    wait_until(|| transport.calls().iter().any(|call| call == "mode:2"));
+    core.shutdown();
+}
+
+#[test]
+fn control_core_set_device_kind_requires_disconnected_phase() {
+    let transport = Arc::new(FakeTransport::new(None));
+    let sound = Arc::new(FakeSound::default());
+    let platform = Arc::new(FakePlatform::default());
+    let core = start_core(transport.clone(), sound, platform);
+    wait_until(|| core.is_connected());
+
+    let err = core.set_device_kind("afterkiss").unwrap_err();
+    assert!(err.contains("断开"));
+    assert_eq!(core.get_state()["selected_device"]["kind"], "tfrock");
+
+    core.disconnect();
+    wait_until(|| core.get_state()["phase"] == "disconnected");
+    let state = core.set_device_kind("afterkiss").unwrap();
+    assert_eq!(state["selected_device"]["kind"], "afterkiss");
+    assert_eq!(state["capabilities"]["stretch"], true);
+    assert!(core.capabilities().stretch);
+    assert_eq!(core.capabilities().vibration_channels, 2);
     core.shutdown();
 }

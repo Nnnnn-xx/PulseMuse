@@ -10,6 +10,7 @@ import com.pulsemuse.android.core.DeviceControlBridge
 import com.pulsemuse.android.sound.SoundCapturePlatform
 import com.pulsemuse.android.ui.SoundConsentResult
 import com.pulsemuse.android.ui.SoundPermissionUi
+import com.pulsemuse.android.ui.WaveHistory
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.BleException
 import com.pulsemuse.core.ControlException
@@ -29,6 +30,19 @@ private const val MAX_WAVE_STEP_SECONDS = 3600.0
 data class WaveStepSpec(
     val strength: Double,
     val seconds: Double,
+    val stretch: Double = 0.0,
+    val vibrationB: Double = 0.0,
+)
+
+/** 当前设备能力，由 Rust 核心按选中的设备类型给出。 */
+data class DeviceCaps(
+    val vibration: Boolean = true,
+    val stretch: Boolean = false,
+    val vibrationChannels: Int = 1,
+    val presets: Boolean = true,
+    val heat: Boolean = true,
+    val wave: Boolean = true,
+    val soundMapping: Boolean = true,
 )
 
 data class WaveProgress(
@@ -40,6 +54,9 @@ data class WaveProgress(
     val remaining: Double = 0.0,
     val elapsed: Double = 0.0,
     val duration: Double = 0.0,
+    val stretch: Double = 0.0,
+    val vibrationA: Double = 0.0,
+    val vibrationB: Double = 0.0,
 )
 
 fun formatWaveSeconds(seconds: Double): String {
@@ -86,6 +103,10 @@ data class ControlUiState(
     val deviceKind: String = "tfrock",
     val deviceChosen: Boolean = false,
     val intensity: Int = 0,
+    val stretchLevel: Int = 0,
+    val vibrationALevel: Int = 0,
+    val vibrationBLevel: Int = 0,
+    val caps: DeviceCaps = DeviceCaps(),
     val scanning: Boolean = false,
     val devices: List<BleDevice> = emptyList(),
     val scanError: String? = null,
@@ -117,6 +138,9 @@ class DeviceController(
     var state by mutableStateOf(ControlUiState())
         private set
 
+    /** 控制页与 AI 页共用的 30 秒波形历史，切换页签不中断。 */
+    val waveHistory = WaveHistory()
+
     var disconnectNotice by mutableStateOf<String?>(null)
         private set
 
@@ -143,6 +167,15 @@ class DeviceController(
     private var suppressedDropError: String? = null
 
     init {
+        // 核心会从 config.json 恢复上次设备类型，这里同步到 UI，避免重启后芯片/能力不一致。
+        runCatching { bridge.state().deviceKind }.getOrNull()
+            ?.takeIf { it == "tfrock" || it == "afterkiss" }
+            ?.let { kind ->
+                state = state.copy(
+                    deviceKind = kind,
+                    selectedName = if (kind == "afterkiss") "AfterKiss" else "TF-ROCK",
+                )
+            }
         refresh()
     }
 
@@ -205,13 +238,30 @@ class DeviceController(
 
     fun refresh() {
         try {
-            val snapshot = bridge.snapshot()
+            // 一次 FFI 调用取完整状态，避免能力/级别与快照来自不同时刻。
+            val deviceState = bridge.state()
+            val snapshot = deviceState.snapshot
+            val capsSnapshot = deviceState.capabilities
+            val levels = deviceState.levels
+            val waveLevels = deviceState.waveLevels
             var next = state.copy(
                 phase = snapshot.phase,
                 error = snapshot.error,
                 battery = snapshot.battery?.toInt(),
                 running = snapshot.running,
                 intensity = snapshot.intensity?.toInt() ?: state.intensity,
+                stretchLevel = levels.stretch.toInt(),
+                vibrationALevel = levels.vibrationA.toInt(),
+                vibrationBLevel = levels.vibrationB.toInt(),
+                caps = DeviceCaps(
+                    vibration = capsSnapshot.vibration,
+                    stretch = capsSnapshot.stretch,
+                    vibrationChannels = capsSnapshot.vibrationChannels.toInt(),
+                    presets = capsSnapshot.presets,
+                    heat = capsSnapshot.heat,
+                    wave = capsSnapshot.wave,
+                    soundMapping = capsSnapshot.soundMapping,
+                ),
                 connected = snapshot.connected,
                 selectedAddress = if (snapshot.connected) {
                     snapshot.selectedAddress ?: state.selectedAddress
@@ -230,6 +280,9 @@ class DeviceController(
                     remaining = snapshot.wave.remaining,
                     elapsed = snapshot.wave.elapsed,
                     duration = snapshot.wave.duration,
+                    stretch = waveLevels.stretch.toDouble(),
+                    vibrationA = waveLevels.vibrationA.toDouble(),
+                    vibrationB = waveLevels.vibrationB.toDouble(),
                 ),
                 soundOn = snapshot.soundOn,
                 soundError = snapshot.soundError
@@ -294,7 +347,32 @@ class DeviceController(
     }
 
     fun selectDeviceKind(kind: String) {
-        state = state.copy(deviceKind = kind, actionError = null)
+        if (state.connected || state.phase == "connecting") {
+            state = state.copy(actionError = "请先断开设备再切换设备类型")
+            return
+        }
+        val changed = state.deviceKind != kind
+        state = if (changed) {
+            state.copy(
+                deviceKind = kind,
+                selectedAddress = null,
+                selectedName = if (kind == "afterkiss") "AfterKiss" else "TF-ROCK",
+                deviceChosen = false,
+                devices = emptyList(),
+                scanError = null,
+                actionError = null,
+            )
+        } else {
+            state.copy(actionError = null)
+        }
+        try {
+            // 即使芯片已是同一类型也调用核心，纠正可能的 UI/核心不一致。
+            bridge.setDeviceKind(kind)
+            // 未连接也刷新核心能力，让下方控制区立即切换为对应设备的布局。
+            refresh()
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "切换设备类型失败"))
+        }
     }
 
     fun connectSelected() {
@@ -324,10 +402,39 @@ class DeviceController(
     fun setIntensity(percent: Int) {
         try {
             val applied = bridge.setIntensity(percent)
+            val levels = if (state.caps.stretch) {
+                Triple(applied, applied, applied)
+            } else {
+                Triple(0, applied, 0)
+            }
             state = state.copy(
                 intensity = applied,
+                stretchLevel = levels.first,
+                vibrationALevel = levels.second,
+                vibrationBLevel = levels.third,
                 actionError = null,
                 running = if (state.connected) applied > 0 else state.running,
+            )
+        } catch (e: Exception) {
+            state = state.copy(actionError = errorMessage(e, "设置强度失败"))
+        }
+    }
+
+    /** 恒定模式三通道强度：伸缩 / 震动1 / 震动2，均为 0..100 百分比。 */
+    fun setLevels(stretch: Int, vibrationA: Int, vibrationB: Int) {
+        val s = stretch.coerceIn(0, 100)
+        val a = vibrationA.coerceIn(0, 100)
+        val b = vibrationB.coerceIn(0, 100)
+        try {
+            bridge.setLevels(s, a, b)
+            val max = if (state.caps.stretch) maxOf(s, a, b) else a
+            state = state.copy(
+                stretchLevel = s,
+                vibrationALevel = a,
+                vibrationBLevel = b,
+                intensity = max,
+                actionError = null,
+                running = if (state.connected) max > 0 else state.running,
             )
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "设置强度失败"))
@@ -338,6 +445,9 @@ class DeviceController(
          state = state.copy(
              actionError = null,
              running = false,
+             stretchLevel = 0,
+             vibrationALevel = 0,
+             vibrationBLevel = 0,
              soundOn = false,
              soundRunning = false,
              soundLevel = 0,
@@ -446,7 +556,13 @@ class DeviceController(
         state = state.copy(actionError = null)
         try {
             bridge.setMode(mode)
-            state = state.copy(mode = mode)
+            state = state.copy(
+                mode = mode,
+                intensity = 0,
+                stretchLevel = 0,
+                vibrationALevel = 0,
+                vibrationBLevel = 0,
+            )
         } catch (e: Exception) {
             state = state.copy(actionError = errorMessage(e, "设置模式失败"))
         }
@@ -462,9 +578,17 @@ class DeviceController(
         }
     }
 
-    fun addWaveStep(strength: Double, seconds: Double) {
+    fun addWaveStep(strength: Double, seconds: Double, stretch: Double = 0.0, vibrationB: Double = 0.0) {
+        if (!stretch.isFinite() || stretch !in 0.0..100.0) {
+            state = state.copy(actionError = "伸缩强度必须在 0–100 之间")
+            return
+        }
         if (!strength.isFinite() || strength !in 0.0..100.0) {
             state = state.copy(actionError = "强度必须在 0–100 之间")
+            return
+        }
+        if (!vibrationB.isFinite() || vibrationB !in 0.0..100.0) {
+            state = state.copy(actionError = "震动2强度必须在 0–100 之间")
             return
         }
         if (!seconds.isFinite() || seconds <= 0.0) {
@@ -476,7 +600,7 @@ class DeviceController(
             return
         }
         state = state.copy(
-            waveSteps = state.waveSteps + WaveStepSpec(strength, seconds),
+            waveSteps = state.waveSteps + WaveStepSpec(strength, seconds, stretch, vibrationB),
             actionError = null,
         )
     }

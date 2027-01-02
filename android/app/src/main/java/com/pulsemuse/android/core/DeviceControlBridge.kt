@@ -2,16 +2,18 @@ package com.pulsemuse.android.core
 
 import com.pulsemuse.android.WaveStepSpec
 import com.pulsemuse.core.AndroidControl
-import com.pulsemuse.core.ControlSnapshot
+import com.pulsemuse.core.DeviceSnapshot
 import com.pulsemuse.core.ServiceSnapshot
 import com.pulsemuse.core.WaveStepInput
 
 /** Kotlin seam over the Rust AndroidControl object; tests substitute a fake. */
 interface DeviceControlBridge {
-    fun snapshot(): ControlSnapshot
+    fun state(): DeviceSnapshot
     fun setIntensity(percent: Int): Int
+    fun setLevels(stretch: Int, vibrationA: Int, vibrationB: Int)
     fun stop()
     fun connectDevice(address: String?, name: String, kind: String)
+    fun setDeviceKind(kind: String)
     fun reconnect()
     fun disconnect()
     fun setMode(mode: Int)
@@ -33,10 +35,14 @@ interface DeviceControlBridge {
 }
 
 class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceControlBridge {
-    override fun snapshot(): ControlSnapshot = control.snapshot()
+    override fun state(): DeviceSnapshot = control.state()
 
     override fun setIntensity(percent: Int): Int =
         control.setIntensity(percent.toLong()).toInt()
+
+    override fun setLevels(stretch: Int, vibrationA: Int, vibrationB: Int) {
+        control.setLevels(stretch.toLong(), vibrationA.toLong(), vibrationB.toLong())
+    }
 
     override fun stop() {
         control.stop()
@@ -44,6 +50,10 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
 
     override fun connectDevice(address: String?, name: String, kind: String) {
         control.connectDevice(address, name, kind)
+    }
+
+    override fun setDeviceKind(kind: String) {
+        control.setDeviceKind(kind)
     }
 
     override fun reconnect() {
@@ -64,7 +74,14 @@ class UniffiDeviceControlBridge(private val control: AndroidControl) : DeviceCon
 
     override fun startWave(steps: List<WaveStepSpec>, loop: Boolean) {
         control.startWave(
-            steps.map { WaveStepInput(it.strength, it.seconds) },
+            steps.map {
+                WaveStepInput(
+                    stretch = it.stretch,
+                    vibrationA = it.strength,
+                    vibrationB = it.vibrationB,
+                    seconds = it.seconds,
+                )
+            },
             loop,
         )
     }

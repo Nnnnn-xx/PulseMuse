@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.pulsemuse.android.ui.PulseMuseApp
+import com.pulsemuse.android.ui.currentWaveLevels
 import com.pulsemuse.android.ui.deriveDeviceHudView
 import com.pulsemuse.android.ui.memoryFieldEntries
 import com.pulsemuse.android.ui.orderedHudTables
@@ -355,5 +356,45 @@ class DeviceStatusBarTest {
             listOf("global_data", "protagonist_info"),
             orderedHudTables(tables).map { it.summary.id },
         )
+    }
+
+    @Test
+    fun presetModeUsesIntensityAndWaveUsesRunningSnapshot() {
+        // TF-ROCK 预设播放时 intensity=0，不应把残留的 vibrationALevel 当成曲线级别。
+        val preset = ControlUiState(
+            phase = "connected",
+            connected = true,
+            running = true,
+            intensity = 0,
+            vibrationALevel = 50,
+            mode = 2,
+            caps = DeviceCaps(stretch = false, presets = true, heat = true),
+        )
+        assertEquals(Triple(0f, 0f, 0f), currentWaveLevels(preset))
+
+        // AfterKiss 序列以运行中快照的通道值为准，不受本地 waveSteps 缺失/过期影响。
+        val wave = ControlUiState(
+            phase = "connected",
+            connected = true,
+            running = true,
+            caps = DeviceCaps(stretch = true, vibrationChannels = 2, presets = false, heat = false),
+            wave = WaveProgress(
+                active = true,
+                index = 1,
+                total = 1,
+                strength = 7.0,
+                stretch = 5.0,
+                vibrationA = 6.0,
+                vibrationB = 7.0,
+            ),
+            waveSteps = listOf(WaveStepSpec(strength = 99.0, seconds = 5.0, stretch = 99.0, vibrationB = 99.0)),
+        )
+        val levels = currentWaveLevels(wave)
+        assertEquals(0.05f, levels.first, 0.0001f)
+        assertEquals(0.06f, levels.second, 0.0001f)
+        assertEquals(0.07f, levels.third, 0.0001f)
+        val hud = deriveDeviceHudView(wave)
+        assertTrue(hud.summary.contains("伸缩 5%"))
+        assertTrue(hud.summary.contains("震动 6%/7%"))
     }
 }

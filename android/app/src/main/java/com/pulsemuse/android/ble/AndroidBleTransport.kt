@@ -25,6 +25,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.roundToInt
 
 /** Kotlin-side scan seam used by the control screen; tests substitute a fake. */
 interface BleScanner {
@@ -51,6 +52,10 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
     private var cmdChar: BluetoothGattCharacteristic? = null
     private var streamChar: BluetoothGattCharacteristic? = null
     private var notifyChar: BluetoothGattCharacteristic? = null
+    private var afterStatusChar: BluetoothGattCharacteristic? = null
+    private var afterControlChar: BluetoothGattCharacteristic? = null
+    @Volatile
+    private var deviceKind: String = "tfrock"
 
     private val notifications = ConcurrentLinkedQueue<BleStatus>()
     private val seq = AtomicInteger(0)
@@ -148,9 +153,7 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
             value: ByteArray,
         ) {
             if (!isCurrent(gatt)) return
-            if (characteristic.uuid == BleProtocol.CHAR_NOTIFY) {
-                BleProtocol.parseStatus(value)?.let { notifications.add(it) }
-            }
+            handleNotification(characteristic.uuid, value)
         }
 
         @Deprecated("Deprecated in Java")
@@ -159,10 +162,16 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
             characteristic: BluetoothGattCharacteristic,
         ) {
             if (!isCurrent(gatt)) return
-            if (characteristic.uuid == BleProtocol.CHAR_NOTIFY) {
-                @Suppress("DEPRECATION")
-                BleProtocol.parseStatus(characteristic.value)?.let { notifications.add(it) }
-            }
+            @Suppress("DEPRECATION")
+            handleNotification(characteristic.uuid, characteristic.value)
+        }
+    }
+
+    private fun handleNotification(uuid: java.util.UUID, value: ByteArray) {
+        when (uuid) {
+            BleProtocol.CHAR_NOTIFY -> BleProtocol.parseStatus(value)?.let { notifications.add(it) }
+            BleProtocol.AFTER_CHAR_STATUS ->
+                BleProtocol.parseAfterKissStatus(value)?.let { notifications.add(it) }
         }
     }
 
@@ -215,9 +224,10 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         found.values.sortedByDescending { it.rssi ?: Short.MIN_VALUE }
     }
 
-    override fun connect(address: String?, name: String, timeoutSecs: ULong): BleStatus? {
+    override fun connect(kind: String, address: String?, name: String, timeoutSecs: ULong): BleStatus? {
         val adapter = requireAdapter()
         val timeout = timeoutSecs.toLong().coerceAtLeast(1)
+        val targetKind = kind.lowercase()
         val device = scanForDevice(adapter, address, name, timeout) ?: throw BleException.NotFound()
         disconnect()
 
@@ -274,6 +284,23 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         fun find(uuid: java.util.UUID): BluetoothGattCharacteristic? =
             chars.firstOrNull { it.uuid == uuid }
 
+        if (targetKind == "afterkiss") {
+            val status = find(BleProtocol.AFTER_CHAR_STATUS)
+            val control = find(BleProtocol.AFTER_CHAR_CONTROL)
+            if (status == null || control == null) {
+                disconnect()
+                throw BleException.GattFailed("设备缺少 AfterKiss 特征")
+            }
+            deviceKind = "afterkiss"
+            afterStatusChar = status
+            afterControlChar = control
+            if (!enableNotifications(newGatt, status)) {
+                disconnect()
+                throw BleException.GattFailed("订阅 AfterKiss 通知失败")
+            }
+            return null
+        }
+
         val status = find(BleProtocol.CHAR_STATUS_READ)
         val command = find(BleProtocol.CHAR_COMMAND)
         val stream = find(BleProtocol.CHAR_STREAM)
@@ -282,6 +309,7 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
             disconnect()
             throw BleException.GattFailed("设备缺少 TF-ROCK 特征")
         }
+        deviceKind = "tfrock"
         statusChar = status
         cmdChar = command
         streamChar = stream
@@ -294,19 +322,39 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         return readStatus(newGatt, status)
     }
 
+    override fun setLevels(stretch: UByte, vibrationA: UByte, vibrationB: UByte, fast: Boolean) {
+        if (deviceKind == "afterkiss") {
+            writeAfterKissLevels(stretch.toInt(), vibrationA.toInt(), vibrationB.toInt())
+            return
+        }
+        val level = ((vibrationA.toInt() * 50.0) / 100.0).roundToInt().coerceIn(0, 50)
+        writeFrame(BleProtocol.CMD_LEVEL, level, fast)
+    }
+
     override fun vibrate(level: UByte, fast: Boolean) {
+        if (deviceKind == "afterkiss") {
+            val pct = (level.toInt() * 2).coerceIn(0, 100)
+            writeAfterKissLevels(pct, pct, pct)
+            return
+        }
         writeFrame(BleProtocol.CMD_LEVEL, level.toInt(), fast)
     }
 
     override fun setMode(mode: UByte) {
+        if (deviceKind == "afterkiss") throw BleException.GattFailed("AfterKiss 不支持预设模式")
         writeFrame(BleProtocol.CMD_MODE, mode.toInt(), false)
     }
 
     override fun heat(on: Boolean) {
+        if (deviceKind == "afterkiss") throw BleException.GattFailed("AfterKiss 不支持加热")
         writeFrame(BleProtocol.CMD_HEAT, if (on) 1 else 0, false)
     }
 
     override fun stop() {
+        if (deviceKind == "afterkiss") {
+            writeAfterKissLevels(0, 0, 0)
+            return
+        }
         val fast = runCatching { writeFrame(BleProtocol.CMD_STATE, 0, true) }
         val slow = runCatching { writeFrame(BleProtocol.CMD_STATE, 0, false) }
         if (fast.isSuccess || slow.isSuccess) return
@@ -329,6 +377,8 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         cmdChar = null
         streamChar = null
         notifyChar = null
+        afterStatusChar = null
+        afterControlChar = null
         connectLatch?.countDown()
         discoverLatch?.countDown()
         opLatch?.countDown()
@@ -419,6 +469,34 @@ class AndroidBleTransport(private val context: Context) : BleTransport, BleScann
         val outcome = runGattOp(3) { gatt.readCharacteristic(characteristic) }
         if (outcome != GattOpOutcome.Ok) return null
         return opValue?.let { BleProtocol.parseStatus(it) }
+    }
+
+    private fun writeAfterKissLevels(stretch: Int, vibrationA: Int, vibrationB: Int) {
+        val current = synchronized(lock) { gatt } ?: throw BleException.GattFailed("设备未连接")
+        val characteristic = afterControlChar ?: throw BleException.GattFailed("设备未连接")
+        val frame = BleProtocol.buildAfterKissLevels(stretch, vibrationA, vibrationB)
+        val outcome = runGattOp(3) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                current.writeCharacteristic(
+                    characteristic,
+                    frame,
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE,
+                ) == BluetoothGatt.GATT_SUCCESS
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                @Suppress("DEPRECATION")
+                characteristic.value = frame
+                @Suppress("DEPRECATION")
+                current.writeCharacteristic(characteristic)
+            }
+        }
+        when (outcome) {
+            GattOpOutcome.Ok -> return
+            GattOpOutcome.NotStarted -> throw BleException.GattFailed("写入控制失败")
+            GattOpOutcome.Timeout -> throw BleException.GattFailed("写入控制超时")
+            GattOpOutcome.Rejected -> throw BleException.GattFailed("写入控制被拒绝")
+        }
     }
 
     private fun writeFrame(cmd: Int, arg: Int, fast: Boolean) {

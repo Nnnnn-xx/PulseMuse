@@ -534,13 +534,14 @@ fn ffi_ai_manages_cards_and_sessions() {
 #[derive(Default)]
 struct FakeBle {
     connected: AtomicBool,
-    vibrates: Mutex<Vec<(u8, bool)>>,
+    levels: Mutex<Vec<(u8, u8, u8, bool)>>,
     stop_calls: AtomicUsize,
 }
 
 impl BleTransport for FakeBle {
     fn connect(
         &self,
+        _kind: String,
         _address: Option<String>,
         _name: String,
         _timeout_secs: u64,
@@ -554,8 +555,21 @@ impl BleTransport for FakeBle {
         }))
     }
 
-    fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError> {
-        self.vibrates.lock().unwrap().push((level, fast));
+    fn set_levels(
+        &self,
+        stretch: u8,
+        vibration_a: u8,
+        vibration_b: u8,
+        fast: bool,
+    ) -> Result<(), BleError> {
+        self.levels
+            .lock()
+            .unwrap()
+            .push((stretch, vibration_a, vibration_b, fast));
+        Ok(())
+    }
+
+    fn vibrate(&self, _level: u8, _fast: bool) -> Result<(), BleError> {
         Ok(())
     }
 
@@ -695,15 +709,15 @@ fn ffi_ai_control_tools_execute_immediately_on_android_device_and_mark_bubble() 
     assert_eq!(assistant["content"], "剧情结束");
     assert_eq!(assistant["has_control"], true);
 
-    wait_until(|| transport.vibrates.lock().unwrap().contains(&(15, true)));
-    let vibrates = transport.vibrates.lock().unwrap().clone();
+    wait_until(|| transport.levels.lock().unwrap().contains(&(30, 30, 30, true)));
+    let levels = transport.levels.lock().unwrap().clone();
     assert!(
-        vibrates.contains(&(13, false)),
-        "vibrate tool must reach the Android device: {vibrates:?}"
+        levels.contains(&(0, 26, 0, false)),
+        "vibrate tool must reach the Android device: {levels:?}"
     );
     assert!(
-        vibrates.contains(&(15, true)),
-        "wave tool must reach the Android device: {vibrates:?}"
+        levels.contains(&(30, 30, 30, true)),
+        "wave tool must reach the Android device: {levels:?}"
     );
     assert!(transport.stop_calls.load(Ordering::SeqCst) >= 1);
 

@@ -660,27 +660,30 @@ internal interface UniffiCallbackInterfaceAndroidSecretStoreMethod1 : com.sun.jn
     fun callback(`uniffiHandle`: Long,`dataDir`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`value`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceBleTransportMethod0 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`timeoutSecs`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`timeoutSecs`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceBleTransportMethod1 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`level`: Byte,`fast`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`stretch`: Byte,`vibrationA`: Byte,`vibrationB`: Byte,`fast`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceBleTransportMethod2 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`mode`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`level`: Byte,`fast`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceBleTransportMethod3 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`on`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`mode`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceBleTransportMethod4 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`on`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceBleTransportMethod5 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
-}
-internal interface UniffiCallbackInterfaceBleTransportMethod6 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
+internal interface UniffiCallbackInterfaceBleTransportMethod6 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,)
+}
 internal interface UniffiCallbackInterfaceBleTransportMethod7 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceBleTransportMethod8 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceForegroundServiceHostMethod0 : com.sun.jna.Callback {
@@ -739,36 +742,39 @@ internal open class UniffiVTableCallbackInterfaceAndroidSecretStore(
     }
 
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "connect", "vibrate", "setMode", "heat", "stop", "isConnected", "disconnect", "drainStatuses")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "connect", "setLevels", "vibrate", "setMode", "heat", "stop", "isConnected", "disconnect", "drainStatuses")
 internal open class UniffiVTableCallbackInterfaceBleTransport(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `connect`: UniffiCallbackInterfaceBleTransportMethod0? = null,
-    @JvmField internal var `vibrate`: UniffiCallbackInterfaceBleTransportMethod1? = null,
-    @JvmField internal var `setMode`: UniffiCallbackInterfaceBleTransportMethod2? = null,
-    @JvmField internal var `heat`: UniffiCallbackInterfaceBleTransportMethod3? = null,
-    @JvmField internal var `stop`: UniffiCallbackInterfaceBleTransportMethod4? = null,
-    @JvmField internal var `isConnected`: UniffiCallbackInterfaceBleTransportMethod5? = null,
-    @JvmField internal var `disconnect`: UniffiCallbackInterfaceBleTransportMethod6? = null,
-    @JvmField internal var `drainStatuses`: UniffiCallbackInterfaceBleTransportMethod7? = null,
+    @JvmField internal var `setLevels`: UniffiCallbackInterfaceBleTransportMethod1? = null,
+    @JvmField internal var `vibrate`: UniffiCallbackInterfaceBleTransportMethod2? = null,
+    @JvmField internal var `setMode`: UniffiCallbackInterfaceBleTransportMethod3? = null,
+    @JvmField internal var `heat`: UniffiCallbackInterfaceBleTransportMethod4? = null,
+    @JvmField internal var `stop`: UniffiCallbackInterfaceBleTransportMethod5? = null,
+    @JvmField internal var `isConnected`: UniffiCallbackInterfaceBleTransportMethod6? = null,
+    @JvmField internal var `disconnect`: UniffiCallbackInterfaceBleTransportMethod7? = null,
+    @JvmField internal var `drainStatuses`: UniffiCallbackInterfaceBleTransportMethod8? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
         `uniffiClone`: UniffiCallbackInterfaceClone? = null,
         `connect`: UniffiCallbackInterfaceBleTransportMethod0? = null,
-        `vibrate`: UniffiCallbackInterfaceBleTransportMethod1? = null,
-        `setMode`: UniffiCallbackInterfaceBleTransportMethod2? = null,
-        `heat`: UniffiCallbackInterfaceBleTransportMethod3? = null,
-        `stop`: UniffiCallbackInterfaceBleTransportMethod4? = null,
-        `isConnected`: UniffiCallbackInterfaceBleTransportMethod5? = null,
-        `disconnect`: UniffiCallbackInterfaceBleTransportMethod6? = null,
-        `drainStatuses`: UniffiCallbackInterfaceBleTransportMethod7? = null,
-    ): UniffiVTableCallbackInterfaceBleTransport(`uniffiFree`,`uniffiClone`,`connect`,`vibrate`,`setMode`,`heat`,`stop`,`isConnected`,`disconnect`,`drainStatuses`,), Structure.ByValue
+        `setLevels`: UniffiCallbackInterfaceBleTransportMethod1? = null,
+        `vibrate`: UniffiCallbackInterfaceBleTransportMethod2? = null,
+        `setMode`: UniffiCallbackInterfaceBleTransportMethod3? = null,
+        `heat`: UniffiCallbackInterfaceBleTransportMethod4? = null,
+        `stop`: UniffiCallbackInterfaceBleTransportMethod5? = null,
+        `isConnected`: UniffiCallbackInterfaceBleTransportMethod6? = null,
+        `disconnect`: UniffiCallbackInterfaceBleTransportMethod7? = null,
+        `drainStatuses`: UniffiCallbackInterfaceBleTransportMethod8? = null,
+    ): UniffiVTableCallbackInterfaceBleTransport(`uniffiFree`,`uniffiClone`,`connect`,`setLevels`,`vibrate`,`setMode`,`heat`,`stop`,`isConnected`,`disconnect`,`drainStatuses`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceBleTransport) {
         `uniffiFree` = other.`uniffiFree`
         `uniffiClone` = other.`uniffiClone`
         `connect` = other.`connect`
+        `setLevels` = other.`setLevels`
         `vibrate` = other.`vibrate`
         `setMode` = other.`setMode`
         `heat` = other.`heat`
@@ -895,6 +901,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_update_config_json(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_afterkiss_build_levels(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_func_afterkiss_parse_status(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_func_read_device_selection(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_func_save_device_selection(
@@ -995,9 +1005,13 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_service_snapshot(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_device_kind(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_levels(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode(
     ): Int
@@ -1013,6 +1027,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_start_wave(
     ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_state(
+    ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_service(
@@ -1020,6 +1036,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_wave(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_bletransport_connect(
+    ): Int
+    external fun uniffi_pulsemuse_core_checksum_method_bletransport_set_levels(
     ): Int
     external fun uniffi_pulsemuse_core_checksum_method_bletransport_vibrate(
     ): Int
@@ -1190,10 +1208,14 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_service_snapshot(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_device_kind(`ptr`: Long,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_heat(`ptr`: Long,`on`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_intensity(`ptr`: Long,`percent`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Int
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_levels(`ptr`: Long,`stretch`: Long,`vibrationA`: Long,`vibrationB`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_mode(`ptr`: Long,`mode`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_set_sensitivity(`ptr`: Long,`value`: Double,uniffi_out_err: UniffiRustCallStatus, 
@@ -1208,6 +1230,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_start_wave(`ptr`: Long,`steps`: RustBuffer.ByValue,`loopFlag`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_method_androidcontrol_state(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_androidcontrol_stop_service(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -1220,8 +1244,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_pulsemuse_core_fn_init_callback_vtable_bletransport(`vtable`: UniffiVTableCallbackInterfaceBleTransport,
     ): Unit
-    external fun uniffi_pulsemuse_core_fn_method_bletransport_connect(`ptr`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`timeoutSecs`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    external fun uniffi_pulsemuse_core_fn_method_bletransport_connect(`ptr`: Long,`kind`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`timeoutSecs`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_method_bletransport_set_levels(`ptr`: Long,`stretch`: Byte,`vibrationA`: Byte,`vibrationB`: Byte,`fast`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_pulsemuse_core_fn_method_bletransport_vibrate(`ptr`: Long,`level`: Byte,`fast`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_pulsemuse_core_fn_method_bletransport_set_mode(`ptr`: Long,`mode`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -1302,6 +1328,10 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_update_config_json(`dataDir`: RustBuffer.ByValue,`patchJson`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_pulsemuse_core_fn_func_afterkiss_build_levels(`stretch`: Byte,`vibrationA`: Byte,`vibrationB`: Byte,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
+    external fun uniffi_pulsemuse_core_fn_func_afterkiss_parse_status(`data`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_read_device_selection(`dataDir`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_pulsemuse_core_fn_func_save_device_selection(`dataDir`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`kind`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1499,6 +1529,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_func_update_config_json() and 0xFFFF) != 9832) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_afterkiss_build_levels() and 0xFFFF) != 48291) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_func_afterkiss_parse_status() and 0xFFFF) != 50755) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_func_read_device_selection() and 0xFFFF) != 8164) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1649,10 +1685,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_service_snapshot() and 0xFFFF) != 44012) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_device_kind() and 0xFFFF) != 58363) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_heat() and 0xFFFF) != 30218) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_intensity() and 0xFFFF) != 56545) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_levels() and 0xFFFF) != 31233) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_set_mode() and 0xFFFF) != 53599) {
@@ -1676,6 +1718,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_start_wave() and 0xFFFF) != 50544) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_state() and 0xFFFF) != 48653) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop() and 0xFFFF) != 60332) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1685,28 +1730,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_pulsemuse_core_checksum_method_androidcontrol_stop_wave() and 0xFFFF) != 53731) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_connect() and 0xFFFF) != 20871) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_connect() and 0xFFFF) != 62176) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_vibrate() and 0xFFFF) != 54537) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_set_levels() and 0xFFFF) != 21704) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_set_mode() and 0xFFFF) != 42008) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_vibrate() and 0xFFFF) != 63355) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_heat() and 0xFFFF) != 57038) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_set_mode() and 0xFFFF) != 29159) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_stop() and 0xFFFF) != 22924) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_heat() and 0xFFFF) != 41891) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_is_connected() and 0xFFFF) != 14931) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_stop() and 0xFFFF) != 36168) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_disconnect() and 0xFFFF) != 10823) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_is_connected() and 0xFFFF) != 53513) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_drain_statuses() and 0xFFFF) != 58037) {
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_disconnect() and 0xFFFF) != 60718) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_pulsemuse_core_checksum_method_bletransport_drain_statuses() and 0xFFFF) != 47364) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_pulsemuse_core_checksum_method_foregroundservicehost_set_foreground_service() and 0xFFFF) != 50383) {
@@ -3546,6 +3594,11 @@ public interface AndroidControlInterface {
     
     fun `serviceSnapshot`(): ServiceSnapshot
     
+    /**
+     * 只切换选择的设备类型（未连接时预览控制界面），不发起连接。
+     */
+    fun `setDeviceKind`(`kind`: kotlin.String)
+    
     fun `setHeat`(`on`: kotlin.Boolean)
     
     /**
@@ -3553,6 +3606,11 @@ public interface AndroidControlInterface {
      * Returns the actual percentage applied by the core (even steps only).
      */
     fun `setIntensity`(`percent`: kotlin.Long): kotlin.UByte
+    
+    /**
+     * 三通道百分比强度（0..=100），用于多通道设备的恒定控制。
+     */
+    fun `setLevels`(`stretch`: kotlin.Long, `vibrationA`: kotlin.Long, `vibrationB`: kotlin.Long)
     
     fun `setMode`(`mode`: kotlin.Long)
     
@@ -3574,6 +3632,11 @@ public interface AndroidControlInterface {
     fun `snapshot`(): ControlSnapshot
     
     fun `startWave`(`steps`: List<WaveStepInput>, `loopFlag`: kotlin.Boolean)
+    
+    /**
+     * 原子地取出当前控制状态、能力、三通道级别与设备类型。
+     */
+    fun `state`(): DeviceSnapshot
     
     fun `stop`()
     
@@ -3773,6 +3836,23 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     
 
     
+    /**
+     * 只切换选择的设备类型（未连接时预览控制界面），不发起连接。
+     */
+    @Throws(ControlException::class)override fun `setDeviceKind`(`kind`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(ControlException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_device_kind(
+        it,
+        
+        FfiConverterString.lower(`kind`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(ControlException::class)override fun `setHeat`(`on`: kotlin.Boolean)
         = 
     callWithHandle {
@@ -3803,6 +3883,25 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
     }
     )
     }
+    
+
+    
+    /**
+     * 三通道百分比强度（0..=100），用于多通道设备的恒定控制。
+     */
+    @Throws(ControlException::class)override fun `setLevels`(`stretch`: kotlin.Long, `vibrationA`: kotlin.Long, `vibrationB`: kotlin.Long)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(ControlException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_set_levels(
+        it,
+        
+        FfiConverterLong.lower(`stretch`),
+        FfiConverterLong.lower(`vibrationA`),
+        FfiConverterLong.lower(`vibrationB`),_status)
+}
+    }
+    
     
 
     
@@ -3908,6 +4007,22 @@ open class AndroidControl: Disposable, AutoCloseable, AndroidControlInterface
 }
     }
     
+    
+
+    
+    /**
+     * 原子地取出当前控制状态、能力、三通道级别与设备类型。
+     */override fun `state`(): DeviceSnapshot {
+            return FfiConverterTypeDeviceSnapshot.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_androidcontrol_state(
+        it,
+        _status)
+}
+    }
+    )
+    }
     
 
     
@@ -4447,7 +4562,12 @@ public object FfiConverterTypeAndroidSecretStore: FfiConverter<AndroidSecretStor
  */
 public interface BleTransport {
     
-    fun `connect`(`address`: kotlin.String?, `name`: kotlin.String, `timeoutSecs`: kotlin.ULong): BleStatus?
+    fun `connect`(`kind`: kotlin.String, `address`: kotlin.String?, `name`: kotlin.String, `timeoutSecs`: kotlin.ULong): BleStatus?
+    
+    /**
+     * 三通道百分比强度（0..=100），设备按自身协议映射。
+     */
+    fun `setLevels`(`stretch`: kotlin.UByte, `vibrationA`: kotlin.UByte, `vibrationB`: kotlin.UByte, `fast`: kotlin.Boolean)
     
     fun `vibrate`(`level`: kotlin.UByte, `fast`: kotlin.Boolean)
     
@@ -4572,13 +4692,14 @@ open class BleTransportImpl: Disposable, AutoCloseable, BleTransport
     }
 
     
-    @Throws(BleException::class)override fun `connect`(`address`: kotlin.String?, `name`: kotlin.String, `timeoutSecs`: kotlin.ULong): BleStatus? {
+    @Throws(BleException::class)override fun `connect`(`kind`: kotlin.String, `address`: kotlin.String?, `name`: kotlin.String, `timeoutSecs`: kotlin.ULong): BleStatus? {
             return FfiConverterOptionalTypeBleStatus.lift(
     callWithHandle {
     uniffiRustCallWithError(BleException) { _status ->
     UniffiLib.uniffi_pulsemuse_core_fn_method_bletransport_connect(
         it,
         
+        FfiConverterString.lower(`kind`),
         FfiConverterOptionalString.lower(`address`),
         FfiConverterString.lower(`name`),
         FfiConverterULong.lower(`timeoutSecs`),_status)
@@ -4586,6 +4707,26 @@ open class BleTransportImpl: Disposable, AutoCloseable, BleTransport
     }
     )
     }
+    
+
+    
+    /**
+     * 三通道百分比强度（0..=100），设备按自身协议映射。
+     */
+    @Throws(BleException::class)override fun `setLevels`(`stretch`: kotlin.UByte, `vibrationA`: kotlin.UByte, `vibrationB`: kotlin.UByte, `fast`: kotlin.Boolean)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BleException) { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_method_bletransport_set_levels(
+        it,
+        
+        FfiConverterUByte.lower(`stretch`),
+        FfiConverterUByte.lower(`vibrationA`),
+        FfiConverterUByte.lower(`vibrationB`),
+        FfiConverterBoolean.lower(`fast`),_status)
+}
+    }
+    
     
 
     
@@ -4702,10 +4843,11 @@ open class BleTransportImpl: Disposable, AutoCloseable, BleTransport
 // Put the implementation in an object so we don't pollute the top-level namespace
 internal object uniffiCallbackInterfaceBleTransport {
     internal object `connect`: UniffiCallbackInterfaceBleTransportMethod0 {
-        override fun callback(`uniffiHandle`: Long,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`timeoutSecs`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+        override fun callback(`uniffiHandle`: Long,`kind`: RustBuffer.ByValue,`address`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`timeoutSecs`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
                 uniffiObj.`connect`(
+                    FfiConverterString.lift(`kind`),
                     FfiConverterOptionalString.lift(`address`),
                     FfiConverterString.lift(`name`),
                     FfiConverterULong.lift(`timeoutSecs`),
@@ -4720,7 +4862,27 @@ internal object uniffiCallbackInterfaceBleTransport {
             )
         }
     }
-    internal object `vibrate`: UniffiCallbackInterfaceBleTransportMethod1 {
+    internal object `setLevels`: UniffiCallbackInterfaceBleTransportMethod1 {
+        override fun callback(`uniffiHandle`: Long,`stretch`: Byte,`vibrationA`: Byte,`vibrationB`: Byte,`fast`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`setLevels`(
+                    FfiConverterUByte.lift(`stretch`),
+                    FfiConverterUByte.lift(`vibrationA`),
+                    FfiConverterUByte.lift(`vibrationB`),
+                    FfiConverterBoolean.lift(`fast`),
+                )
+            }
+            val writeReturn = { _: Unit -> Unit }
+            uniffiTraitInterfaceCallWithError(
+                uniffiCallStatus,
+                makeCall,
+                writeReturn,
+                { e: BleException -> FfiConverterTypeBleError.lower(e) }
+            )
+        }
+    }
+    internal object `vibrate`: UniffiCallbackInterfaceBleTransportMethod2 {
         override fun callback(`uniffiHandle`: Long,`level`: Byte,`fast`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4738,7 +4900,7 @@ internal object uniffiCallbackInterfaceBleTransport {
             )
         }
     }
-    internal object `setMode`: UniffiCallbackInterfaceBleTransportMethod2 {
+    internal object `setMode`: UniffiCallbackInterfaceBleTransportMethod3 {
         override fun callback(`uniffiHandle`: Long,`mode`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4755,7 +4917,7 @@ internal object uniffiCallbackInterfaceBleTransport {
             )
         }
     }
-    internal object `heat`: UniffiCallbackInterfaceBleTransportMethod3 {
+    internal object `heat`: UniffiCallbackInterfaceBleTransportMethod4 {
         override fun callback(`uniffiHandle`: Long,`on`: Byte,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4772,7 +4934,7 @@ internal object uniffiCallbackInterfaceBleTransport {
             )
         }
     }
-    internal object `stop`: UniffiCallbackInterfaceBleTransportMethod4 {
+    internal object `stop`: UniffiCallbackInterfaceBleTransportMethod5 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4788,7 +4950,7 @@ internal object uniffiCallbackInterfaceBleTransport {
             )
         }
     }
-    internal object `isConnected`: UniffiCallbackInterfaceBleTransportMethod5 {
+    internal object `isConnected`: UniffiCallbackInterfaceBleTransportMethod6 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: ByteByReference,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4804,7 +4966,7 @@ internal object uniffiCallbackInterfaceBleTransport {
             )
         }
     }
-    internal object `disconnect`: UniffiCallbackInterfaceBleTransportMethod6 {
+    internal object `disconnect`: UniffiCallbackInterfaceBleTransportMethod7 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4815,7 +4977,7 @@ internal object uniffiCallbackInterfaceBleTransport {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `drainStatuses`: UniffiCallbackInterfaceBleTransportMethod7 {
+    internal object `drainStatuses`: UniffiCallbackInterfaceBleTransportMethod8 {
         override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeBleTransport.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -4843,6 +5005,7 @@ internal object uniffiCallbackInterfaceBleTransport {
         uniffiFree,
         uniffiClone,
         `connect`,
+        `setLevels`,
         `vibrate`,
         `setMode`,
         `heat`,
@@ -5614,6 +5777,69 @@ public object FfiConverterTypeSoundCapture: FfiConverter<SoundCapture, Long> {
 
 
 
+data class BleCapabilities (
+    var `vibration`: kotlin.Boolean
+    , 
+    var `stretch`: kotlin.Boolean
+    , 
+    var `vibrationChannels`: kotlin.UByte
+    , 
+    var `presets`: kotlin.Boolean
+    , 
+    var `heat`: kotlin.Boolean
+    , 
+    var `wave`: kotlin.Boolean
+    , 
+    var `soundMapping`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBleCapabilities: FfiConverterRustBuffer<BleCapabilities> {
+    override fun read(buf: ByteBuffer): BleCapabilities {
+        return BleCapabilities(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BleCapabilities) = (
+            FfiConverterBoolean.allocationSize(value.`vibration`) +
+            FfiConverterBoolean.allocationSize(value.`stretch`) +
+            FfiConverterUByte.allocationSize(value.`vibrationChannels`) +
+            FfiConverterBoolean.allocationSize(value.`presets`) +
+            FfiConverterBoolean.allocationSize(value.`heat`) +
+            FfiConverterBoolean.allocationSize(value.`wave`) +
+            FfiConverterBoolean.allocationSize(value.`soundMapping`)
+    )
+
+    override fun write(value: BleCapabilities, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`vibration`, buf)
+            FfiConverterBoolean.write(value.`stretch`, buf)
+            FfiConverterUByte.write(value.`vibrationChannels`, buf)
+            FfiConverterBoolean.write(value.`presets`, buf)
+            FfiConverterBoolean.write(value.`heat`, buf)
+            FfiConverterBoolean.write(value.`wave`, buf)
+            FfiConverterBoolean.write(value.`soundMapping`, buf)
+    }
+}
+
+
+
 data class BleDevice (
     var `address`: kotlin.String
     , 
@@ -5700,6 +5926,49 @@ public object FfiConverterTypeBleStatus: FfiConverterRustBuffer<BleStatus> {
             FfiConverterOptionalUByte.write(value.`state`, buf)
             FfiConverterOptionalUByte.write(value.`mode`, buf)
             FfiConverterOptionalBoolean.write(value.`heating`, buf)
+    }
+}
+
+
+
+data class ChannelLevels (
+    var `stretch`: kotlin.UByte
+    , 
+    var `vibrationA`: kotlin.UByte
+    , 
+    var `vibrationB`: kotlin.UByte
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeChannelLevels: FfiConverterRustBuffer<ChannelLevels> {
+    override fun read(buf: ByteBuffer): ChannelLevels {
+        return ChannelLevels(
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+            FfiConverterUByte.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ChannelLevels) = (
+            FfiConverterUByte.allocationSize(value.`stretch`) +
+            FfiConverterUByte.allocationSize(value.`vibrationA`) +
+            FfiConverterUByte.allocationSize(value.`vibrationB`)
+    )
+
+    override fun write(value: ChannelLevels, buf: ByteBuffer) {
+            FfiConverterUByte.write(value.`stretch`, buf)
+            FfiConverterUByte.write(value.`vibrationA`, buf)
+            FfiConverterUByte.write(value.`vibrationB`, buf)
     }
 }
 
@@ -5874,6 +6143,62 @@ public object FfiConverterTypeDeviceSkillSetting: FfiConverterRustBuffer<DeviceS
             FfiConverterString.write(value.`skill`, buf)
             FfiConverterString.write(value.`defaultSkill`, buf)
             FfiConverterBoolean.write(value.`active`, buf)
+    }
+}
+
+
+
+/**
+ * 一次取出的完整 Android 控制状态，避免多次 FFI 调用拼出跨时刻的数据。
+ */
+data class DeviceSnapshot (
+    var `snapshot`: ControlSnapshot
+    , 
+    var `capabilities`: BleCapabilities
+    , 
+    var `levels`: ChannelLevels
+    , 
+    var `waveLevels`: ChannelLevels
+    , 
+    var `deviceKind`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDeviceSnapshot: FfiConverterRustBuffer<DeviceSnapshot> {
+    override fun read(buf: ByteBuffer): DeviceSnapshot {
+        return DeviceSnapshot(
+            FfiConverterTypeControlSnapshot.read(buf),
+            FfiConverterTypeBleCapabilities.read(buf),
+            FfiConverterTypeChannelLevels.read(buf),
+            FfiConverterTypeChannelLevels.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: DeviceSnapshot) = (
+            FfiConverterTypeControlSnapshot.allocationSize(value.`snapshot`) +
+            FfiConverterTypeBleCapabilities.allocationSize(value.`capabilities`) +
+            FfiConverterTypeChannelLevels.allocationSize(value.`levels`) +
+            FfiConverterTypeChannelLevels.allocationSize(value.`waveLevels`) +
+            FfiConverterString.allocationSize(value.`deviceKind`)
+    )
+
+    override fun write(value: DeviceSnapshot, buf: ByteBuffer) {
+            FfiConverterTypeControlSnapshot.write(value.`snapshot`, buf)
+            FfiConverterTypeBleCapabilities.write(value.`capabilities`, buf)
+            FfiConverterTypeChannelLevels.write(value.`levels`, buf)
+            FfiConverterTypeChannelLevels.write(value.`waveLevels`, buf)
+            FfiConverterString.write(value.`deviceKind`, buf)
     }
 }
 
@@ -6366,7 +6691,11 @@ public object FfiConverterTypeWaveSnapshot: FfiConverterRustBuffer<WaveSnapshot>
 
 
 data class WaveStepInput (
-    var `strength`: kotlin.Double
+    var `stretch`: kotlin.Double
+    , 
+    var `vibrationA`: kotlin.Double
+    , 
+    var `vibrationB`: kotlin.Double
     , 
     var `seconds`: kotlin.Double
     
@@ -6387,16 +6716,22 @@ public object FfiConverterTypeWaveStepInput: FfiConverterRustBuffer<WaveStepInpu
         return WaveStepInput(
             FfiConverterDouble.read(buf),
             FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
         )
     }
 
     override fun allocationSize(value: WaveStepInput) = (
-            FfiConverterDouble.allocationSize(value.`strength`) +
+            FfiConverterDouble.allocationSize(value.`stretch`) +
+            FfiConverterDouble.allocationSize(value.`vibrationA`) +
+            FfiConverterDouble.allocationSize(value.`vibrationB`) +
             FfiConverterDouble.allocationSize(value.`seconds`)
     )
 
     override fun write(value: WaveStepInput, buf: ByteBuffer) {
-            FfiConverterDouble.write(value.`strength`, buf)
+            FfiConverterDouble.write(value.`stretch`, buf)
+            FfiConverterDouble.write(value.`vibrationA`, buf)
+            FfiConverterDouble.write(value.`vibrationB`, buf)
             FfiConverterDouble.write(value.`seconds`, buf)
     }
 }
@@ -7543,6 +7878,36 @@ public object FfiConverterSequenceTypeWaveStepInput: FfiConverterRustBuffer<List
         FfiConverterString.lower(`patchJson`),_status)
 }
     
+    
+
+        /**
+         * 构建 AfterKiss 6 字节控制帧：A0 A0 03 [伸缩%] [震动1%] [震动2%]。
+         */ fun `afterkissBuildLevels`(`stretch`: kotlin.UByte, `vibrationA`: kotlin.UByte, `vibrationB`: kotlin.UByte): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_afterkiss_build_levels(
+    
+        
+        FfiConverterUByte.lower(`stretch`),
+        FfiConverterUByte.lower(`vibrationA`),
+        FfiConverterUByte.lower(`vibrationB`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * 解析 AfterKiss 0x9001 通知（14 88 xx → 电量）。
+         */ fun `afterkissParseStatus`(`data`: kotlin.ByteArray): BleStatus? {
+            return FfiConverterOptionalTypeBleStatus.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_pulsemuse_core_fn_func_afterkiss_parse_status(
+    
+        
+        FfiConverterByteArray.lower(`data`),_status)
+}
+    )
+    }
     
 
         /**

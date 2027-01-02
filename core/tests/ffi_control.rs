@@ -28,7 +28,8 @@ struct FakeTransport {
     connect_calls: AtomicUsize,
     last_address: Mutex<Option<Option<String>>>,
     last_name: Mutex<Option<String>>,
-    vibrates: Mutex<Vec<(u8, bool)>>,
+    last_kind: Mutex<Option<String>>,
+    levels: Mutex<Vec<(u8, u8, u8, bool)>>,
     modes: Mutex<Vec<u8>>,
     heats: Mutex<Vec<bool>>,
     stop_calls: AtomicUsize,
@@ -42,11 +43,13 @@ struct FakeTransport {
 impl BleTransport for FakeTransport {
     fn connect(
         &self,
+        kind: String,
         address: Option<String>,
         name: String,
         _timeout_secs: u64,
     ) -> Result<Option<BleStatus>, BleError> {
         self.connect_calls.fetch_add(1, Ordering::SeqCst);
+        *self.last_kind.lock().unwrap() = Some(kind);
         *self.last_address.lock().unwrap() = Some(address);
         *self.last_name.lock().unwrap() = Some(name);
         if self.fail_connect.load(Ordering::SeqCst) {
@@ -56,11 +59,27 @@ impl BleTransport for FakeTransport {
         Ok(self.status.lock().unwrap().clone())
     }
 
+    fn set_levels(
+        &self,
+        stretch: u8,
+        vibration_a: u8,
+        vibration_b: u8,
+        fast: bool,
+    ) -> Result<(), BleError> {
+        if self.fail_vibrate.load(Ordering::SeqCst) {
+            return Err(BleError::GattFailed("写入失败".into()));
+        }
+        self.levels
+            .lock()
+            .unwrap()
+            .push((stretch, vibration_a, vibration_b, fast));
+        Ok(())
+    }
+
     fn vibrate(&self, level: u8, fast: bool) -> Result<(), BleError> {
         if self.fail_vibrate.load(Ordering::SeqCst) {
             return Err(BleError::GattFailed("写入失败".into()));
         }
-        self.vibrates.lock().unwrap().push((level, fast));
         Ok(())
     }
 
@@ -207,10 +226,15 @@ fn android_control_waits_for_explicit_connect_and_controls_device() {
     control.set_intensity(100).unwrap();
     control.set_intensity(1).unwrap();
     control.set_intensity(0).unwrap();
-    wait_until(|| transport.vibrates.lock().unwrap().len() == 4);
+    wait_until(|| transport.levels.lock().unwrap().len() == 4);
     assert_eq!(
-        transport.vibrates.lock().unwrap().clone(),
-        vec![(25, false), (50, false), (1, false), (0, false)]
+        transport.levels.lock().unwrap().clone(),
+        vec![
+            (0, 50, 0, false),
+            (0, 100, 0, false),
+            (0, 2, 0, false),
+            (0, 0, 0, false)
+        ]
     );
     wait_until(|| control.snapshot().intensity == Some(0));
     assert_eq!(control.snapshot().running, Some(false));
@@ -270,8 +294,8 @@ fn android_control_supports_presets_heat_and_wave_progress() {
     control
         .start_wave(
             vec![
-                WaveStepInput { strength: 30.0, seconds: 5.0 },
-                WaveStepInput { strength: 50.0, seconds: 10.0 },
+                WaveStepInput { stretch: 30.0, vibration_a: 30.0, vibration_b: 30.0, seconds: 5.0 },
+                WaveStepInput { stretch: 50.0, vibration_a: 50.0, vibration_b: 50.0, seconds: 10.0 },
             ],
             true,
         )
@@ -283,17 +307,23 @@ fn android_control_supports_presets_heat_and_wave_progress() {
     assert_eq!(wave.total, 2);
     assert_eq!(wave.strength, 30.0);
     assert_eq!(wave.duration, 15.0);
-    wait_until(|| transport.vibrates.lock().unwrap().contains(&(15, true)));
+    wait_until(|| transport.levels.lock().unwrap().contains(&(30, 30, 30, true)));
 
     control.stop_wave().unwrap();
     wait_until(|| transport.stop_calls.load(Ordering::SeqCst) >= 1);
     wait_until(|| !control.snapshot().wave.active);
 
     assert!(control
-        .start_wave(vec![WaveStepInput { strength: 101.0, seconds: 1.0 }], false)
+        .start_wave(
+            vec![WaveStepInput { stretch: 0.0, vibration_a: 101.0, vibration_b: 0.0, seconds: 1.0 }],
+            false
+        )
         .is_err());
     assert!(control
-        .start_wave(vec![WaveStepInput { strength: 10.0, seconds: 0.0 }], false)
+        .start_wave(
+            vec![WaveStepInput { stretch: 0.0, vibration_a: 10.0, vibration_b: 0.0, seconds: 0.0 }],
+            false
+        )
         .is_err());
     control.shutdown();
 }
@@ -329,10 +359,10 @@ fn android_control_starts_sound_and_drives_device_from_level() {
     control.set_sound(true);
     wait_until(|| {
         transport
-            .vibrates
+            .levels
             .lock()
             .unwrap()
-            .contains(&(30, true))
+            .contains(&(0, 60, 0, true))
     });
     let snapshot = control.snapshot();
     assert!(snapshot.sound_on);
@@ -348,7 +378,7 @@ fn android_control_starts_sound_and_drives_device_from_level() {
 }
 
 #[test]
-fn android_control_auto_reconnects_after_ble_disconnect() {
+fn android_control_does_not_auto_reconnect_after_ble_disconnect() {
     let transport = Arc::new(FakeTransport::default());
     let foreground = Arc::new(FakeForeground::default());
     let sound = Arc::new(FakeSound::default());
@@ -364,9 +394,15 @@ fn android_control_auto_reconnects_after_ble_disconnect() {
     wait_until(|| !control.snapshot().connected);
     assert!(control.snapshot().error.is_some());
 
+    // 断线后不自动重连，等待用户重新连接。
+    let connects_after_drop = transport.connect_calls.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(2300));
+    assert_eq!(transport.connect_calls.load(Ordering::SeqCst), connects_after_drop);
+
     transport.fail_vibrate.store(false, Ordering::SeqCst);
+    control.reconnect();
     wait_until(|| control.snapshot().connected);
-    assert!(transport.connect_calls.load(Ordering::SeqCst) >= 2);
+    assert!(transport.connect_calls.load(Ordering::SeqCst) > connects_after_drop);
     control.shutdown();
 }
 
@@ -512,8 +548,8 @@ fn android_control_runs_interface_service_with_shared_logic() {
     assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
 
     // shutdown() stops a running service and releases the port.
-    let restarted = control.set_service(true, Some(port as i32), Some(key.into()), None);
-    assert!(restarted.enabled);
+    let started = control.set_service(true, Some(port as i32), Some(key.into()), None);
+    assert!(started.enabled);
     control.shutdown();
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while TcpListener::bind(("127.0.0.1", port)).is_err()
@@ -523,4 +559,105 @@ fn android_control_runs_interface_service_with_shared_logic() {
     }
     assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn android_control_afterkiss_previews_and_controls_three_channels() {
+    use pulsemuse_core::ffi_control::{afterkiss_build_levels, afterkiss_parse_status};
+
+    let transport = Arc::new(FakeTransport::default());
+    let foreground = Arc::new(FakeForeground::default());
+    let sound = Arc::new(FakeSound::default());
+    let control = AndroidControl::new(
+        transport.clone(),
+        foreground,
+        sound,
+        None,
+        "TF-ROCK".into(),
+        "tfrock".into(),
+    );
+    assert_eq!(control.state().device_kind, "tfrock");
+
+    // 未连接也能预览 AfterKiss 能力。
+    control.set_device_kind("afterkiss".into()).unwrap();
+    assert_eq!(control.state().device_kind, "afterkiss");
+    let caps = control.state().capabilities;
+    assert!(caps.vibration);
+    assert!(caps.stretch);
+    assert_eq!(caps.vibration_channels, 2);
+    assert!(!caps.presets);
+    assert!(!caps.heat);
+    assert_eq!(control.state().levels.stretch, 0);
+
+    control
+        .connect_device(Some("AA:BB".into()), "AfterKiss".into(), "afterkiss".into())
+        .unwrap();
+    wait_until(|| control.snapshot().connected);
+    assert_eq!(
+        transport.last_kind.lock().unwrap().clone(),
+        Some("afterkiss".into())
+    );
+
+    // 连接中/已连接不允许切换类型；AfterKiss 不支持预设/加热。
+    assert!(control.set_device_kind("tfrock".into()).is_err());
+    assert!(control.set_mode(2).is_err());
+    assert!(control.set_heat(true).is_err());
+
+    control.set_levels(10, 20, 30).unwrap();
+    wait_until(|| {
+        transport
+            .levels
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|levels| *levels == (10, 20, 30, false))
+    });
+    let levels = control.state().levels;
+    assert_eq!(levels.stretch, 10);
+    assert_eq!(levels.vibration_a, 20);
+    assert_eq!(levels.vibration_b, 30);
+    assert_eq!(control.state().snapshot.intensity, Some(30));
+
+    control
+        .start_wave(
+            vec![WaveStepInput {
+                stretch: 5.0,
+                vibration_a: 6.0,
+                vibration_b: 7.0,
+                seconds: 10.0,
+            }],
+            false,
+        )
+        .unwrap();
+    wait_until(|| {
+        transport
+            .levels
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|levels| *levels == (5, 6, 7, true))
+    });
+    wait_until(|| control.snapshot().wave.active);
+    let wave_levels = control.state().wave_levels;
+    assert_eq!(wave_levels.stretch, 5);
+    assert_eq!(wave_levels.vibration_a, 6);
+    assert_eq!(wave_levels.vibration_b, 7);
+
+    control.stop().unwrap();
+    control.disconnect();
+    wait_until(|| control.snapshot().phase == "disconnected" && !control.snapshot().connected);
+    control.set_device_kind("tfrock".into()).unwrap();
+    let state = control.state();
+    assert_eq!(state.device_kind, "tfrock");
+    assert!(!state.capabilities.stretch);
+
+    assert_eq!(
+        afterkiss_build_levels(24, 14, 14),
+        vec![0xA0, 0xA0, 0x03, 24, 14, 14]
+    );
+    let status = afterkiss_parse_status(vec![0x14, 0x88, 0x60]).unwrap();
+    assert_eq!(status.battery, Some(96));
+    assert!(afterkiss_parse_status(vec![0x15, 0x88, 0x00]).is_none());
+
+    control.shutdown();
 }

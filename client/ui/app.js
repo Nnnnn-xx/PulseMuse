@@ -11,6 +11,15 @@
 
   const levelSlider = $("levelSlider");
   const levelValue = $("levelValue");
+  const singleIntensitySection = $("singleIntensitySection");
+  const presetModesSection = $("presetModesSection");
+  const multiLevels = $("multiLevels");
+  const stretchSlider = $("stretchSlider");
+  const stretchValue = $("stretchValue");
+  const vibrationASlider = $("vibrationASlider");
+  const vibrationAValue = $("vibrationAValue");
+  const vibrationBSlider = $("vibrationBSlider");
+  const vibrationBValue = $("vibrationBValue");
   const dragPad = $("dragPad");
   const dragLevelValue = $("dragLevelValue");
   const heatToggle = $("heatToggle");
@@ -365,6 +374,7 @@
   let selectedDiscoveredAddress = null;
   let wasDeviceConnected = false;
   let unexpectedDisconnectError = null;
+  let lastWaveMulti = false;
   let toastTimer = 0;
 
   function showToast(message) {
@@ -381,6 +391,44 @@
     { strength: 50, seconds: 10 },
     { strength: 10, seconds: 20 },
   ];
+
+  const CHANNEL_COLORS = ["#f472b6", "#60a5fa", "#fbbf24"];
+
+  function clamp01(value) {
+    const n = Number(value);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(1, n));
+  }
+
+  function deviceCapabilities(s) {
+    const caps = (s && s.capabilities) || {};
+    return {
+      vibration: caps.vibration !== false,
+      stretch: Boolean(caps.stretch),
+      vibrationChannels: Number(caps.vibration_channels || (caps.stretch ? 2 : 1)),
+      presets: caps.presets !== false,
+      heat: caps.heat !== false,
+      wave: caps.wave !== false,
+      soundMapping: caps.sound_mapping !== false,
+    };
+  }
+
+  function stateLevels(s) {
+    const raw = s && Array.isArray(s.levels) ? s.levels : null;
+    if (raw && raw.length >= 3) {
+      return {
+        stretch: Number(raw[0]) || 0,
+        vibration_a: Number(raw[1]) || 0,
+        vibration_b: Number(raw[2]) || 0,
+      };
+    }
+    const intensity = Number(s && s.intensity);
+    return {
+      stretch: 0,
+      vibration_a: Number.isFinite(intensity) ? intensity : 0,
+      vibration_b: 0,
+    };
+  }
   let lastDeviceError = "";
   let state = {
     phase: "connecting",
@@ -618,19 +666,91 @@
   }
 
   let sliderSendAt = 0;
-  levelSlider.addEventListener("input", () => {
-    paintRange(levelSlider, "level");
+  let sliderSendTimer = null;
+  function manualOutputAllowed() {
     const connected = state && state.phase === "connected";
     const soundOn = Boolean(state && state.sound_on);
     const waveActive = Boolean(state && state.wave && state.wave.active);
-    if (connected && !soundOn && !waveActive && deviceVibrationState(state).active) {
-      const now = performance.now();
-      if (now - sliderSendAt >= 60) {
-        sliderSendAt = now;
-        send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
+    return connected && !soundOn && !waveActive && deviceVibrationState(state).active;
+  }
+  function sendLevelSliderNow() {
+    sliderSendAt = performance.now();
+    send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
+  }
+  levelSlider.addEventListener("input", () => {
+    paintRange(levelSlider, "level");
+    if (!manualOutputAllowed()) return;
+    const now = performance.now();
+    const wait = 60 - (now - sliderSendAt);
+    if (wait <= 0) {
+      if (sliderSendTimer) {
+        clearTimeout(sliderSendTimer);
+        sliderSendTimer = null;
       }
+      sendLevelSliderNow();
+    } else if (!sliderSendTimer) {
+      sliderSendTimer = setTimeout(() => {
+        sliderSendTimer = null;
+        if (manualOutputAllowed()) sendLevelSliderNow();
+      }, wait);
     }
   });
+
+  let lastMultiLevels = [0, 0, 0];
+
+  function multiSliderValues() {
+    const values = [
+      Math.round(Number(stretchSlider.value) || 0),
+      Math.round(Number(vibrationASlider.value) || 0),
+      Math.round(Number(vibrationBSlider.value) || 0),
+    ];
+    if (values.some((value) => value > 0)) lastMultiLevels = values;
+    return values;
+  }
+
+  function paintChannelSliders() {
+    stretchValue.textContent = `${stretchSlider.value} / 100`;
+    vibrationAValue.textContent = `${vibrationASlider.value} / 100`;
+    vibrationBValue.textContent = `${vibrationBSlider.value} / 100`;
+    for (const slider of [stretchSlider, vibrationASlider, vibrationBSlider]) {
+      paintRange(slider);
+    }
+  }
+
+  let multiSendAt = 0;
+  let multiSendTimer = null;
+  function sendMultiNow() {
+    multiSendAt = performance.now();
+    const [s, a, b] = multiSliderValues();
+    send(() => api.set_levels(s, a, b));
+  }
+  function onChannelSliderInput() {
+    paintChannelSliders();
+    const connected = state && state.phase === "connected";
+    const soundOn = Boolean(state && state.sound_on);
+    const waveActive = Boolean(state && state.wave && state.wave.active);
+    if (!(connected && !soundOn && !waveActive)) return;
+    const now = performance.now();
+    const wait = 60 - (now - multiSendAt);
+    if (wait <= 0) {
+      if (multiSendTimer) {
+        clearTimeout(multiSendTimer);
+        multiSendTimer = null;
+      }
+      sendMultiNow();
+    } else if (!multiSendTimer) {
+      multiSendTimer = setTimeout(() => {
+        multiSendTimer = null;
+        const stillConnected = state && state.phase === "connected";
+        const stillSound = Boolean(state && state.sound_on);
+        const stillWave = Boolean(state && state.wave && state.wave.active);
+        if (stillConnected && !stillSound && !stillWave) sendMultiNow();
+      }, wait);
+    }
+  }
+  stretchSlider.addEventListener("input", onChannelSliderInput);
+  vibrationASlider.addEventListener("input", onChannelSliderInput);
+  vibrationBSlider.addEventListener("input", onChannelSliderInput);
   sensSlider.addEventListener("input", () => {
     paintRange(sensSlider, "sens");
     if (api) {
@@ -639,9 +759,37 @@
   });
 
   function startManualOutput() {
-    send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
+    if (deviceCapabilities(state).stretch) {
+      let [s, a, b] = multiSliderValues();
+      if (s === 0 && a === 0 && b === 0) {
+        // 空闲时滑块会被同步为 0：启动按钮沿用上次强度，否则给震动 1 一个默认档。
+        const target = lastMultiLevels.some((value) => value > 0)
+          ? lastMultiLevels
+          : [0, 30, 0];
+        [s, a, b] = target;
+        stretchSlider.value = String(s);
+        vibrationASlider.value = String(a);
+        vibrationBSlider.value = String(b);
+        paintChannelSliders();
+      }
+      send(() => api.set_levels(s, a, b));
+    } else {
+      send(() => api.vibrate(Math.round(Number(levelSlider.value) / 2)));
+    }
+  }
+  function clearSliderSendTimers() {
+    if (sliderSendTimer) {
+      clearTimeout(sliderSendTimer);
+      sliderSendTimer = null;
+    }
+    if (multiSendTimer) {
+      clearTimeout(multiSendTimer);
+      multiSendTimer = null;
+    }
   }
   function stopDeviceOutput() {
+    // 停止优先于任何尚未触发的尾发送，避免刚按停止又被定时器重新启动。
+    clearSliderSendTimers();
     stopHeartbeat(false);
     resetWaveHistory();
     finishDragControl();
@@ -946,22 +1094,65 @@
     return wrap;
   }
 
+  function stepFieldNumber(step, key) {
+    const raw = step[key];
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw === "string" && raw.trim() === "") return NaN;
+    return Number(raw);
+  }
+
+  function waveStepChannels(step) {
+    const strength = stepFieldNumber(step, "strength");
+    // 旧式 strength 简写会铺到所有通道，与 core 的 parse_steps 保持一致；
+    // 明确传入但非法的值（如清空输入得到的 NaN）原样保留，交给校验拒绝。
+    const uniform = Number.isFinite(strength) ? strength : 0;
+    const vibrationA = stepFieldNumber(step, "vibration_a");
+    return {
+      stretch: stepFieldNumber(step, "stretch") ?? uniform,
+      vibration_a: vibrationA ?? (Number.isFinite(strength) ? strength : 0),
+      vibration_b: stepFieldNumber(step, "vibration_b") ?? uniform,
+    };
+  }
+
   function renderWavePreview() {
     wavePreview.replaceChildren();
+    const multi = deviceCapabilities(state).stretch;
     waveSteps.forEach((step, i) => {
       const seg = document.createElement("span");
       seg.className = "wave-seg";
       const seconds =
         Number.isFinite(step.seconds) && step.seconds > 0 ? step.seconds : 1;
-      const strength = Number.isFinite(step.strength)
-        ? Math.max(0, Math.min(100, step.strength))
-        : 0;
+      const channels = waveStepChannels(step);
+      const clampChannel = (value) =>
+        Number.isFinite(Number(value)) ? Math.max(0, Math.min(100, Number(value))) : 0;
+      const strength = Number.isFinite(Number(step.strength))
+        ? clampChannel(step.strength)
+        : Math.max(
+            clampChannel(channels.stretch),
+            clampChannel(channels.vibration_a),
+            clampChannel(channels.vibration_b)
+          );
       seg.style.flexGrow = String(seconds);
-      seg.style.setProperty(
-        "--wave-alpha",
-        (0.22 + 0.78 * (strength / 100)).toFixed(2)
-      );
-      seg.title = `第 ${i + 1} 步 · ${Math.round(strength)}% · ${seconds} 秒`;
+      if (multi) {
+        seg.classList.add("is-multi");
+        ["stretch", "vibration_a", "vibration_b"].forEach((key, ch) => {
+          const bar = document.createElement("span");
+          bar.className = "wave-seg-channel";
+          const value = clampChannel(channels[key]);
+          bar.style.height = `${Math.max(6, value)}%`;
+          bar.style.background = CHANNEL_COLORS[ch];
+          seg.appendChild(bar);
+        });
+        seg.title = `第 ${i + 1} 步 · 伸缩 ${Math.round(clampChannel(channels.stretch))}% · 震动 ${Math.round(
+          clampChannel(channels.vibration_a)
+        )}%/${Math.round(clampChannel(channels.vibration_b))}% · ${seconds} 秒`;
+      } else {
+        seg.style.setProperty(
+          "--wave-alpha",
+          (0.22 + 0.78 * (strength / 100)).toFixed(2)
+        );
+        seg.title = `第 ${i + 1} 步 · ${Math.round(strength)}% · ${seconds} 秒`;
+      }
       wavePreview.appendChild(seg);
     });
     if (waveStepCount) waveStepCount.textContent = String(waveSteps.length);
@@ -977,6 +1168,7 @@
 
   function renderWaveSteps() {
     waveStepsEl.replaceChildren();
+    const multi = deviceCapabilities(state).stretch;
     waveSteps.forEach((step, i) => {
       const row = document.createElement("div");
       row.className = "step-row";
@@ -986,17 +1178,44 @@
       no.className = "step-no";
       no.textContent = String(i + 1);
 
-      const sWrap = makeNumberWrap(
-        step.strength,
-        "%",
-        `第 ${i + 1} 步强度（%）`,
-        "step-strength"
-      );
-      const sInput = sWrap.querySelector("input");
-      sInput.addEventListener("input", () => {
-        waveSteps[i].strength = sInput.valueAsNumber;
-        hideWaveError();
-      });
+      const extra = [];
+      if (multi) {
+        const channels = waveStepChannels(step);
+        const fields = [
+          ["stretch", channels.stretch, `第 ${i + 1} 步伸缩（%）`, "step-stretch"],
+          ["vibration_a", channels.vibration_a, `第 ${i + 1} 步震动 1（%）`, "step-strength"],
+          ["vibration_b", channels.vibration_b, `第 ${i + 1} 步震动 2（%）`, "step-vibration-b"],
+        ];
+        for (const [key, value, aria, className] of fields) {
+          const wrap = makeNumberWrap(value, "%", aria, className);
+          const input = wrap.querySelector("input");
+          input.addEventListener("input", () => {
+            waveSteps[i][key] = input.valueAsNumber;
+            waveSteps[i].strength = undefined;
+            hideWaveError();
+            renderWavePreview();
+          });
+          extra.push(wrap);
+        }
+      } else {
+        const sWrap = makeNumberWrap(
+          waveStepChannels(step).vibration_a,
+          "%",
+          `第 ${i + 1} 步强度（%）`,
+          "step-strength"
+        );
+        const sInput = sWrap.querySelector("input");
+        sInput.addEventListener("input", () => {
+          waveSteps[i].strength = sInput.valueAsNumber;
+          // 旧的多通道字段会盖过 strength，单通道编辑时清掉，避免发出旧强度。
+          delete waveSteps[i].stretch;
+          delete waveSteps[i].vibration_a;
+          delete waveSteps[i].vibration_b;
+          hideWaveError();
+          renderWavePreview();
+        });
+        extra.push(sWrap);
+      }
 
       const tWrap = makeNumberWrap(
         step.seconds,
@@ -1022,7 +1241,8 @@
         renderWaveSteps();
       });
 
-      row.append(no, sWrap, tWrap, remove);
+      row.append(no, ...extra, tWrap, remove);
+      if (multi) row.classList.add("is-multi");
       waveStepsEl.appendChild(row);
     });
     renderWavePreview();
@@ -1128,7 +1348,11 @@
   });
 
   addStepBtn.addEventListener("click", () => {
-    waveSteps.push({ strength: 30, seconds: 5 });
+    if (deviceCapabilities(state).stretch) {
+      waveSteps.push({ stretch: 0, vibration_a: 30, vibration_b: 0, seconds: 5 });
+    } else {
+      waveSteps.push({ strength: 30, seconds: 5 });
+    }
     renderWaveSteps();
   });
 
@@ -1150,17 +1374,40 @@
     }
 
     const payload = [];
+    const multiWave = deviceCapabilities(state).stretch;
     for (let i = 0; i < waveSteps.length; i++) {
       const step = waveSteps[i];
-      if (!Number.isFinite(step.strength) || step.strength < 0 || step.strength > 100) {
-        showWaveError(`第 ${i + 1} 步的强度需为 0–100 的数字。`);
-        return;
-      }
       if (!Number.isFinite(step.seconds) || step.seconds <= 0) {
         showWaveError(`第 ${i + 1} 步的时长需为大于 0 的数字（秒）。`);
         return;
       }
-      payload.push({ strength: step.strength, seconds: step.seconds });
+      if (multiWave) {
+        const channels = waveStepChannels(step);
+        const labels = [
+          ["伸缩", channels.stretch],
+          ["震动 1", channels.vibration_a],
+          ["震动 2", channels.vibration_b],
+        ];
+        for (const [label, value] of labels) {
+          if (!Number.isFinite(value) || value < 0 || value > 100) {
+            showWaveError(`第 ${i + 1} 步的${label}强度需为 0–100 的数字。`);
+            return;
+          }
+        }
+        payload.push({
+          stretch: channels.stretch,
+          vibration_a: channels.vibration_a,
+          vibration_b: channels.vibration_b,
+          seconds: step.seconds,
+        });
+      } else {
+        const strength = waveStepChannels(step).vibration_a;
+        if (!Number.isFinite(strength) || strength < 0 || strength > 100) {
+          showWaveError(`第 ${i + 1} 步的强度需为 0–100 的数字。`);
+          return;
+        }
+        payload.push({ strength, seconds: step.seconds });
+      }
     }
     hideWaveError();
     waveBusy = true;
@@ -1473,13 +1720,23 @@
     }
   }
 
+  let deviceKindTouched = false;
   deviceScanBtn.addEventListener("click", scanDevices);
   deviceConnectBtn.addEventListener("click", connectSelectedDevice);
   deviceKind.addEventListener("change", () => {
+    deviceKindTouched = true;
     discoveredDevices = [];
     selectedDiscoveredAddress = null;
     deviceScanHint.textContent = "";
     renderDeviceList();
+    // 未连接也立即切换控制区布局（能力由核心按设备类型给出）。
+    if (api) {
+      send(() => api.set_device_kind(deviceKind.value)).then((ok) => {
+        if (!ok) renderWaveSteps();
+      });
+    } else {
+      renderWaveSteps();
+    }
   });
 
   function buildServicePrompt() {
@@ -2198,7 +2455,7 @@
     ctx.lineTo(last[0], last[1]);
   }
 
-  function drawHudWavePath(ctx, w, h, points, active, baselineY, plotTop) {
+  function drawHudWavePath(ctx, w, h, points, active, baselineY, plotTop, color) {
     const bottom = baselineY == null ? h : baselineY;
     const top = plotTop == null ? 0 : plotTop;
     if (!points.length) return;
@@ -2215,9 +2472,11 @@
     ctx.lineTo(last[0], last[1]);
     ctx.lineTo(last[0], bottom);
     ctx.closePath();
-    const lineColor = active
-      ? hudColor("--hud-wave-line", "#2563eb")
-      : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
+    const lineColor = color
+      ? color
+      : active
+        ? hudColor("--hud-wave-line", "#2563eb")
+        : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
     const topY = points.reduce((minY, [, y]) => Math.min(minY, y), bottom);
     const gradient = ctx.createLinearGradient(0, topY, 0, bottom);
     gradient.addColorStop(0, lineColor);
@@ -2283,16 +2542,25 @@
     const windowMs = 30000;
     const sampleMs = 100;
     const now = performance.now();
+    const multi = Boolean(current.multiChannel);
+    const channels =
+      Array.isArray(current.channels) && current.channels.length === 3
+        ? current.channels
+        : [0, current.strength, 0];
 
     if (!hudWaveHistory.length) {
       const count = Math.round(windowMs / sampleMs);
       for (let i = 0; i < count; i += 1) {
-        hudWaveHistory.push({ t: now - (count - i) * sampleMs, value: 0, active: false });
+        hudWaveHistory.push({
+          t: now - (count - i) * sampleMs,
+          channels: [0, 0, 0],
+          active: false,
+        });
       }
       hudWaveHistoryLast = now - sampleMs;
     }
     if (now - hudWaveHistoryLast >= sampleMs) {
-      hudWaveHistory.push({ t: now, value: current.strength, active: current.active });
+      hudWaveHistory.push({ t: now, channels, active: current.active });
       hudWaveHistoryLast = now;
     }
     const cutoff = now - windowMs;
@@ -2300,53 +2568,76 @@
 
     drawHudGraphGrid(ctx, w, h, padL, padR, padT, padB);
 
-    const points = [];
-    for (const item of hudWaveHistory) {
-      if (item.t < cutoff) continue;
-      const x = padL + ((item.t - cutoff) / windowMs) * plotW;
-      const oscillation = item.active
-        ? Math.sin((item.t / 1000) * 6 + x * 0.05) * (0.02 + 0.04 * item.value)
-        : 0;
-      const value = Math.max(0, Math.min(1, item.value + oscillation));
-      const y = padT + plotH - value * plotH;
-      points.push([x, y]);
-    }
     const currentX = padL + plotW;
-    const currentOscillation = current.active
-      ? Math.sin((now / 1000) * 6 + currentX * 0.05) * (0.02 + 0.04 * current.strength)
-      : 0;
-    const currentValue = Math.max(0, Math.min(1, current.strength + currentOscillation));
-    const currentY = padT + plotH - currentValue * plotH;
-    if (!points.length || points[points.length - 1][0] < currentX - 1) {
-      points.push([currentX, currentY]);
-    }
     const recentActive =
       current.active || hudWaveHistory.some((item) => item.active && item.t >= now - 2000);
-    const lineColor = recentActive
+    const fallbackColor = recentActive
       ? hudColor("--hud-wave-line", "#2563eb")
       : hudColor("--hud-muted", "rgba(37, 99, 235, 0.45)");
-    drawHudWavePath(ctx, w, h, points, recentActive, padT + plotH, padT);
+    const series = multi
+      ? [0, 1, 2].map((ch) => ({
+          index: ch,
+          color: CHANNEL_COLORS[ch],
+          value: channels[ch],
+        }))
+      : [{ index: 1, color: fallbackColor, value: current.strength }];
 
-    ctx.fillStyle = lineColor;
-    if (recentActive) {
-      const pulse = (Math.sin(now / 300) + 1) / 2;
-      ctx.save();
-      ctx.globalAlpha = 0.28 * (1 - pulse * 0.5);
+    for (const line of series) {
+      const points = [];
+      for (const item of hudWaveHistory) {
+        if (item.t < cutoff) continue;
+        const value = Array.isArray(item.channels)
+          ? item.channels[line.index] || 0
+          : line.index === 1
+            ? item.value || 0
+            : 0;
+        const x = padL + ((item.t - cutoff) / windowMs) * plotW;
+        const oscillation = item.active
+          ? Math.sin((item.t / 1000) * 6 + x * 0.05) * (0.02 + 0.04 * value)
+          : 0;
+        const shaped = Math.max(0, Math.min(1, value + oscillation));
+        points.push([x, padT + plotH - shaped * plotH]);
+      }
+      const currentOscillation = current.active
+        ? Math.sin((now / 1000) * 6 + currentX * 0.05) * (0.02 + 0.04 * line.value)
+        : 0;
+      const currentValue = Math.max(0, Math.min(1, line.value + currentOscillation));
+      const currentY = padT + plotH - currentValue * plotH;
+      if (!points.length || points[points.length - 1][0] < currentX - 1) {
+        points.push([currentX, currentY]);
+      }
+      drawHudWavePath(
+        ctx,
+        w,
+        h,
+        points,
+        recentActive,
+        padT + plotH,
+        padT,
+        multi ? line.color : undefined
+      );
+
+      ctx.fillStyle = line.color;
+      if (recentActive) {
+        const pulse = (Math.sin(now / 300) + 1) / 2;
+        ctx.save();
+        ctx.globalAlpha = 0.28 * (1 - pulse * 0.5);
+        ctx.beginPath();
+        ctx.arc(currentX, currentY, 7 + pulse * 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
       ctx.beginPath();
-      ctx.arc(currentX, currentY, 7 + pulse * 4, 0, Math.PI * 2);
+      ctx.arc(currentX, currentY, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.save();
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = hudColor("--hud-wave-bg", "#ffffff");
+      ctx.beginPath();
+      ctx.arc(currentX, currentY, 1.4, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
-    ctx.beginPath();
-    ctx.arc(currentX, currentY, 3.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.save();
-    ctx.globalAlpha = 0.9;
-    ctx.fillStyle = hudColor("--hud-wave-bg", "#ffffff");
-    ctx.beginPath();
-    ctx.arc(currentX, currentY, 1.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
 
     ctx.fillStyle = hudColor("--hud-muted", "rgba(37, 99, 235, 0.55)");
     ctx.font = '10px "Segoe UI", "Noto Sans SC", sans-serif';
@@ -2364,28 +2655,43 @@
   }
 
   function deviceVibrationState(deviceState) {
-    if (!deviceState || deviceState.phase !== "connected") {
-      return { strength: 0, active: false };
-    }
+    const caps = deviceCapabilities(deviceState);
+    const idle = { strength: 0, active: false, channels: [0, 0, 0], multiChannel: caps.stretch };
+    if (!deviceState || deviceState.phase !== "connected") return idle;
     if (deviceState.sound_on) {
       const level = Math.max(0, Math.min(1, Number(deviceState.level) / 50));
-      return { strength: level, active: Boolean(deviceState.sound_running) || level > 0 };
+      return {
+        strength: level,
+        active: Boolean(deviceState.sound_running) || level > 0,
+        channels: [level, level, level],
+        multiChannel: caps.stretch,
+      };
     }
     const wave = deviceState.wave || EMPTY_WAVE;
     if (wave.active) {
+      const channels = [
+        clamp01(Number(wave.stretch) / 100),
+        clamp01(Number(wave.vibration_a) / 100),
+        clamp01(Number(wave.vibration_b) / 100),
+      ];
       return {
-        strength: Math.max(0, Math.min(1, Number(wave.strength) / 100)),
+        strength: clamp01(Number(wave.strength) / 100),
         active: true,
+        channels,
+        multiChannel: caps.stretch,
       };
     }
     if (deviceState.running) {
-      const intensity = Number(deviceState.intensity);
-      const strength = Number.isFinite(intensity)
-        ? Math.max(0, Math.min(1, intensity / 100))
-        : 0;
-      return { strength, active: true };
+      const levels = stateLevels(deviceState);
+      const channels = [
+        clamp01(levels.stretch / 100),
+        clamp01(levels.vibration_a / 100),
+        clamp01(levels.vibration_b / 100),
+      ];
+      const strength = Math.max(...channels);
+      return { strength, active: true, channels, multiChannel: caps.stretch };
     }
-    return { strength: 0, active: false };
+    return idle;
   }
 
   function presetModeLabel(value) {
@@ -2444,11 +2750,16 @@
       const remaining = Math.max(0, Math.ceil(Number(wave.remaining) || 0));
       const strength = Math.round(Number(wave.strength) || 0);
       const controller = controlSourceLabel(deviceState);
+      const waveDetail = deviceCapabilities(deviceState).stretch
+        ? `伸缩 ${Math.round(Number(wave.stretch) || 0)}% · 震动 ${Math.round(
+            Number(wave.vibration_a) || 0
+          )}%/${Math.round(Number(wave.vibration_b) || 0)}%`
+        : `强度 ${strength}%`;
       return {
         ...view,
         tone: "ok",
         title: controller ? controller.title : "波形播放中",
-        summary: `第 ${wave.index}/${wave.total} 步 · 强度 ${strength}% · 剩余 ${remaining} 秒${wave.loop ? " · 循环" : ""}`,
+        summary: `第 ${wave.index}/${wave.total} 步 · ${waveDetail} · 剩余 ${remaining} 秒${wave.loop ? " · 循环" : ""}`,
         mode: "序列",
         levelText: `${strength}%`,
         durationText: wave.loop
@@ -2471,12 +2782,38 @@
       };
     }
     if (deviceState && deviceState.running) {
+      const caps = deviceCapabilities(deviceState);
       const intensity = Number(deviceState.intensity);
-      const levelText = Number.isFinite(intensity) ? `${Math.round(intensity)} / 100` : "--";
+      let levelText = Number.isFinite(intensity) ? `${Math.round(intensity)} / 100` : "--";
       const preset =
-        Number.isInteger(deviceState.mode) && deviceState.mode >= 1 && deviceState.mode <= 10;
+        caps.presets &&
+        Number.isInteger(deviceState.mode) &&
+        deviceState.mode >= 1 &&
+        deviceState.mode <= 10;
       const mode = preset ? presetModeLabel(deviceState.mode) : "恒定";
       const controller = controlSourceLabel(deviceState);
+      if (caps.stretch) {
+        const levels = stateLevels(deviceState);
+        const strength = Math.round(
+          Math.max(levels.stretch, levels.vibration_a, levels.vibration_b)
+        );
+        levelText = `${strength} / 100`;
+        const detail = `伸缩 ${Math.round(levels.stretch)}% · 震动 ${Math.round(
+          levels.vibration_a
+        )}%/${Math.round(levels.vibration_b)}%`;
+        return {
+          ...view,
+          tone: "ok",
+          title: controller ? controller.title : "震动中",
+          summary: controller
+            ? `${controller.summaryPrefix}正在控制设备 · ${detail}`
+            : `恒定输出中 · ${detail}`,
+          mode,
+          levelText,
+          durationText: "∞",
+          countdown: "∞",
+        };
+      }
       if (controller) {
         return {
           ...view,
@@ -2515,16 +2852,29 @@
     return view;
   }
 
+  /** 把共享的 HUD 派生结果写进任意一组字段元素（控制页 / AI 页共用）。 */
+  function applyHudView(view, elements) {
+    if (elements.title) elements.title.textContent = view.title;
+    if (elements.summary) elements.summary.textContent = view.summary;
+    if (elements.level) elements.level.textContent = view.levelText;
+    if (elements.remaining) elements.remaining.textContent = view.countdown;
+    if (elements.mode) elements.mode.textContent = view.mode;
+    if (elements.loop) elements.loop.textContent = view.loopText;
+    if (elements.progress) elements.progress.textContent = view.durationText;
+  }
+
   function renderControlDashboard(s) {
     if (!deviceDashboardView || deviceDashboardView.hidden) return;
     const view = deriveControlDashboard(s);
-    dashTitle.textContent = view.title;
-    dashSummary.textContent = view.summary;
-    dashLevel.textContent = view.levelText;
-    dashRemaining.textContent = view.countdown;
-    dashMode.textContent = view.mode;
-    dashLoop.textContent = view.loopText;
-    dashProgress.textContent = view.durationText;
+    applyHudView(view, {
+      title: dashTitle,
+      summary: dashSummary,
+      level: dashLevel,
+      remaining: dashRemaining,
+      mode: dashMode,
+      loop: dashLoop,
+      progress: dashProgress,
+    });
     const live = view.tone === "ok";
     deviceDashboardView.classList.toggle("is-live", live);
     deviceZone.classList.toggle("is-live", live);
@@ -2617,12 +2967,14 @@
     }
     void loadAiHudGlobalData();
     const view = deriveControlDashboard(deviceState);
-    aiHudTitle.textContent = view.title;
-    aiHudMode.textContent = view.mode;
-    aiHudLevel.textContent = view.levelText;
-    aiHudRemaining.textContent = view.countdown;
-    aiHudLoop.textContent = view.loopText;
-    aiHudProgress.textContent = view.durationText;
+    applyHudView(view, {
+      title: aiHudTitle,
+      mode: aiHudMode,
+      level: aiHudLevel,
+      remaining: aiHudRemaining,
+      loop: aiHudLoop,
+      progress: aiHudProgress,
+    });
     aiHudStopBtn.disabled = !deviceVibrationState(deviceState).active;
     drawAiHudWave(deviceState);
   }
@@ -5650,9 +6002,10 @@
       s.phase === "connected" && selectedDevice.address
         ? `当前设备：${selectedDevice.name} · ${selectedDevice.address}`
         : "未连接设备";
-    if (document.activeElement !== deviceKind) {
+    if (!deviceKindTouched && document.activeElement !== deviceKind) {
       deviceKind.value = selectedDevice.kind || "tfrock";
     }
+    deviceKind.disabled = s.phase === "connecting" || s.phase === "connected";
 
     let tone = "disconnected";
     let label = "未连接";
@@ -5709,6 +6062,26 @@
     const soundOn = Boolean(s.sound_on);
     const wave = s.wave || EMPTY_WAVE;
     const waveActive = Boolean(wave.active);
+    const caps = deviceCapabilities(s);
+    const multi = caps.stretch;
+    if (multi !== lastWaveMulti) {
+      lastWaveMulti = multi;
+      renderWaveSteps();
+    }
+    if (multiLevels) multiLevels.hidden = !multi;
+    if (singleIntensitySection) singleIntensitySection.hidden = multi;
+    if (presetModesSection) presetModesSection.hidden = multi || !caps.presets;
+    if (multi) {
+      const levels = stateLevels(s);
+      if (!multiSendTimer) {
+        if (document.activeElement !== stretchSlider) stretchSlider.value = String(Math.round(levels.stretch));
+        if (document.activeElement !== vibrationASlider) vibrationASlider.value = String(Math.round(levels.vibration_a));
+        if (document.activeElement !== vibrationBSlider) vibrationBSlider.value = String(Math.round(levels.vibration_b));
+      }
+      paintChannelSliders();
+    }
+    const dashHeatEl = heatToggle.closest(".dash-heat");
+    if (dashHeatEl) dashHeatEl.hidden = !caps.heat;
     const manualEnabled = connected && !soundOn && !waveActive;
     const manualRunning = connected && Boolean(s.running) && !waveActive && !soundOn;
     const dragActive = connected && dragDragging;
@@ -5732,6 +6105,9 @@
     renderControlDashboard(s);
 
     levelSlider.disabled = !manualEnabled;
+    for (const slider of [stretchSlider, vibrationASlider, vibrationBSlider]) {
+      slider.disabled = !manualEnabled;
+    }
     setDragEnabled(manualEnabled);
     heatToggle.disabled = !connected;
     heatToggle.checked = Boolean(s.heating);
@@ -5890,9 +6266,12 @@
     if (waveActive) {
       const prefix = wave.loop ? "循环 · " : "";
       const remaining = Math.max(0, Number(wave.remaining) || 0);
-      waveStatus.textContent = `${prefix}第 ${wave.index} / ${wave.total} 步 · ${Math.round(
-        wave.strength
-      )}% · 剩余 ${remaining.toFixed(1)} 秒`;
+      const detail = multi
+        ? `伸缩 ${Math.round(Number(wave.stretch) || 0)}% · 震动 ${Math.round(
+            Number(wave.vibration_a) || 0
+          )}%/${Math.round(Number(wave.vibration_b) || 0)}%`
+        : `${Math.round(wave.strength)}%`;
+      waveStatus.textContent = `${prefix}第 ${wave.index} / ${wave.total} 步 · ${detail} · 剩余 ${remaining.toFixed(1)} 秒`;
       waveStatus.classList.add("is-active");
     } else {
       waveStatus.textContent = "未播放";
@@ -5916,11 +6295,14 @@
     return {
       get_state: () => invoke("get_state"),
       vibrate: (level) => invoke("vibrate", { level }),
+      set_levels: (stretch, vibrationA, vibrationB) =>
+        invoke("set_levels", { stretch, vibrationA, vibrationB }),
       stop: () => invoke("stop"),
       set_mode: (mode) => invoke("set_mode", { mode }),
       set_heat: (on) => invoke("set_heat", { on }),
       reconnect: () => invoke("reconnect"),
       disconnect: () => invoke("disconnect"),
+      set_device_kind: (kind) => invoke("set_device_kind", { kind }),
       set_sound: (on) => invoke("set_sound", { on }),
       set_sensitivity: (value) => invoke("set_sensitivity", { value }),
       start_wave: (steps, loop) => invoke("start_wave", { steps, loopFlag: loop }),

@@ -58,6 +58,7 @@
                   <label class="field-label" for="deviceKind">设备类型</label>
                   <select id="deviceKind" class="select">
                     <option value="tfrock">TF-ROCK</option>
+                    <option value="afterkiss">AfterKiss</option>
                   </select>
                 </div>
                 <button type="button" class="btn" id="deviceScanBtn">扫描设备</button>
@@ -150,7 +151,7 @@
 
           <div class="console-pane" id="controlPaneIntensity" role="region" aria-label="强度控制">
             <div class="pane-grid pane-intensity">
-              <section class="pane-section" aria-labelledby="manualTitle">
+              <section class="pane-section" aria-labelledby="manualTitle" id="singleIntensitySection">
                 <div class="hero-head">
                   <div>
                     <h2 id="manualTitle">恒定强度</h2>
@@ -162,13 +163,42 @@
                 <input type="range" class="slider slider-hero" id="levelSlider" min="0" max="100" step="1" value="40">
                 <div class="scale-ends"><span>0</span><span>100</span></div>
               </section>
-              <section class="pane-section" aria-labelledby="modesTitle">
+              <section class="pane-section" aria-labelledby="modesTitle" id="presetModesSection">
                 <div class="card-head">
                   <h2 id="modesTitle">预设模式</h2>
                   <span class="hint">1–10 档</span>
                 </div>
                 <p class="card-desc">点击档位立即切换到对应预设模式。</p>
                 <div class="modes" id="modes" role="group" aria-label="预设模式"></div>
+              </section>
+              <section class="pane-section multi-levels" id="multiLevels" aria-labelledby="multiLevelsTitle" hidden>
+                <div class="hero-head">
+                  <div>
+                    <h2 id="multiLevelsTitle">三通道强度</h2>
+                    <p class="card-desc">伸缩、震动 1、震动 2 分别调节（0–100）。</p>
+                  </div>
+                </div>
+                <div class="channel-slider">
+                  <div class="hero-head">
+                    <label for="stretchSlider">伸缩</label>
+                    <output class="value" id="stretchValue" for="stretchSlider">0 / 100</output>
+                  </div>
+                  <input type="range" class="slider" id="stretchSlider" min="0" max="100" step="1" value="0">
+                </div>
+                <div class="channel-slider">
+                  <div class="hero-head">
+                    <label for="vibrationASlider">震动 1</label>
+                    <output class="value" id="vibrationAValue" for="vibrationASlider">0 / 100</output>
+                  </div>
+                  <input type="range" class="slider" id="vibrationASlider" min="0" max="100" step="1" value="0">
+                </div>
+                <div class="channel-slider">
+                  <div class="hero-head">
+                    <label for="vibrationBSlider">震动 2</label>
+                    <output class="value" id="vibrationBValue" for="vibrationBSlider">0 / 100</output>
+                  </div>
+                  <input type="range" class="slider" id="vibrationBSlider" min="0" max="100" step="1" value="0">
+                </div>
               </section>
             </div>
           </div>

@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,24 +59,83 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 class WaveHistory {
-    val samples = mutableStateListOf<Float>()
+    val stretch = mutableStateListOf<Float>()
+    val vibeA = mutableStateListOf<Float>()
+    val vibeB = mutableStateListOf<Float>()
+
+    fun clear() {
+        stretch.clear()
+        vibeA.clear()
+        vibeB.clear()
+    }
+
+    fun size(): Int = vibeA.size
+}
+
+/** 当前三个通道的实时强度（0..1），供历史曲线记录。 */
+fun currentWaveLevels(
+    state: ControlUiState,
+    dragRunning: Boolean = false,
+): Triple<Float, Float, Float> {
+    if (!state.connected) return Triple(0f, 0f, 0f)
+    if (state.soundOn) {
+        val v = (state.soundLevel * 2).coerceIn(0, 100) / 100f
+        return Triple(v, v, v)
+    }
+    if (state.wave.active) {
+        val stretch = (state.wave.stretch.coerceIn(0.0, 100.0) / 100.0).toFloat()
+        val vibeA = (state.wave.vibrationA.coerceIn(0.0, 100.0) / 100.0).toFloat()
+        val vibeB = (state.wave.vibrationB.coerceIn(0.0, 100.0) / 100.0).toFloat()
+        if (stretch == 0f && vibeA == 0f && vibeB == 0f && state.wave.strength > 0.0) {
+            val v = (state.wave.strength.coerceIn(0.0, 100.0) / 100.0).toFloat()
+            return if (state.caps.stretch) Triple(v, v, v) else Triple(0f, v, 0f)
+        }
+        return Triple(stretch, vibeA, vibeB)
+    }
+    if (dragRunning) {
+        val v = state.intensity.coerceIn(0, 100) / 100f
+        return Triple(v, v, v)
+    }
+    if (state.running == true) {
+        if (state.caps.stretch) {
+            return Triple(
+                state.stretchLevel.coerceIn(0, 100) / 100f,
+                state.vibrationALevel.coerceIn(0, 100) / 100f,
+                state.vibrationBLevel.coerceIn(0, 100) / 100f,
+            )
+        }
+        // 单通道设备（如 TF-ROCK 预设模式）以 HUD 使用的 intensity 为准。
+        val v = state.intensity.coerceIn(0, 100) / 100f
+        return Triple(0f, v, 0f)
+    }
+    return Triple(0f, 0f, 0f)
 }
 
 @Composable
 fun RecordWaveHistory(
     active: Boolean,
-    strength: Float,
+    stretch: Float,
+    vibeA: Float,
+    vibeB: Float,
     history: WaveHistory,
 ) {
-    val latestStrength by rememberUpdatedState(strength.coerceIn(0f, 1f))
+    val latestStretch by rememberUpdatedState(stretch.coerceIn(0f, 1f))
+    val latestA by rememberUpdatedState(vibeA.coerceIn(0f, 1f))
+    val latestB by rememberUpdatedState(vibeB.coerceIn(0f, 1f))
     LaunchedEffect(active, history) {
         if (!active || Build.FINGERPRINT.contains("robolectric", ignoreCase = true)) {
-            history.samples.clear()
+            history.clear()
             return@LaunchedEffect
         }
         while (true) {
-            history.samples.add(latestStrength)
-            while (history.samples.size > 300) history.samples.removeAt(0)
+            history.stretch.add(latestStretch)
+            history.vibeA.add(latestA)
+            history.vibeB.add(latestB)
+            while (history.vibeA.size > 300) {
+                history.stretch.removeAt(0)
+                history.vibeA.removeAt(0)
+                history.vibeB.removeAt(0)
+            }
             delay(100)
         }
     }
@@ -101,7 +161,7 @@ fun currentControlModeLabel(state: ControlUiState, dragRunning: Boolean = false)
     if (dragRunning) return "指滑"
     if (state.running == true) {
         val mode = state.mode
-        return if (mode != null && mode in 1..10) presetModeLabel(mode) else "恒定"
+        return if (state.caps.presets && mode != null && mode in 1..10) presetModeLabel(mode) else "恒定"
     }
     return "待机"
 }
@@ -129,8 +189,16 @@ fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): De
             "${state.wave.elapsed.toInt()}/${state.wave.duration.roundToInt()} 秒"
         }
         val remaining = ceil(state.wave.remaining).toInt().coerceAtLeast(0)
+        val waveChannels = currentWaveLevels(state)
         val summary = buildString {
-            append("第 ${state.wave.index}/${state.wave.total} 步 · 强度 $strength% · 剩余 $remaining 秒")
+            if (state.caps.stretch) {
+                append(
+                    "第 ${state.wave.index}/${state.wave.total} 步 · 伸缩 ${(waveChannels.first * 100).roundToInt()}% · " +
+                        "震动 ${(waveChannels.second * 100).roundToInt()}%/${(waveChannels.third * 100).roundToInt()}% · 剩余 $remaining 秒",
+                )
+            } else {
+                append("第 ${state.wave.index}/${state.wave.total} 步 · 强度 $strength% · 剩余 $remaining 秒")
+            }
             if (state.wave.looping) append(" · 循环")
         }
         val title = when {
@@ -163,20 +231,30 @@ fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): De
         )
     }
     if (state.running == true) {
-        val strength = state.intensity.coerceIn(0, 100)
+        val multi = state.caps.stretch
+        val strength = if (multi) {
+            maxOf(state.stretchLevel, state.vibrationALevel, state.vibrationBLevel).coerceIn(0, 100)
+        } else {
+            state.intensity.coerceIn(0, 100)
+        }
         val modeValue = state.mode
-        val preset = modeValue != null && modeValue in 1..10
+        val preset = state.caps.presets && modeValue != null && modeValue in 1..10
         val mode = if (preset) presetModeLabel(modeValue) else "恒定"
+        val summaryDetail = if (multi) {
+            "伸缩 ${state.stretchLevel}% · 震动 ${state.vibrationALevel}%/${state.vibrationBLevel}%"
+        } else {
+            "强度 $strength / 100"
+        }
         val title: String
         val summary: String
         when {
             state.aiControlled -> {
                 title = "AI 控制中"
-                summary = "AI 正在控制设备 · 强度 $strength / 100"
+                summary = "AI 正在控制设备 · $summaryDetail"
             }
             state.interfaceControlled -> {
                 title = "接口控制中"
-                summary = "接口正在控制设备 · 强度 $strength / 100"
+                summary = "接口正在控制设备 · $summaryDetail"
             }
             preset -> {
                 title = "预设模式中"
@@ -184,7 +262,7 @@ fun deriveDeviceHudView(state: ControlUiState, dragRunning: Boolean = false): De
             }
             else -> {
                 title = "震动中"
-                summary = "恒定输出中 · 强度 $strength / 100"
+                summary = "恒定输出中 · $summaryDetail"
             }
         }
         return DeviceHudView(
@@ -237,6 +315,153 @@ private fun globalDataRow(tables: List<DeviceHudTable>): MemoryRow? =
         ?.rows
         ?.firstOrNull()
 
+/** 把 `currentWaveLevels` 转成波形组件需要的三通道级别。 */
+fun waveformLevels(state: ControlUiState, dragRunning: Boolean = false): WaveformLevels {
+    val (stretch, vibeA, vibeB) = currentWaveLevels(state, dragRunning)
+    return WaveformLevels(stretch, vibeA, vibeB)
+}
+
+/** 控制页与 AI 页共用的状态头部：活动圆点 + 标题 + 摘要。 */
+@Composable
+internal fun DeviceHudHeading(
+    view: DeviceHudView,
+    modifier: Modifier = Modifier,
+    titleStyle: TextStyle = MaterialTheme.typography.titleMedium,
+    titleTag: String? = null,
+    summaryTag: String? = null,
+    idleDotColor: Color? = null,
+) {
+    val colors = pulseColors
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .background(
+                    if (view.active) colors.accent else (idleDotColor ?: colors.muted),
+                    CircleShape,
+                ),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                view.title,
+                style = titleStyle,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = titleTag?.let { Modifier.testTag(it) } ?: Modifier,
+            )
+            Text(
+                view.summary,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.muted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = summaryTag?.let { Modifier.testTag(it) } ?: Modifier,
+            )
+        }
+    }
+}
+
+/** 控制页与 AI 页共用的波形绘制区域（可带卡片底板或内联在行内）。 */
+@Composable
+internal fun DeviceHudWaveform(
+    device: ControlUiState,
+    view: DeviceHudView,
+    history: WaveHistory,
+    levels: WaveformLevels,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 96.dp,
+    showGrid: Boolean = true,
+    showFrame: Boolean = false,
+    contentPadding: androidx.compose.ui.unit.Dp = 8.dp,
+    containerShape: RoundedCornerShape? = RoundedCornerShape(16.dp),
+) {
+    val colors = pulseColors
+    val innerModifier = if (containerShape == null) {
+        modifier.height(height).testTag(testTag)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .padding(contentPadding)
+            .testTag(testTag)
+    }
+    val waveform: @Composable () -> Unit = {
+        DeviceWaveform(
+            wave = device.wave,
+            steps = device.waveSteps,
+            strength = view.strength / 100.0,
+            active = view.active,
+            showGrid = showGrid,
+            showFrame = showFrame,
+            dynamic = true,
+            history = history,
+            multiChannel = device.caps.stretch,
+            levels = levels,
+            modifier = innerModifier,
+        )
+    }
+    if (containerShape == null) {
+        waveform()
+    } else {
+        Surface(
+            modifier = modifier.fillMaxWidth(),
+            shape = containerShape,
+            color = colors.surface2,
+            border = BorderStroke(1.dp, colors.borderSoft),
+        ) {
+            waveform()
+        }
+    }
+}
+
+/** 统计块的可选 testTag（控制页有，AI 页不需要）。 */
+data class HudStatTags(
+    val strength: String? = null,
+    val countdown: String? = null,
+    val mode: String? = null,
+    val loop: String? = null,
+)
+
+/** 控制页与 AI 页共用的四格统计：强度 / 倒计时 / 模式 / 循环。 */
+@Composable
+internal fun DeviceHudStatsRow(
+    view: DeviceHudView,
+    modifier: Modifier = Modifier,
+    tags: HudStatTags = HudStatTags(),
+) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        HudStatTile(
+            "强度",
+            "${view.strength} / 100",
+            Modifier.weight(1.2f).then(tags.strength?.let { Modifier.testTag(it) } ?: Modifier),
+            accent = true,
+        )
+        HudStatTile(
+            "倒计时",
+            view.countdown,
+            Modifier.weight(1f).then(tags.countdown?.let { Modifier.testTag(it) } ?: Modifier),
+        )
+        HudStatTile(
+            "模式",
+            view.mode,
+            Modifier.weight(1f).then(tags.mode?.let { Modifier.testTag(it) } ?: Modifier),
+        )
+        HudStatTile(
+            "循环",
+            view.loop,
+            Modifier.weight(0.8f).then(tags.loop?.let { Modifier.testTag(it) } ?: Modifier),
+        )
+    }
+}
+
 @Composable
 fun MiniDeviceStatusBar(
     controller: DeviceController,
@@ -250,6 +475,7 @@ fun MiniDeviceStatusBar(
 ) {
     val device = controller.state
     val view = deriveDeviceHudView(device)
+    val levels = waveformLevels(device)
     val globalRow = globalDataRow(tables)
     val location = globalRow?.fields?.get("当前详细地点").orEmpty().ifBlank { "--" }
     val time = globalRow?.fields?.get("当前时间").orEmpty().ifBlank { "--" }
@@ -289,19 +515,18 @@ fun MiniDeviceStatusBar(
                     color = if (view.active) colors.accent else colors.fg,
                     modifier = Modifier.testTag("device-status-intensity"),
                 )
-                DeviceWaveform(
-                    wave = device.wave,
-                    steps = device.waveSteps,
-                    strength = view.strength / 100.0,
-                    active = view.active,
+                DeviceHudWaveform(
+                    device = device,
+                    view = view,
+                    history = history,
+                    levels = levels,
+                    testTag = "device-status-waveform",
+                    modifier = Modifier.weight(1f),
+                    height = 26.dp,
                     showGrid = true,
                     showFrame = true,
-                    dynamic = true,
-                    history = history,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(26.dp)
-                        .testTag("device-status-waveform"),
+                    contentPadding = 0.dp,
+                    containerShape = null,
                 )
                 Column(
                     horizontalAlignment = Alignment.End,
@@ -415,6 +640,7 @@ fun FullDeviceStatusBar(
 ) {
     val device = controller.state
     val view = deriveDeviceHudView(device)
+    val levels = waveformLevels(device)
     var expandedTables by remember { mutableStateOf(setOf<String>()) }
     val colors = pulseColors
 
@@ -438,37 +664,13 @@ fun FullDeviceStatusBar(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(
+                DeviceHudHeading(
+                    view = view,
                     modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(
-                                if (view.active) colors.accent else colors.muted,
-                                CircleShape,
-                            ),
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            view.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            modifier = Modifier.testTag("device-status-full-title"),
-                        )
-                        Text(
-                            view.summary,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("device-status-summary"),
-                        )
-                    }
-                }
+                    titleStyle = MaterialTheme.typography.titleSmall,
+                    titleTag = "device-status-full-title",
+                    summaryTag = "device-status-summary",
+                )
                 Surface(
                     modifier = Modifier
                         .clickable(enabled = view.active, onClick = onStop)
@@ -511,38 +713,20 @@ fun FullDeviceStatusBar(
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.testTag("device-status-section-vibration"),
             )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = colors.surface2,
-                border = BorderStroke(1.dp, colors.borderSoft),
-            ) {
-                DeviceWaveform(
-                    wave = device.wave,
-                    steps = device.waveSteps,
-                    strength = view.strength / 100.0,
-                    active = view.active,
-                    showGrid = true,
-                    showFrame = false,
-                    dynamic = true,
-                    history = history,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(68.dp)
-                        .padding(8.dp)
-                        .testTag("device-status-full-waveform"),
-                )
-            }
+            DeviceHudWaveform(
+                device = device,
+                view = view,
+                history = history,
+                levels = levels,
+                testTag = "device-status-full-waveform",
+                height = 68.dp,
+                showGrid = true,
+                showFrame = false,
+                contentPadding = 8.dp,
+                containerShape = RoundedCornerShape(18.dp),
+            )
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                HudStatTile("强度", "${view.strength} / 100", Modifier.weight(1f), accent = true)
-                HudStatTile("倒计时", view.countdown, Modifier.weight(1f))
-                HudStatTile("模式", view.mode, Modifier.weight(1f))
-                HudStatTile("循环", view.loop, Modifier.weight(1f))
-            }
+            DeviceHudStatsRow(view = view)
             HorizontalDivider(color = colors.borderSoft)
 
             Row(
@@ -693,7 +877,7 @@ fun FullDeviceStatusBar(
 }
 
 @Composable
-private fun HudStatTile(
+internal fun HudStatTile(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
@@ -728,6 +912,17 @@ private fun HudStatTile(
     }
 }
 
+private val ChannelStretchColor = Color(0xFFF472B6)
+private val ChannelVibeAColor = Color(0xFF60A5FA)
+private val ChannelVibeBColor = Color(0xFFFBBF24)
+
+/** 三通道实时强度（0..1），供多通道曲线显示。 */
+data class WaveformLevels(
+    val stretch: Float = 0f,
+    val vibrationA: Float = 0f,
+    val vibrationB: Float = 0f,
+)
+
 @Composable
 internal fun DeviceWaveform(
     wave: WaveProgress,
@@ -738,6 +933,8 @@ internal fun DeviceWaveform(
     showFrame: Boolean = false,
     dynamic: Boolean = false,
     history: WaveHistory? = null,
+    multiChannel: Boolean = false,
+    levels: WaveformLevels? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = pulseColors
@@ -770,18 +967,6 @@ internal fun DeviceWaveform(
                 drawLine(gridColor, Offset(0f, y), Offset(width, y), strokeWidth = 1f)
             }
         }
-        val points = waveformPoints(
-            width,
-            height,
-            wave,
-            steps,
-            strength,
-            active,
-            history?.samples ?: emptyList(),
-            dynamic,
-        )
-        if (points.isEmpty()) return@Canvas
-
         val baseY = height - 1f
         if (!active) {
             drawLine(
@@ -793,39 +978,89 @@ internal fun DeviceWaveform(
             return@Canvas
         }
 
-        val line = Path()
-        val fill = Path()
-        line.moveTo(points.first().x, points.first().y)
-        fill.moveTo(points.first().x, height)
-        fill.lineTo(points.first().x, points.first().y)
-        for (i in 1 until points.size) {
-            val prev = points[i - 1]
-            val current = points[i]
-            val controlX = (prev.x + current.x) / 2f
-            line.cubicTo(controlX, prev.y, controlX, current.y, current.x, current.y)
-            fill.cubicTo(controlX, prev.y, controlX, current.y, current.x, current.y)
+        if (multiChannel) {
+            val channelColors = listOf(ChannelStretchColor, ChannelVibeAColor, ChannelVibeBColor)
+            for (ch in 0..2) {
+                val samples = when (ch) {
+                    0 -> history?.stretch
+                    1 -> history?.vibeA
+                    else -> history?.vibeB
+                } ?: emptyList()
+                val channelStrength = when (ch) {
+                    0 -> (levels?.stretch ?: 0f).toDouble()
+                    1 -> (levels?.vibrationA ?: 0f).toDouble()
+                    else -> (levels?.vibrationB ?: 0f).toDouble()
+                }
+                val points = waveformPoints(
+                    width,
+                    height,
+                    wave,
+                    steps,
+                    channelStrength,
+                    active,
+                    samples,
+                    dynamic,
+                    channel = ch,
+                )
+                drawWaveSeries(points, channelColors[ch], height, colors.bg)
+            }
+            return@Canvas
         }
-        fill.lineTo(points.last().x, height)
-        fill.close()
-        drawPath(
-            fill,
-            brush = Brush.verticalGradient(
-                colors = listOf(lineColor.copy(alpha = 0.22f), lineColor.copy(alpha = 0.14f), Color.Transparent),
-                startY = 0f,
-                endY = height,
-            ),
+
+        val points = waveformPoints(
+            width,
+            height,
+            wave,
+            steps,
+            strength,
+            active,
+            history?.vibeA ?: emptyList(),
+            dynamic,
         )
-        drawPath(
-            line,
-            color = lineColor.copy(alpha = 0.14f),
-            style = Stroke(width = 6f),
-        )
-        drawPath(line, lineColor, style = Stroke(width = 1.75.dp.toPx()))
-        val last = points.last()
-        drawCircle(lineColor.copy(alpha = 0.22f), radius = 7f, center = last)
-        drawCircle(lineColor, radius = 3.5f, center = last)
-        drawCircle(colors.bg, radius = 1.4f, center = last)
+        if (points.isEmpty()) return@Canvas
+        drawWaveSeries(points, lineColor, height, colors.bg)
     }
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWaveSeries(
+    points: List<Offset>,
+    lineColor: Color,
+    height: Float,
+    bgColor: Color,
+) {
+    if (points.isEmpty()) return
+    val line = Path()
+    val fill = Path()
+    line.moveTo(points.first().x, points.first().y)
+    fill.moveTo(points.first().x, height)
+    fill.lineTo(points.first().x, points.first().y)
+    for (i in 1 until points.size) {
+        val prev = points[i - 1]
+        val current = points[i]
+        val controlX = (prev.x + current.x) / 2f
+        line.cubicTo(controlX, prev.y, controlX, current.y, current.x, current.y)
+        fill.cubicTo(controlX, prev.y, controlX, current.y, current.x, current.y)
+    }
+    fill.lineTo(points.last().x, height)
+    fill.close()
+    drawPath(
+        fill,
+        brush = Brush.verticalGradient(
+            colors = listOf(lineColor.copy(alpha = 0.18f), lineColor.copy(alpha = 0.10f), Color.Transparent),
+            startY = 0f,
+            endY = height,
+        ),
+    )
+    drawPath(
+        line,
+        color = lineColor.copy(alpha = 0.14f),
+        style = Stroke(width = 5f),
+    )
+    drawPath(line, lineColor, style = Stroke(width = 1.75.dp.toPx()))
+    val last = points.last()
+    drawCircle(lineColor.copy(alpha = 0.22f), radius = 6f, center = last)
+    drawCircle(lineColor, radius = 3f, center = last)
+    drawCircle(bgColor, radius = 1.2f, center = last)
 }
 
 internal fun waveformPoints(
@@ -837,8 +1072,16 @@ internal fun waveformPoints(
     active: Boolean,
     history: List<Float> = emptyList(),
     dynamic: Boolean = false,
+    channel: Int = 1,
 ): List<Offset> {
     val count = 48
+    val stepStrength = { step: WaveStepSpec ->
+        when (channel) {
+            0 -> step.stretch
+            2 -> step.vibrationB
+            else -> step.strength
+        } / 100.0
+    }
     val values = when {
         !active -> List(count + 1) { 0.0 }
         dynamic -> {
@@ -863,11 +1106,11 @@ internal fun waveformPoints(
             (0..count).map { i ->
                 val t = total * i / count
                 var accumulated = 0.0
-                var value = steps.last().strength / 100.0
+                var value = stepStrength(steps.last())
                 for (step in steps) {
                     accumulated += step.seconds
                     if (t <= accumulated) {
-                        value = step.strength / 100.0
+                        value = stepStrength(step)
                         break
                     }
                 }

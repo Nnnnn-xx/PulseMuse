@@ -18,6 +18,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
 import com.pulsemuse.android.ui.ControlScreen
+import com.pulsemuse.core.BleCapabilities
 import com.pulsemuse.core.BleDevice
 import com.pulsemuse.core.ControlSnapshot
 import com.pulsemuse.core.WaveSnapshot
@@ -604,5 +605,96 @@ class ControlScreenTest {
         composeRule.onNodeWithText("敏感度 50 / 100").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("实时音量 30 / 50").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("关闭声音共鸣").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun afterKissShowsThreeSlidersWithoutPresetsAndThreeWaveInputs() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        bridge.capabilitiesValue = BleCapabilities(
+            vibration = true,
+            stretch = true,
+            vibrationChannels = 2u,
+            presets = false,
+            heat = false,
+            wave = true,
+            soundMapping = true,
+        )
+        bridge.snapshotValue = connectedWaveSnapshot(active = false).copy(
+            running = false,
+            selectedName = "AfterKiss",
+        )
+        controller.refresh()
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("multi-channel-card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch-slider").assertExists()
+        composeRule.onNodeWithTag("vibration-a-slider").assertExists()
+        composeRule.onNodeWithTag("vibration-b-slider").assertExists()
+        composeRule.onNodeWithTag("intensity-slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("preset-1").assertDoesNotExist()
+        composeRule.onNodeWithTag("heat-switch").assertDoesNotExist()
+
+        composeRule.onNodeWithTag("dashboard-stop").performScrollTo().performClick()
+        assertEquals(listOf(Triple(0, 0, 0)), bridge.levelCalls)
+
+        composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wave-stretch-input").performScrollTo().performTextReplacement("10")
+        composeRule.onNodeWithTag("wave-strength-input").performScrollTo().performTextReplacement("50")
+        composeRule.onNodeWithTag("wave-vibration-b-input").performScrollTo().performTextReplacement("80")
+        composeRule.onNodeWithTag("wave-seconds-input").performScrollTo().performTextReplacement("5")
+        composeRule.onNodeWithTag("wave-add-step").performScrollTo().performClick()
+        assertEquals(
+            listOf(WaveStepSpec(50.0, 5.0, 10.0, 80.0)),
+            controller.state.waveSteps,
+        )
+        composeRule.onNodeWithTag("wave-step-0").performScrollTo()
+            .assert( androidx.compose.ui.test.hasText("伸缩 10 · 震动 50/80 · 5.0s", substring = true) )
+    }
+
+    @Test
+    fun deviceKindPreviewSwitchesControlLayoutBeforeConnecting() {
+        val bridge = FakeDeviceControlBridge()
+        val controller = testDeviceController(bridge = bridge)
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        // 默认 TF-ROCK：单强度滑块 + 预设模式
+        composeRule.onNodeWithTag("intensity-slider").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("preset-1").assertExists()
+
+        // 未连接时切到 AfterKiss：立即预览三通道布局并隐藏预设
+        composeRule.onNodeWithTag("device-kind-afterkiss").performScrollTo().performClick()
+        composeRule.onNodeWithTag("multi-channel-card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("stretch-slider").assertExists()
+        composeRule.onNodeWithTag("vibration-a-slider").assertExists()
+        composeRule.onNodeWithTag("vibration-b-slider").assertExists()
+        composeRule.onNodeWithTag("intensity-slider").assertDoesNotExist()
+        composeRule.onNodeWithTag("preset-1").assertDoesNotExist()
+        assertEquals(listOf("afterkiss"), bridge.deviceKinds)
+
+        composeRule.onNodeWithTag("control-tab-wave").performScrollTo().performClick()
+        composeRule.onNodeWithTag("wave-stretch-input").performScrollTo().assertExists()
+        composeRule.onNodeWithTag("wave-vibration-b-input").assertExists()
+    }
+
+    @Test
+    fun deviceKindChipSelectsAfterKissBeforeConnecting() {
+        val bridge = FakeDeviceControlBridge()
+        val scanner = FakeBleScanner(listOf(BleDevice("CC:DD", "AfterKiss", -35)))
+        val controller = testDeviceController(bridge = bridge, scanner = scanner)
+        composeRule.setContent {
+            ControlScreen(controller, FakeBluetoothPermissionUi(), FakeSoundPermissionUi(), polling = false)
+        }
+
+        composeRule.onNodeWithTag("device-kind-afterkiss").performScrollTo().performClick()
+        composeRule.onNodeWithTag("scan-button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("device-CC:DD").performScrollTo().performClick()
+        composeRule.onNodeWithTag("connect-button").performScrollTo().performClick()
+        assertEquals(listOf("afterkiss"), bridge.connectKinds)
+        assertEquals(listOf<Pair<String?, String>>("CC:DD" to "AfterKiss"), bridge.connectCalls)
     }
 }

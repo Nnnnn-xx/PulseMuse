@@ -849,6 +849,24 @@ body {
   font-size: 18px;
 }
 
+.pane-section.multi-levels {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.channel-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.channel-slider label {
+  color: var(--fg);
+  font-weight: 600;
+}
+
 .pane-wave .wave-steps {
   max-height: 212px;
   overflow-y: auto;
@@ -1461,6 +1479,19 @@ body {
   background: rgb(var(--accent-rgb) / var(--wave-alpha, 0.5));
 }
 
+.wave-seg.is-multi {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  background: transparent;
+}
+
+.wave-seg-channel {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 2px;
+}
+
 .wave-steps {
   display: flex;
   flex-direction: column;
@@ -1475,6 +1506,15 @@ body {
   border: 1px solid transparent;
   border-radius: 14px;
   background: var(--surface-2);
+}
+
+.step-row.is-multi {
+  flex-wrap: wrap;
+}
+
+.step-row.is-multi .input-wrap {
+  flex: 1 1 64px;
+  padding: 0 6px;
 }
 
 .step-no {

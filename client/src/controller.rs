@@ -11,7 +11,7 @@ use pulsemuse_core::control::ControlCore;
 use pulsemuse_core::device::{
     Device, DeviceAction, DeviceCapabilities, DeviceKind, DeviceSelection, DiscoveredDevice,
 };
-use crate::devices::tfrock::TfRockTransport;
+use crate::devices::DesktopTransport;
 use crate::platform::DesktopPlatform;
 use crate::service::{self, ServiceBackend, ServiceRuntime};
 use crate::share::{ShareControl, ShareState};
@@ -148,7 +148,9 @@ pub async fn scan_devices(
     timeout_secs: u64,
 ) -> Result<Vec<DiscoveredDevice>, String> {
     match DeviceKind::parse(kind)? {
-        DeviceKind::TfRock => crate::devices::tfrock::ble::scan_devices(timeout_secs).await,
+        DeviceKind::TfRock | DeviceKind::AfterKiss => {
+            crate::devices::tfrock::ble::scan_devices(timeout_secs).await
+        }
     }
 }
 
@@ -217,7 +219,7 @@ impl Controller {
             selection.name = name;
         }
         let monitor = Arc::new(SoundMonitor::new());
-        let transport = Arc::new(TfRockTransport);
+        let transport = Arc::new(DesktopTransport);
         let platform = Arc::new(DesktopPlatform);
         let core = if spawn_worker {
             ControlCore::new(transport, monitor, platform, selection)
@@ -303,6 +305,18 @@ impl Controller {
         Ok(self.get_state())
     }
 
+    pub fn set_levels(
+        &self,
+        stretch: i64,
+        vibration_a: i64,
+        vibration_b: i64,
+    ) -> Result<Value, String> {
+        self.inner
+            .core
+            .set_levels(stretch, vibration_a, vibration_b)?;
+        Ok(self.get_state())
+    }
+
     pub fn stop(&self) -> Result<Value, String> {
         self.inner.core.stop()?;
         Ok(self.get_state())
@@ -342,6 +356,12 @@ impl Controller {
     pub fn reconnect(&self) -> Value {
         self.inner.core.reconnect();
         self.get_state()
+    }
+
+    /// 未连接时切换设备类型用于预览控制界面。
+    pub fn set_device_kind(&self, kind: String) -> Result<Value, String> {
+        self.inner.core.set_device_kind(&kind)?;
+        Ok(self.get_state())
     }
 
     pub fn disconnect(&self) -> Value {
@@ -646,7 +666,7 @@ impl Device for Controller {
     }
 
     fn capabilities(&self) -> DeviceCapabilities {
-        DeviceCapabilities::tfrock()
+        self.inner.core.capabilities()
     }
 
     fn is_connected(&self) -> bool {
